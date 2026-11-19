@@ -2,6 +2,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'transactions_screen.dart';
+import '../widgets/finance_sidebar.dart';
 
 class DashboardScreen extends StatefulWidget {
   const DashboardScreen({super.key, required this.households});
@@ -14,10 +16,18 @@ class DashboardScreen extends StatefulWidget {
 class _DashboardScreenState extends State<DashboardScreen> {
   String? _selectedHouseholdId;
   String? _role;
+  FinanceSection _activeSection = FinanceSection.dashboard;
   List<Map<String, dynamic>> _accounts = [];
   List<Map<String, dynamic>> _transactions = [];
+  List<Map<String, dynamic>> _monthlyTransactions = [];
+  final Set<String> _reversedTransactionIds = <String>{};
   bool _loading = true;
   String? _error;
+  final TextEditingController _accountSearchController =
+      TextEditingController();
+  String _accountVisibilityFilter = 'all';
+  String _accountTypeFilter = 'all';
+  String _accountSearch = '';
 
   SupabaseClient get _client => Supabase.instance.client;
   Map<String, dynamic>? get _household {
@@ -32,6 +42,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
     super.initState();
     _selectedHouseholdId = widget.households.first['id'] as String;
     _refresh();
+  }
+
+  @override
+  void dispose() {
+    _accountSearchController.dispose();
+    super.dispose();
   }
 
   Future<void> _refresh() async {
@@ -58,15 +74,38 @@ class _DashboardScreenState extends State<DashboardScreen> {
       final transactionRows = await _client
           .from('transactions')
           .select(
-              'id, transaction_type, account_id, transfer_account_id, amount_minor, currency_code, category_name, description, transaction_date, created_by')
+              'id, transaction_type, account_id, transfer_account_id, amount_minor, currency_code, category_name, description, transaction_date, created_by, reversal_of_id')
           .eq('household_id', household['id'])
           .order('transaction_date', ascending: false)
           .limit(100);
+      final monthStart = DateFormat('yyyy-MM-dd').format(
+        DateTime(DateTime.now().year, DateTime.now().month, 1),
+      );
+      final monthlyRows = await _client
+          .from('transactions')
+          .select(
+              'id, transaction_type, amount_minor, currency_code, transaction_date, reversal_of_id')
+          .eq('household_id', household['id'])
+          .gte('transaction_date', monthStart)
+          .order('transaction_date', ascending: false);
+      final reversalRows = await _client
+          .from('transactions')
+          .select('reversal_of_id')
+          .eq('household_id', household['id'])
+          .not('reversal_of_id', 'is', null);
+      final reversedIds = reversalRows
+          .map((row) => row['reversal_of_id']?.toString())
+          .whereType<String>()
+          .toSet();
       if (!mounted) return;
       setState(() {
         _role = membership['role'] as String?;
         _accounts = List<Map<String, dynamic>>.from(accountRows);
         _transactions = List<Map<String, dynamic>>.from(transactionRows);
+        _monthlyTransactions = List<Map<String, dynamic>>.from(monthlyRows);
+        _reversedTransactionIds
+          ..clear()
+          ..addAll(reversedIds);
         _loading = false;
       });
     } catch (error) {
@@ -96,6 +135,31 @@ class _DashboardScreenState extends State<DashboardScreen> {
         .toList();
   }
 
+  List<Map<String, dynamic>> get _filteredAccounts {
+    final query = _accountSearch.trim().toLowerCase();
+    return _accounts.where((account) {
+      final visibility = account['visibility']?.toString() ?? 'personal';
+      final type = account['account_type']?.toString() ?? 'other';
+      if (_accountVisibilityFilter != 'all' &&
+          visibility != _accountVisibilityFilter) {
+        return false;
+      }
+      if (_accountTypeFilter != 'all' && type != _accountTypeFilter) {
+        return false;
+      }
+      if (query.isEmpty) return true;
+      final searchable = [
+        account['name'],
+        account['institution_name'],
+        account['last_four'],
+        account['currency_code'],
+        type,
+        visibility,
+      ].whereType<Object>().join(' ').toLowerCase();
+      return searchable.contains(query);
+    }).toList();
+  }
+
   int _totalBalance(List<Map<String, dynamic>> accounts) => accounts.fold<int>(
         0,
         (sum, account) =>
@@ -105,9 +169,25 @@ class _DashboardScreenState extends State<DashboardScreen> {
   int _monthTotal(String type, String currency) {
     final now = DateTime.now();
     final monthStart = DateTime(now.year, now.month, 1);
-    return _transactions.where((row) {
-      if (row['transaction_type'] != type || row['currency_code'] != currency)
+    return _monthlyTransactions.where((row) {
+      if (row['transaction_type'] != type ||
+          row['currency_code'] != currency ||
+          row['reversal_of_id'] != null ||
+          _reversedTransactionIds.contains(row['id']?.toString())) {
         return false;
+      }
+      final date = DateTime.tryParse(row['transaction_date']?.toString() ?? '');
+      return date != null && !date.isBefore(monthStart);
+    }).fold<int>(0, (sum, row) => sum + (row['amount_minor'] as num).toInt());
+  }
+
+  int _monthReversalTotal(String currency) {
+    final now = DateTime.now();
+    final monthStart = DateTime(now.year, now.month, 1);
+    return _monthlyTransactions.where((row) {
+      if (row['reversal_of_id'] == null || row['currency_code'] != currency) {
+        return false;
+      }
       final date = DateTime.tryParse(row['transaction_date']?.toString() ?? '');
       return date != null && !date.isBefore(monthStart);
     }).fold<int>(0, (sum, row) => sum + (row['amount_minor'] as num).toInt());
@@ -215,6 +295,491 @@ class _DashboardScreenState extends State<DashboardScreen> {
     }
   }
 
+  Future<void> _openTransactions() async {
+    final household = _household;
+    if (household == null) return;
+
+    final selectedSection = await Navigator.of(context).push<FinanceSection>(
+      MaterialPageRoute<FinanceSection>(
+        builder: (_) => TransactionsScreen(
+          householdId: household['id'] as String,
+          householdName: household['name'] as String? ?? 'My household',
+          accounts: List<Map<String, dynamic>>.from(_accounts),
+          role: _role ?? 'viewer',
+          onAddTransaction: _addTransaction,
+        ),
+      ),
+    );
+
+    if (mounted) {
+      setState(() {
+        _activeSection = selectedSection ?? FinanceSection.dashboard;
+      });
+    }
+  }
+
+  void _selectSection(FinanceSection section) {
+    if (section == FinanceSection.transactions) {
+      _openTransactions();
+      return;
+    }
+    setState(() => _activeSection = section);
+  }
+
+  Widget _sectionContent({required String currency, required bool isWide}) {
+    if (_activeSection == FinanceSection.dashboard) {
+      return _dashboardContent(currency: currency, isWide: isWide);
+    }
+    if (_activeSection == FinanceSection.accounts) {
+      return _accountsContent(isWide: isWide);
+    }
+    return _comingSoonContent(_activeSection);
+  }
+
+  Widget _dashboardContent({required String currency, required bool isWide}) {
+    final household = _household;
+    return RefreshIndicator(
+      onRefresh: _refresh,
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 1180),
+          child: ListView(
+            key: const PageStorageKey<String>('dashboard-page-list'),
+            padding: const EdgeInsets.fromLTRB(20, 18, 20, 100),
+            children: [
+              Text(household?['name'] as String? ?? 'My household',
+                  style: Theme.of(context)
+                      .textTheme
+                      .headlineMedium
+                      ?.copyWith(fontWeight: FontWeight.w800)),
+              const SizedBox(height: 4),
+              Text(
+                'A shared view of the accounts you are allowed to access.',
+                style: TextStyle(color: Colors.grey.shade700),
+              ),
+              const SizedBox(height: 20),
+              _summarySection(currency),
+              const SizedBox(height: 22),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text('Accounts',
+                      style: Theme.of(context)
+                          .textTheme
+                          .titleLarge
+                          ?.copyWith(fontWeight: FontWeight.bold)),
+                  TextButton.icon(
+                    onPressed: () => _selectSection(FinanceSection.accounts),
+                    icon: const Icon(Icons.arrow_forward, size: 16),
+                    label: const Text('View all'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              if (_accounts.isEmpty)
+                const _EmptyCard(
+                  icon: Icons.account_balance_outlined,
+                  title: 'No accounts yet',
+                  message:
+                      'Add a bank, cash, wallet or other account to begin.',
+                )
+              else
+                _accountGrid(isWide),
+              const SizedBox(height: 22),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text('Recent transactions',
+                      style: Theme.of(context)
+                          .textTheme
+                          .titleLarge
+                          ?.copyWith(fontWeight: FontWeight.bold)),
+                  TextButton.icon(
+                    onPressed: _openTransactions,
+                    icon: const Icon(Icons.arrow_forward, size: 16),
+                    label: const Text('View all'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              if (_transactions.isEmpty)
+                const _EmptyCard(
+                  icon: Icons.receipt_long_outlined,
+                  title: 'Nothing recorded yet',
+                  message:
+                      'Your income, expenses and transfers will appear here.',
+                )
+              else
+                Card(
+                  child: Column(
+                    children:
+                        _transactions.take(10).map(_transactionTile).toList(),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _accountsContent({required bool isWide}) {
+    final accounts = _accounts;
+    final visibleAccounts = _filteredAccounts;
+    final currencies = accounts
+        .map((account) => account['currency_code']?.toString() ?? '')
+        .where((currency) => currency.isNotEmpty)
+        .toSet()
+        .toList()
+      ..sort();
+
+    return RefreshIndicator(
+      onRefresh: _refresh,
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 1180),
+          child: ListView(
+            key: const PageStorageKey<String>('accounts-page-list'),
+            padding: const EdgeInsets.fromLTRB(20, 28, 20, 40),
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Accounts',
+                          style: Theme.of(context)
+                              .textTheme
+                              .headlineMedium
+                              ?.copyWith(fontWeight: FontWeight.w800),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          'Manage the personal and shared accounts in this household.',
+                          style: TextStyle(color: Colors.grey.shade700),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (_role != 'viewer')
+                    FilledButton.icon(
+                      onPressed: _addAccount,
+                      icon: const Icon(Icons.add, size: 18),
+                      label: const Text('Add account'),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 20),
+              Wrap(
+                spacing: 12,
+                runSpacing: 12,
+                children: [
+                  _accountStatCard(
+                    'Total accounts',
+                    '${accounts.length}',
+                    Icons.account_balance_wallet_outlined,
+                    const Color(0xFF246BFD),
+                  ),
+                  _accountStatCard(
+                    'Personal accounts',
+                    '${accounts.where((account) => account['visibility'] == 'personal').length}',
+                    Icons.person_outline,
+                    const Color(0xFF159C67),
+                  ),
+                  _accountStatCard(
+                    'Shared accounts',
+                    '${accounts.where((account) => account['visibility'] == 'shared').length}',
+                    Icons.groups_outlined,
+                    const Color(0xFF7B61A8),
+                  ),
+                ],
+              ),
+              if (currencies.isNotEmpty) ...[
+                const SizedBox(height: 22),
+                Text(
+                  'Balances by currency',
+                  style: Theme.of(context)
+                      .textTheme
+                      .titleMedium
+                      ?.copyWith(fontWeight: FontWeight.w800),
+                ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 12,
+                  runSpacing: 12,
+                  children: currencies.map((currency) {
+                    final currencyAccounts = accounts
+                        .where(
+                            (account) => account['currency_code'] == currency)
+                        .toList();
+                    return _accountStatCard(
+                      currency,
+                      _money(_totalBalance(currencyAccounts), currency),
+                      Icons.payments_outlined,
+                      const Color(0xFF246BFD),
+                    );
+                  }).toList(),
+                ),
+              ],
+              const SizedBox(height: 24),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Your accounts',
+                      style: Theme.of(context)
+                          .textTheme
+                          .titleLarge
+                          ?.copyWith(fontWeight: FontWeight.w800),
+                    ),
+                  ),
+                  Text(
+                    '${visibleAccounts.length} of ${accounts.length}',
+                    style: TextStyle(color: Colors.grey.shade600),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          _accountFilterChip('All accounts', 'all'),
+                          _accountFilterChip('Personal', 'personal'),
+                          _accountFilterChip('Shared', 'shared'),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      LayoutBuilder(
+                        builder: (context, constraints) {
+                          final search = TextField(
+                            controller: _accountSearchController,
+                            onChanged: (value) =>
+                                setState(() => _accountSearch = value),
+                            decoration: InputDecoration(
+                              labelText: 'Search accounts',
+                              hintText: 'Name, bank, last 4 digits or currency',
+                              prefixIcon: const Icon(Icons.search),
+                              suffixIcon: _accountSearch.isEmpty
+                                  ? null
+                                  : IconButton(
+                                      tooltip: 'Clear search',
+                                      onPressed: () {
+                                        _accountSearchController.clear();
+                                        setState(() => _accountSearch = '');
+                                      },
+                                      icon: const Icon(Icons.close),
+                                    ),
+                            ),
+                          );
+                          final typeFilter = DropdownButtonFormField<String>(
+                            initialValue: _accountTypeFilter,
+                            isExpanded: true,
+                            decoration: const InputDecoration(
+                              labelText: 'Account type',
+                              prefixIcon: Icon(Icons.filter_list),
+                            ),
+                            items: const [
+                              DropdownMenuItem(
+                                  value: 'all', child: Text('All types')),
+                              DropdownMenuItem(
+                                  value: 'bank', child: Text('Bank')),
+                              DropdownMenuItem(
+                                  value: 'cash', child: Text('Cash')),
+                              DropdownMenuItem(
+                                  value: 'wallet', child: Text('Wallet')),
+                              DropdownMenuItem(
+                                  value: 'credit_card',
+                                  child: Text('Credit card')),
+                              DropdownMenuItem(
+                                  value: 'investment',
+                                  child: Text('Investment')),
+                              DropdownMenuItem(
+                                  value: 'other', child: Text('Other')),
+                            ],
+                            onChanged: (value) => setState(
+                                () => _accountTypeFilter = value ?? 'all'),
+                          );
+                          if (constraints.maxWidth < 620) {
+                            return Column(
+                              children: [
+                                search,
+                                const SizedBox(height: 10),
+                                typeFilter,
+                              ],
+                            );
+                          }
+                          return Row(
+                            children: [
+                              Expanded(flex: 3, child: search),
+                              const SizedBox(width: 12),
+                              Expanded(flex: 2, child: typeFilter),
+                            ],
+                          );
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              if (accounts.isEmpty)
+                const _EmptyCard(
+                  icon: Icons.account_balance_outlined,
+                  title: 'No accounts yet',
+                  message:
+                      'Add a bank, cash, wallet or other account to begin.',
+                )
+              else if (visibleAccounts.isEmpty)
+                const _EmptyCard(
+                  icon: Icons.search_off_outlined,
+                  title: 'No matching accounts',
+                  message: 'Try another search or clear the account filters.',
+                )
+              else
+                _accountGrid(isWide, accounts: visibleAccounts),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _accountStatCard(
+    String label,
+    String value,
+    IconData icon,
+    Color tint,
+  ) {
+    return SizedBox(
+      width: 250,
+      child: Card(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Row(
+            children: [
+              Container(
+                width: 42,
+                height: 42,
+                decoration: BoxDecoration(
+                  color: tint.withValues(alpha: 0.11),
+                  borderRadius: BorderRadius.circular(13),
+                ),
+                child: Icon(icon, color: tint),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(label,
+                        style: TextStyle(
+                            color: Colors.grey.shade700, fontSize: 12)),
+                    const SizedBox(height: 4),
+                    Text(
+                      value,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          fontSize: 17, fontWeight: FontWeight.w800),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _accountFilterChip(String label, String value) {
+    final selected = _accountVisibilityFilter == value;
+    return ChoiceChip(
+      label: Text(label),
+      selected: selected,
+      onSelected: (_) => setState(() => _accountVisibilityFilter = value),
+      selectedColor: const Color(0xFFE8F0FF),
+      labelStyle: TextStyle(
+        color: selected ? const Color(0xFF246BFD) : Colors.grey.shade700,
+        fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+      ),
+      side: BorderSide(
+        color: selected ? const Color(0xFFB9CEFF) : const Color(0xFFE5E9F0),
+      ),
+      showCheckmark: false,
+    );
+  }
+
+  Widget _comingSoonContent(FinanceSection section) {
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(28),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 560),
+          child: Card(
+            child: Padding(
+              padding: const EdgeInsets.all(32),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  CircleAvatar(
+                    radius: 32,
+                    backgroundColor: const Color(0xFFEAF1FF),
+                    foregroundColor: const Color(0xFF246BFD),
+                    child: Icon(section.icon, size: 30),
+                  ),
+                  const SizedBox(height: 18),
+                  Text(section.title,
+                      style: Theme.of(context)
+                          .textTheme
+                          .headlineSmall
+                          ?.copyWith(fontWeight: FontWeight.w800)),
+                  const SizedBox(height: 8),
+                  Text(section.description,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: Colors.grey.shade700)),
+                  const SizedBox(height: 18),
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF1F3F7),
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: const Text(
+                      'Planned module · Not available yet',
+                      style: TextStyle(
+                        color: Color(0xFF687385),
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 18),
+                  OutlinedButton.icon(
+                    onPressed: () => _selectSection(FinanceSection.dashboard),
+                    icon: const Icon(Icons.dashboard_outlined),
+                    label: const Text('Back to dashboard'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   void _show(String message) {
     if (!mounted) return;
     ScaffoldMessenger.of(context)
@@ -228,7 +793,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
         ? _accounts.first['currency_code'] as String
         : household?['base_currency'] as String? ?? 'INR';
     final canInvite = _role == 'owner' || _role == 'admin';
-    final isWide = MediaQuery.sizeOf(context).width > 850;
 
     return Scaffold(
       appBar: AppBar(
@@ -272,97 +836,52 @@ class _DashboardScreenState extends State<DashboardScreen> {
           const SizedBox(width: 8),
         ],
       ),
-      floatingActionButton: _role == 'viewer'
-          ? null
-          : FloatingActionButton.extended(
-              onPressed: _addTransaction,
-              icon: const Icon(Icons.add),
-              label: const Text('Add transaction'),
-            ),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : _error != null
-              ? _ErrorPanel(message: _error!, onRetry: _refresh)
-              : RefreshIndicator(
-                  onRefresh: _refresh,
-                  child: Center(
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 1180),
-                      child: ListView(
-                        padding: const EdgeInsets.fromLTRB(20, 18, 20, 100),
-                        children: [
-                          Text(household?['name'] as String? ?? 'My household',
-                              style: Theme.of(context)
-                                  .textTheme
-                                  .headlineMedium
-                                  ?.copyWith(fontWeight: FontWeight.w800)),
-                          const SizedBox(height: 4),
-                          Text(
-                              'A shared view of the accounts you are allowed to access.',
-                              style: TextStyle(color: Colors.grey.shade700)),
-                          const SizedBox(height: 20),
-                          _summarySection(currency),
-                          const SizedBox(height: 22),
-                          Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Text('Accounts',
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .titleLarge
-                                        ?.copyWith(
-                                            fontWeight: FontWeight.bold)),
-                                if (_role != 'viewer')
-                                  OutlinedButton.icon(
-                                    onPressed: _addAccount,
-                                    icon: const Icon(Icons.add, size: 18),
-                                    label: const Text('Add account'),
-                                  ),
-                              ]),
-                          const SizedBox(height: 10),
-                          if (_accounts.isEmpty)
-                            const _EmptyCard(
-                                icon: Icons.account_balance_outlined,
-                                title: 'No accounts yet',
-                                message:
-                                    'Add a bank, cash, wallet or other account to begin.')
-                          else
-                            _accountGrid(isWide),
-                          const SizedBox(height: 22),
-                          Text('Recent transactions',
-                              style: Theme.of(context)
-                                  .textTheme
-                                  .titleLarge
-                                  ?.copyWith(fontWeight: FontWeight.bold)),
-                          const SizedBox(height: 10),
-                          if (_transactions.isEmpty)
-                            const _EmptyCard(
-                                icon: Icons.receipt_long_outlined,
-                                title: 'Nothing recorded yet',
-                                message:
-                                    'Your income, expenses and transfers will appear here.')
-                          else
-                            Card(
-                                child: Column(
-                                    children: _transactions
-                                        .take(10)
-                                        .map(_transactionTile)
-                                        .toList())),
-                        ],
-                      ),
-                    ),
-                  ),
+      floatingActionButton:
+          _role == 'viewer' || _activeSection != FinanceSection.dashboard
+              ? null
+              : FloatingActionButton.extended(
+                  onPressed: _addTransaction,
+                  icon: const Icon(Icons.add),
+                  label: const Text('Add transaction'),
                 ),
+      body: LayoutBuilder(
+        builder: (context, constraints) {
+          final compactSidebar = constraints.maxWidth < 1050;
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              FinanceSidebar(
+                selectedSection: _activeSection,
+                compact: compactSidebar,
+                onSelected: _selectSection,
+              ),
+              const VerticalDivider(
+                  width: 1, thickness: 1, color: Color(0xFFE8ECF3)),
+              Expanded(
+                child: _loading
+                    ? const Center(child: CircularProgressIndicator())
+                    : _error != null
+                        ? _ErrorPanel(message: _error!, onRetry: _refresh)
+                        : _sectionContent(
+                            currency: currency,
+                            isWide: constraints.maxWidth > 1050,
+                          ),
+              ),
+            ],
+          );
+        },
+      ),
     );
   }
 
   Widget _summarySection(String currency) {
     final income = _monthTotal('income', currency);
     final expenses = _monthTotal('expense', currency);
+    final reversals = _monthReversalTotal(currency);
     final accounts =
         _accounts.where((row) => row['currency_code'] == currency).toList();
     return LayoutBuilder(builder: (context, constraints) {
-      final columns = constraints.maxWidth > 700 ? 3 : 1;
+      final columns = constraints.maxWidth > 700 ? 4 : 1;
       final cards = [
         _MetricCard(
             label: 'Current balance · $currency',
@@ -379,6 +898,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
             value: _money(expenses, currency),
             icon: Icons.trending_down,
             tint: const Color(0xFFE16A48)),
+        _MetricCard(
+            label: 'Reversed this month',
+            value: _money(reversals, currency),
+            icon: Icons.undo,
+            tint: const Color(0xFF7B61A8)),
       ];
       if (columns == 1)
         return Column(
@@ -395,90 +919,139 @@ class _DashboardScreenState extends State<DashboardScreen> {
     });
   }
 
-  Widget _accountGrid(bool isWide) {
+  Widget _accountGrid(
+    bool isWide, {
+    List<Map<String, dynamic>>? accounts,
+  }) {
     final columns = isWide ? 3 : 1;
+    final visibleAccounts = accounts ?? _accounts;
 
     return GridView.count(
       crossAxisCount: columns,
       shrinkWrap: true,
       physics: const NeverScrollableScrollPhysics(),
-      mainAxisSpacing: 10,
-      crossAxisSpacing: 10,
-      childAspectRatio: isWide ? 2.25 : 3.0,
-      children: _accounts.map((account) {
+      mainAxisSpacing: 12,
+      crossAxisSpacing: 12,
+      childAspectRatio: isWide ? 2.15 : 1.9,
+      children: visibleAccounts.map((account) {
         final currency = account['currency_code'] as String;
         final isShared = account['visibility'] == 'shared';
-
-        // Bank and account identification details
-        final institution = account['institution_name']?.toString();
-        final lastFour = account['last_four']?.toString();
-
+        final type = account['account_type']?.toString() ?? 'other';
+        final institution = account['institution_name']?.toString() ?? '';
+        final lastFour = account['last_four']?.toString() ?? '';
         final accountDetails = <String>[
-          if (institution != null && institution.isNotEmpty) institution,
-          if (lastFour != null && lastFour.isNotEmpty) '•••• $lastFour',
+          if (institution.isNotEmpty) institution,
+          if (lastFour.isNotEmpty) '•••• $lastFour',
         ].join(' · ');
+        final tint =
+            isShared ? const Color(0xFF7B61A8) : const Color(0xFF246BFD);
 
         return Card(
+          clipBehavior: Clip.antiAlias,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(18),
+            side: const BorderSide(color: Color(0xFFE8ECF3)),
+          ),
           child: Padding(
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.all(17),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Row(
                   children: [
-                    Icon(
-                      _accountIcon(account['account_type'] as String),
-                      color: const Color(0xFF246BFD),
+                    Container(
+                      width: 40,
+                      height: 40,
+                      decoration: BoxDecoration(
+                        color: tint.withValues(alpha: 0.10),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Icon(_accountIcon(type), color: tint, size: 21),
                     ),
-                    const SizedBox(width: 8),
+                    const SizedBox(width: 11),
                     Expanded(
                       child: Text(
-                        account['name'] as String,
+                        account['name']?.toString() ?? 'Account',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
-                          fontWeight: FontWeight.w700,
+                          fontWeight: FontWeight.w800,
+                          fontSize: 14,
                         ),
                       ),
                     ),
-                    Icon(
-                      isShared ? Icons.groups_outlined : Icons.person_outline,
-                      color: Colors.grey,
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 5),
+                      decoration: BoxDecoration(
+                        color: tint.withValues(alpha: 0.10),
+                        borderRadius: BorderRadius.circular(7),
+                      ),
+                      child: Text(
+                        isShared ? 'SHARED' : 'PERSONAL',
+                        style: TextStyle(
+                          color: tint,
+                          fontSize: 9,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 0.35,
+                        ),
+                      ),
                     ),
                   ],
                 ),
-
-                // Bank name and masked account digits
                 if (accountDetails.isNotEmpty)
+                  Row(
+                    children: [
+                      Icon(Icons.account_balance_outlined,
+                          size: 15, color: Colors.grey.shade600),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          accountDetails,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                              color: Colors.grey.shade600, fontSize: 12),
+                        ),
+                      ),
+                    ],
+                  )
+                else
                   Text(
-                    accountDetails,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: Colors.grey.shade600,
-                      fontSize: 12,
-                    ),
+                    _accountTypeLabel(type),
+                    style: TextStyle(color: Colors.grey.shade600, fontSize: 12),
                   ),
-
                 Text(
                   _money(
-                    (account['current_balance_minor'] as num).toInt(),
+                    (account['current_balance_minor'] as num?)?.toInt() ?? 0,
                     currency,
                   ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
-                    fontSize: 20,
+                    fontSize: 21,
                     fontWeight: FontWeight.w800,
+                    letterSpacing: -0.3,
                   ),
                 ),
-
-                Text(
-                  '${account['account_type']} · '
-                  '${isShared ? 'Shared' : 'Personal'} · $currency',
-                  style: TextStyle(
-                    color: Colors.grey.shade600,
-                    fontSize: 12,
-                  ),
+                Row(
+                  children: [
+                    Text(
+                      _accountTypeLabel(type),
+                      style:
+                          TextStyle(color: Colors.grey.shade600, fontSize: 11),
+                    ),
+                    const Spacer(),
+                    Text(
+                      currency,
+                      style: TextStyle(
+                        color: Colors.grey.shade600,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -488,8 +1061,19 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
+  String _accountTypeLabel(String type) => switch (type) {
+        'bank' => 'Bank account',
+        'cash' => 'Cash',
+        'wallet' => 'Digital wallet',
+        'credit_card' => 'Credit card',
+        'investment' => 'Investment',
+        _ => 'Other account',
+      };
+
   Widget _transactionTile(Map<String, dynamic> row) {
     final type = row['transaction_type'] as String;
+    final isReversal = row['reversal_of_id'] != null;
+    final isReversed = _reversedTransactionIds.contains(row['id']?.toString());
     final currency = row['currency_code'] as String;
     final amount = (row['amount_minor'] as num).toInt();
     final positive = type == 'income';
@@ -516,14 +1100,44 @@ class _DashboardScreenState extends State<DashboardScreen> {
             color:
                 positive ? const Color(0xFF159C67) : const Color(0xFF68758A)),
       ),
-      title: Text(row['category_name'] as String,
-          style: const TextStyle(fontWeight: FontWeight.w600)),
+      title: Wrap(
+        spacing: 8,
+        runSpacing: 4,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Text(row['category_name'] as String,
+              style: const TextStyle(fontWeight: FontWeight.w600)),
+          if (isReversal)
+            _transactionStatusBadge('REVERSAL', const Color(0xFF7B61A8))
+          else if (isReversed)
+            _transactionStatusBadge('REVERSED', const Color(0xFF68758A)),
+        ],
+      ),
       subtitle: Text(
           '${row['description'] ?? accountName} · ${date == null ? '' : DateFormat('d MMM yyyy').format(date)}'),
       trailing: Text('$sign${_money(amount, currency)}',
           style: TextStyle(
               fontWeight: FontWeight.bold,
               color: positive ? const Color(0xFF159C67) : Colors.black87)),
+    );
+  }
+
+  Widget _transactionStatusBadge(String label, Color color) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(7),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          color: color,
+          fontSize: 10,
+          fontWeight: FontWeight.w800,
+          letterSpacing: 0.3,
+        ),
+      ),
     );
   }
 
