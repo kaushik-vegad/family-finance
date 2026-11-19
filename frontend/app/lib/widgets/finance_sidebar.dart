@@ -70,7 +70,9 @@ extension FinanceSectionDetails on FinanceSection {
   bool get isAvailable =>
       this == FinanceSection.dashboard ||
       this == FinanceSection.accounts ||
-      this == FinanceSection.transactions;
+      this == FinanceSection.transactions ||
+      this == FinanceSection.budget ||
+      this == FinanceSection.cashFlow;
 }
 
 class FinanceSidebar extends StatelessWidget {

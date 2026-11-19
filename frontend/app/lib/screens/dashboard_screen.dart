@@ -4,6 +4,8 @@ import 'package:intl/intl.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'transactions_screen.dart';
 import '../widgets/finance_sidebar.dart';
+import 'cash_flow_screen.dart';
+import 'budget_screen.dart';
 
 class DashboardScreen extends StatefulWidget {
   const DashboardScreen({super.key, required this.households});
@@ -326,13 +328,52 @@ class _DashboardScreenState extends State<DashboardScreen> {
     setState(() => _activeSection = section);
   }
 
-  Widget _sectionContent({required String currency, required bool isWide}) {
+  Widget _sectionContent({
+    required String currency,
+    required bool isWide,
+  }) {
     if (_activeSection == FinanceSection.dashboard) {
-      return _dashboardContent(currency: currency, isWide: isWide);
+      return _dashboardContent(
+        currency: currency,
+        isWide: isWide,
+      );
     }
+
     if (_activeSection == FinanceSection.accounts) {
       return _accountsContent(isWide: isWide);
     }
+
+    if (_activeSection == FinanceSection.budget) {
+      final household = _household;
+
+      if (household == null) {
+        return const SizedBox.shrink();
+      }
+
+      return BudgetScreen(
+        householdId: household['id'] as String,
+        householdName: household['name'] as String? ?? 'My household',
+        accounts: List<Map<String, dynamic>>.from(_accounts),
+        initialCurrency: currency,
+        role: _role ?? 'viewer',
+      );
+    }
+
+    if (_activeSection == FinanceSection.cashFlow) {
+      final household = _household;
+
+      if (household == null) {
+        return const SizedBox.shrink();
+      }
+
+      return CashFlowScreen(
+        householdId: household['id'] as String,
+        householdName: household['name'] as String? ?? 'My household',
+        accounts: List<Map<String, dynamic>>.from(_accounts),
+        initialCurrency: currency,
+      );
+    }
+
     return _comingSoonContent(_activeSection);
   }
 

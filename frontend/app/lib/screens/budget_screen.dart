@@ -1,0 +1,988 @@
+import 'package:intl/intl.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+/// Monthly category budgets for one household.
+///
+/// Actual spending is calculated from expense transactions visible to the
+/// signed-in user's household role. Transfers, reversal entries, and original
+/// transactions that have been reversed are excluded.
+class BudgetScreen extends StatefulWidget {
+  const BudgetScreen({
+    super.key,
+    required this.householdId,
+    required this.householdName,
+    required this.accounts,
+    required this.initialCurrency,
+    required this.role,
+  });
+
+  final String householdId;
+  final String householdName;
+  final List<Map<String, dynamic>> accounts;
+  final String initialCurrency;
+  final String role;
+
+  @override
+  State<BudgetScreen> createState() => _BudgetScreenState();
+}
+
+class _BudgetScreenState extends State<BudgetScreen> {
+  final SupabaseClient _client = Supabase.instance.client;
+
+  static const _primaryColor = Color(0xFF246BFD);
+  static const _incomeColor = Color(0xFF159C67);
+  static const _warningColor = Color(0xFFE0A12B);
+  static const _expenseColor = Color(0xFFE16A48);
+
+  late DateTime _month;
+  late String _currency;
+  bool _loading = true;
+  String? _error;
+  List<Map<String, dynamic>> _budgets = [];
+  List<Map<String, dynamic>> _expenseTransactions = [];
+  Set<String> _reversedTransactionIds = <String>{};
+
+  bool get _canEdit => widget.role != 'viewer';
+  bool get _canDelete => widget.role == 'owner' || widget.role == 'admin';
+
+  @override
+  void initState() {
+    super.initState();
+    final now = DateTime.now();
+    _month = DateTime(now.year, now.month);
+    final currencies = _availableCurrencies;
+    _currency = currencies.contains(widget.initialCurrency)
+        ? widget.initialCurrency
+        : currencies.first;
+    _loadBudgetData();
+  }
+
+  List<String> get _availableCurrencies {
+    final values = widget.accounts
+        .map((account) => account['currency_code']?.toString() ?? '')
+        .where((value) => value.isNotEmpty)
+        .toSet()
+        .toList()
+      ..sort();
+    if (values.isEmpty) values.add(widget.initialCurrency);
+    return values;
+  }
+
+  String get _monthStart => DateFormat('yyyy-MM-dd').format(_month);
+
+  String get _monthEnd => DateFormat('yyyy-MM-dd').format(
+        DateTime(_month.year, _month.month + 1, 0),
+      );
+
+  String _normaliseCategory(String value) => value.trim().toLowerCase();
+
+  Future<void> _loadBudgetData() async {
+    if (!mounted) return;
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+
+    try {
+      final budgetRows = await _client
+          .from('budgets')
+          .select('id, category_name, currency_code, limit_minor, month_start')
+          .eq('household_id', widget.householdId)
+          .eq('month_start', _monthStart)
+          .order('category_name');
+
+      // RLS limits these rows to transactions this user may access.
+      final expenseRows = await _client
+          .from('transactions')
+          .select(
+            'id, transaction_type, amount_minor, currency_code, '
+            'category_name, transaction_date, reversal_of_id',
+          )
+          .eq('household_id', widget.householdId)
+          .eq('transaction_type', 'expense')
+          .gte('transaction_date', _monthStart)
+          .lte('transaction_date', _monthEnd)
+          .order('transaction_date', ascending: false);
+
+      // Load all reversal links so an original expense is excluded even when
+      // its reversal was recorded in a different month.
+      final reversalRows = await _client
+          .from('transactions')
+          .select('reversal_of_id')
+          .eq('household_id', widget.householdId)
+          .not('reversal_of_id', 'is', null);
+
+      final reversedIds = reversalRows
+          .map((row) => row['reversal_of_id']?.toString())
+          .whereType<String>()
+          .toSet();
+
+      if (!mounted) return;
+      setState(() {
+        _budgets = List<Map<String, dynamic>>.from(budgetRows);
+        _expenseTransactions = List<Map<String, dynamic>>.from(expenseRows);
+        _reversedTransactionIds = reversedIds;
+        _loading = false;
+      });
+    } on PostgrestException catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _error = error.message;
+        _loading = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _error = error.toString();
+        _loading = false;
+      });
+    }
+  }
+
+  List<Map<String, dynamic>> get _currencyBudgets => _budgets
+      .where((row) => row['currency_code']?.toString() == _currency)
+      .toList();
+
+  Map<String, _CategorySpend> get _spendingByCategory {
+    final totals = <String, _CategorySpend>{};
+
+    for (final row in _expenseTransactions) {
+      if (row['currency_code']?.toString() != _currency ||
+          row['reversal_of_id'] != null ||
+          _reversedTransactionIds.contains(row['id']?.toString())) {
+        continue;
+      }
+
+      final rawCategory = row['category_name']?.toString().trim() ?? '';
+      final category = rawCategory.isEmpty ? 'Uncategorised' : rawCategory;
+      final key = _normaliseCategory(category);
+      final amount = (row['amount_minor'] as num?)?.toInt() ?? 0;
+      final existing = totals[key];
+
+      if (existing == null) {
+        totals[key] = _CategorySpend(category: category, amount: amount);
+      } else {
+        existing.amount += amount;
+      }
+    }
+
+    return totals;
+  }
+
+  int get _totalBudgeted => _currencyBudgets.fold<int>(
+        0,
+        (sum, row) => sum + ((row['limit_minor'] as num?)?.toInt() ?? 0),
+      );
+
+  int get _totalSpent => _spendingByCategory.values.fold<int>(
+        0,
+        (sum, item) => sum + item.amount,
+      );
+
+  int get _budgetedSpend => _currencyBudgets.fold<int>(
+        0,
+        (sum, row) => sum + _spentFor(row['category_name']?.toString() ?? ''),
+      );
+
+  // Spending in categories without a configured limit is shown separately and
+  // does not reduce the remaining amount across the categories that are budgeted.
+  int get _remaining => _totalBudgeted - _budgetedSpend;
+
+  int _spentFor(String category) =>
+      _spendingByCategory[_normaliseCategory(category)]?.amount ?? 0;
+
+  List<_CategorySpend> get _unbudgetedSpending {
+    final budgetedCategories = _currencyBudgets
+        .map((row) => _normaliseCategory(row['category_name'].toString()))
+        .toSet();
+    final result = _spendingByCategory.entries
+        .where((entry) => !budgetedCategories.contains(entry.key))
+        .map((entry) => entry.value)
+        .toList()
+      ..sort((a, b) => b.amount.compareTo(a.amount));
+    return result;
+  }
+
+  List<String> get _suggestedCategories {
+    final values = _spendingByCategory.values
+        .map((item) => item.category)
+        .toSet()
+        .toList()
+      ..sort();
+    return values;
+  }
+
+  String _money(int minor) {
+    final value = minor / 100;
+    try {
+      return NumberFormat.currency(name: _currency, decimalDigits: 2)
+          .format(value);
+    } catch (_) {
+      return '$_currency ${value.toStringAsFixed(2)}';
+    }
+  }
+
+  Future<void> _changeMonth(int difference) async {
+    setState(() {
+      _month = DateTime(_month.year, _month.month + difference);
+    });
+    await _loadBudgetData();
+  }
+
+  Future<void> _changeCurrency(String? value) async {
+    if (value == null || value == _currency) return;
+    setState(() => _currency = value);
+  }
+
+  Future<void> _showBudgetDialog({Map<String, dynamic>? existing}) async {
+    if (!_canEdit) return;
+
+    final result = await showDialog<_BudgetInput>(
+      context: context,
+      builder: (_) => _BudgetDialog(
+        initialCategory: existing?['category_name']?.toString() ?? '',
+        initialAmountMinor: (existing?['limit_minor'] as num?)?.toInt(),
+        suggestedCategories: _suggestedCategories,
+      ),
+    );
+
+    if (result == null || !mounted) return;
+
+    final category = result.category.trim();
+    final categoryKey = _normaliseCategory(category);
+    final existingId = existing?['id']?.toString();
+    final duplicate = _currencyBudgets.any((row) {
+      return row['id']?.toString() != existingId &&
+          _normaliseCategory(row['category_name']?.toString() ?? '') ==
+              categoryKey;
+    });
+
+    if (duplicate) {
+      _showMessage('A budget already exists for this category and month.');
+      return;
+    }
+
+    try {
+      if (existingId != null) {
+        await _client.from('budgets').update({
+          'category_name': category,
+          'limit_minor': result.limitMinor,
+        }).eq('id', existingId);
+      } else {
+        await _client.from('budgets').insert({
+          'household_id': widget.householdId,
+          'category_name': category,
+          'currency_code': _currency,
+          'limit_minor': result.limitMinor,
+          'month_start': _monthStart,
+          'created_by': _client.auth.currentUser!.id,
+        });
+      }
+      await _loadBudgetData();
+      _showMessage(existingId == null ? 'Budget created.' : 'Budget updated.');
+    } on PostgrestException catch (error) {
+      if (error.code == '23505') {
+        _showMessage('A budget for this category already exists this month.');
+      } else {
+        _showMessage('Could not save budget: ${error.message}');
+      }
+    } catch (error) {
+      _showMessage('Could not save budget: $error');
+    }
+  }
+
+  Future<void> _deleteBudget(Map<String, dynamic> row) async {
+    if (!_canDelete) return;
+    final category = row['category_name']?.toString() ?? 'this budget';
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Delete budget?'),
+        content: Text(
+            'Delete the $category budget for ${DateFormat('MMMM yyyy').format(_month)}?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true || !mounted) return;
+    try {
+      await _client.from('budgets').delete().eq('id', row['id']);
+      await _loadBudgetData();
+      _showMessage('Budget deleted.');
+    } on PostgrestException catch (error) {
+      _showMessage('Could not delete budget: ${error.message}');
+    } catch (error) {
+      _showMessage('Could not delete budget: $error');
+    }
+  }
+
+  void _showMessage(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Widget _summaryCard({
+    required String label,
+    required String value,
+    required IconData icon,
+    required Color color,
+    String? footnote,
+  }) {
+    return SizedBox(
+      width: 230,
+      child: Card(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Row(
+            children: [
+              Container(
+                width: 42,
+                height: 42,
+                decoration: BoxDecoration(
+                  color: color.withValues(alpha: 0.11),
+                  borderRadius: BorderRadius.circular(13),
+                ),
+                child: Icon(icon, color: color),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(label,
+                        style: TextStyle(
+                            color: Colors.grey.shade700, fontSize: 12)),
+                    const SizedBox(height: 5),
+                    Text(
+                      value,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          fontSize: 17, fontWeight: FontWeight.w800),
+                    ),
+                    if (footnote != null) ...[
+                      const SizedBox(height: 2),
+                      Text(footnote,
+                          style: TextStyle(
+                              color: Colors.grey.shade600, fontSize: 10)),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _sectionCard({
+    required String title,
+    required Widget child,
+    IconData? icon,
+    Widget? trailing,
+  }) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                if (icon != null) ...[
+                  Icon(icon, color: _primaryColor, size: 20),
+                  const SizedBox(width: 8),
+                ],
+                Expanded(
+                  child: Text(title,
+                      style: const TextStyle(
+                          fontSize: 16, fontWeight: FontWeight.w800)),
+                ),
+                if (trailing != null) trailing,
+              ],
+            ),
+            const SizedBox(height: 16),
+            child,
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _budgetCard(Map<String, dynamic> row) {
+    final category = row['category_name']?.toString() ?? 'Category';
+    final limit = (row['limit_minor'] as num?)?.toInt() ?? 0;
+    final spent = _spentFor(category);
+    final ratio = limit <= 0 ? 0.0 : spent / limit;
+    final percentage = ratio * 100;
+    final isOver = ratio >= 1;
+    final isNear = ratio >= 0.8 && !isOver;
+    final color = isOver
+        ? _expenseColor
+        : isNear
+            ? _warningColor
+            : _incomeColor;
+    final status = isOver
+        ? 'Over budget'
+        : isNear
+            ? 'Near limit'
+            : 'On track';
+    final remaining = limit - spent;
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(category,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          fontSize: 15, fontWeight: FontWeight.w800)),
+                ),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: color.withValues(alpha: 0.11),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    status,
+                    style: TextStyle(
+                      color: color,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+                if (_canEdit) ...[
+                  const SizedBox(width: 4),
+                  IconButton(
+                    tooltip: 'Edit budget',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () => _showBudgetDialog(existing: row),
+                    icon: const Icon(Icons.edit_outlined, size: 18),
+                  ),
+                ],
+                if (_canDelete)
+                  IconButton(
+                    tooltip: 'Delete budget',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () => _deleteBudget(row),
+                    icon: const Icon(Icons.delete_outline, size: 18),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 18,
+              runSpacing: 8,
+              children: [
+                _amountLabel('Spent', _money(spent)),
+                _amountLabel('Budget', _money(limit)),
+                _amountLabel(
+                  remaining >= 0 ? 'Remaining' : 'Over by',
+                  _money(remaining.abs()),
+                  valueColor: remaining < 0 ? _expenseColor : _incomeColor,
+                ),
+              ],
+            ),
+            const SizedBox(height: 11),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(20),
+              child: LinearProgressIndicator(
+                value: ratio.clamp(0.0, 1.0).toDouble(),
+                minHeight: 9,
+                color: color,
+                backgroundColor: const Color(0xFFEFF1F5),
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              '${percentage.toStringAsFixed(1)}% used',
+              style: TextStyle(color: Colors.grey.shade600, fontSize: 11),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _amountLabel(String label, String value, {Color? valueColor}) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(label,
+            style: TextStyle(color: Colors.grey.shade600, fontSize: 11)),
+        const SizedBox(height: 3),
+        Text(value,
+            style: TextStyle(
+                color: valueColor, fontWeight: FontWeight.w700, fontSize: 13)),
+      ],
+    );
+  }
+
+  Widget _unbudgetedSection() {
+    final items = _unbudgetedSpending;
+    if (items.isEmpty) return const SizedBox.shrink();
+
+    return _sectionCard(
+      title: 'Spending without a budget',
+      icon: Icons.info_outline_rounded,
+      child: Column(
+        children: items.map((item) {
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(item.category,
+                      maxLines: 1, overflow: TextOverflow.ellipsis),
+                ),
+                Text(_money(item.amount),
+                    style: const TextStyle(fontWeight: FontWeight.w700)),
+              ],
+            ),
+          );
+        }).toList(),
+      ),
+    );
+  }
+
+  Widget _alertSummary() {
+    final over = _currencyBudgets.where((row) {
+      final limit = (row['limit_minor'] as num?)?.toInt() ?? 0;
+      return limit > 0 && _spentFor(row['category_name'].toString()) >= limit;
+    }).length;
+    final near = _currencyBudgets.where((row) {
+      final limit = (row['limit_minor'] as num?)?.toInt() ?? 0;
+      final spent = _spentFor(row['category_name'].toString());
+      return limit > 0 && spent >= limit * 0.8 && spent < limit;
+    }).length;
+
+    if (over == 0 && near == 0) return const SizedBox.shrink();
+
+    final isOver = over > 0;
+    final color = isOver ? _expenseColor : _warningColor;
+    final message = [
+      if (over > 0)
+        '$over ${over == 1 ? 'category is' : 'categories are'} over budget',
+      if (near > 0)
+        '$near ${near == 1 ? 'category is nearing its limit' : 'categories are nearing their limits'}',
+    ].join(' · ');
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Row(
+          children: [
+            Icon(Icons.notifications_active_outlined, color: color),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                message,
+                style: TextStyle(color: color, fontWeight: FontWeight.w700),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final monthLabel = DateFormat('MMMM yyyy').format(_month);
+
+    return RefreshIndicator(
+      onRefresh: _loadBudgetData,
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 1250),
+          child: ListView(
+            key: const PageStorageKey<String>('budget-page-list'),
+            padding: const EdgeInsets.fromLTRB(20, 28, 20, 40),
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Monthly Budget',
+                          style: Theme.of(context)
+                              .textTheme
+                              .headlineMedium
+                              ?.copyWith(fontWeight: FontWeight.w800),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          'Plan category limits and keep track of household spending.',
+                          style: TextStyle(color: Colors.grey.shade700),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (_canEdit)
+                    FilledButton.icon(
+                      onPressed: _loading ? null : () => _showBudgetDialog(),
+                      icon: const Icon(Icons.add, size: 18),
+                      label: const Text('Add budget'),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 18),
+              Wrap(
+                spacing: 10,
+                runSpacing: 10,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: const Color(0xFFE1E6EF)),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          tooltip: 'Previous month',
+                          visualDensity: VisualDensity.compact,
+                          onPressed: _loading ? null : () => _changeMonth(-1),
+                          icon: const Icon(Icons.chevron_left),
+                        ),
+                        Text(monthLabel,
+                            style: const TextStyle(
+                                fontWeight: FontWeight.w700, fontSize: 13)),
+                        IconButton(
+                          tooltip: 'Next month',
+                          visualDensity: VisualDensity.compact,
+                          onPressed: _loading ? null : () => _changeMonth(1),
+                          icon: const Icon(Icons.chevron_right),
+                        ),
+                      ],
+                    ),
+                  ),
+                  SizedBox(
+                    width: 145,
+                    child: DropdownButtonFormField<String>(
+                      initialValue: _currency,
+                      isExpanded: true,
+                      decoration: const InputDecoration(
+                        labelText: 'Currency',
+                        prefixIcon: Icon(Icons.currency_exchange),
+                      ),
+                      items: _availableCurrencies
+                          .map((value) => DropdownMenuItem(
+                                value: value,
+                                child: Text(value),
+                              ))
+                          .toList(),
+                      onChanged: _loading ? null : _changeCurrency,
+                    ),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: _loading ? null : _loadBudgetData,
+                    icon: const Icon(Icons.refresh, size: 18),
+                    label: const Text('Refresh'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 18),
+              if (_loading)
+                const Padding(
+                  padding: EdgeInsets.all(48),
+                  child: Center(child: CircularProgressIndicator()),
+                )
+              else if (_error != null)
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(20),
+                    child: Column(
+                      children: [
+                        const Icon(Icons.cloud_off_outlined, size: 36),
+                        const SizedBox(height: 8),
+                        const Text('Could not load budget data'),
+                        const SizedBox(height: 6),
+                        SelectableText(_error!, textAlign: TextAlign.center),
+                        const SizedBox(height: 12),
+                        FilledButton.icon(
+                          onPressed: _loadBudgetData,
+                          icon: const Icon(Icons.refresh),
+                          label: const Text('Try again'),
+                        ),
+                      ],
+                    ),
+                  ),
+                )
+              else ...[
+                Wrap(
+                  spacing: 12,
+                  runSpacing: 12,
+                  children: [
+                    _summaryCard(
+                      label: 'Total budgeted',
+                      value: _money(_totalBudgeted),
+                      icon: Icons.account_balance_wallet_outlined,
+                      color: _primaryColor,
+                    ),
+                    _summaryCard(
+                      label: 'Total spent',
+                      value: _money(_totalSpent),
+                      icon: Icons.trending_down,
+                      color: _expenseColor,
+                    ),
+                    _summaryCard(
+                      label: _remaining >= 0 ? 'Remaining' : 'Over budget',
+                      value: _money(_remaining.abs()),
+                      icon: _remaining >= 0
+                          ? Icons.savings_outlined
+                          : Icons.warning_amber_rounded,
+                      color: _remaining >= 0 ? _incomeColor : _expenseColor,
+                      footnote: _remaining >= 0
+                          ? 'Across all categories'
+                          : 'Spent above total limits',
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                _alertSummary(),
+                _sectionCard(
+                  title: 'Category budgets',
+                  icon: Icons.pie_chart_outline_rounded,
+                  trailing: Text(
+                    '${_currencyBudgets.length} ${_currencyBudgets.length == 1 ? 'category' : 'categories'}',
+                    style: TextStyle(color: Colors.grey.shade600, fontSize: 12),
+                  ),
+                  child: _currencyBudgets.isEmpty
+                      ? Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 22),
+                          child: Center(
+                            child: Column(
+                              children: [
+                                Icon(Icons.savings_outlined,
+                                    size: 34, color: Colors.grey.shade500),
+                                const SizedBox(height: 8),
+                                const Text('No budgets for this month yet.'),
+                                if (_canEdit) ...[
+                                  const SizedBox(height: 10),
+                                  OutlinedButton.icon(
+                                    onPressed: () => _showBudgetDialog(),
+                                    icon: const Icon(Icons.add, size: 18),
+                                    label: const Text('Create first budget'),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        )
+                      : Column(
+                          children: _currencyBudgets.map(_budgetCard).toList(),
+                        ),
+                ),
+                const SizedBox(height: 14),
+                _unbudgetedSection(),
+                const SizedBox(height: 12),
+                Text(
+                  'Reporting note: actual spending uses expense transactions visible to your household role. Transfers, reversal entries and the original transactions they reverse are excluded. Amounts are not converted between currencies.',
+                  style: TextStyle(color: Colors.grey.shade600, fontSize: 11),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CategorySpend {
+  _CategorySpend({required this.category, required this.amount});
+
+  final String category;
+  int amount;
+}
+
+class _BudgetInput {
+  const _BudgetInput({required this.category, required this.limitMinor});
+
+  final String category;
+  final int limitMinor;
+}
+
+class _BudgetDialog extends StatefulWidget {
+  const _BudgetDialog({
+    required this.initialCategory,
+    required this.initialAmountMinor,
+    required this.suggestedCategories,
+  });
+
+  final String initialCategory;
+  final int? initialAmountMinor;
+  final List<String> suggestedCategories;
+
+  @override
+  State<_BudgetDialog> createState() => _BudgetDialogState();
+}
+
+class _BudgetDialogState extends State<_BudgetDialog> {
+  late final TextEditingController _categoryController;
+  late final TextEditingController _amountController;
+  String? _validationError;
+
+  @override
+  void initState() {
+    super.initState();
+    _categoryController = TextEditingController(text: widget.initialCategory);
+    _amountController = TextEditingController(
+      text: widget.initialAmountMinor == null
+          ? ''
+          : (widget.initialAmountMinor! / 100).toStringAsFixed(2),
+    );
+  }
+
+  @override
+  void dispose() {
+    _categoryController.dispose();
+    _amountController.dispose();
+    super.dispose();
+  }
+
+  void _selectSuggestedCategory(String value) {
+    setState(() {
+      _categoryController.text = value;
+      _validationError = null;
+    });
+  }
+
+  void _submit() {
+    final category = _categoryController.text.trim();
+    final amount = double.tryParse(_amountController.text.trim());
+
+    if (category.isEmpty || category.length > 80) {
+      setState(() =>
+          _validationError = 'Enter a category name (up to 80 characters).');
+      return;
+    }
+    if (amount == null || !amount.isFinite || amount <= 0) {
+      setState(
+          () => _validationError = 'Enter a budget amount greater than zero.');
+      return;
+    }
+    final minor = (amount * 100).round();
+    if (minor <= 0) {
+      setState(() => _validationError = 'The amount is too small.');
+      return;
+    }
+
+    Navigator.pop(
+      context,
+      _BudgetInput(category: category, limitMinor: minor),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final suggestions = widget.suggestedCategories
+        .where((value) =>
+            value.toLowerCase() !=
+            _categoryController.text.trim().toLowerCase())
+        .take(8)
+        .toList();
+
+    return AlertDialog(
+      title: Text(
+          widget.initialCategory.isEmpty ? 'Create budget' : 'Edit budget'),
+      content: SingleChildScrollView(
+        child: SizedBox(
+          width: 420,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TextField(
+                controller: _categoryController,
+                maxLength: 80,
+                textCapitalization: TextCapitalization.words,
+                decoration: const InputDecoration(
+                  labelText: 'Category',
+                  hintText: 'e.g. Groceries, Rent, Transport',
+                ),
+                onChanged: (_) => setState(() => _validationError = null),
+              ),
+              if (suggestions.isNotEmpty) ...[
+                const SizedBox(height: 4),
+                Text('Use an existing expense category',
+                    style:
+                        TextStyle(color: Colors.grey.shade600, fontSize: 11)),
+                const SizedBox(height: 7),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: suggestions
+                      .map((value) => ActionChip(
+                            label: Text(value),
+                            onPressed: () => _selectSuggestedCategory(value),
+                          ))
+                      .toList(),
+                ),
+              ],
+              const SizedBox(height: 12),
+              TextField(
+                controller: _amountController,
+                keyboardType:
+                    const TextInputType.numberWithOptions(decimal: true),
+                decoration: const InputDecoration(
+                  labelText: 'Monthly limit',
+                  hintText: 'e.g. 10000',
+                ),
+                onChanged: (_) => setState(() => _validationError = null),
+                onSubmitted: (_) => _submit(),
+              ),
+              if (_validationError != null) ...[
+                const SizedBox(height: 10),
+                Text(
+                  _validationError!,
+                  style: TextStyle(
+                      color: Theme.of(context).colorScheme.error, fontSize: 12),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: _submit,
+          child: const Text('Save budget'),
+        ),
+      ],
+    );
+  }
+}

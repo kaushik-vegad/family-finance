@@ -48,7 +48,11 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
   String _accountFilter = 'all';
   String _categoryFilter = 'all';
   String _currencyFilter = 'all';
+  String _periodFilter = 'all';
+  String _statusFilter = 'all';
   DateTimeRange? _dateRange;
+  int _sortColumnIndex = 0;
+  bool _sortAscending = false;
 
   Map<String, dynamic> get _accountsById => {
         for (final account in widget.accounts) account['id'] as String: account,
@@ -155,13 +159,21 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
 
   List<Map<String, dynamic>> get _filteredTransactions {
     final query = _search.trim().toLowerCase();
+    final now = DateTime.now();
+    final periodStart = switch (_periodFilter) {
+      'last30' => DateTime(now.year, now.month, now.day)
+          .subtract(const Duration(days: 29)),
+      'last3months' => DateTime(now.year, now.month - 2, 1),
+      'thisyear' => DateTime(now.year, 1, 1),
+      _ => null,
+    };
 
     return _transactions.where((row) {
       final type = row['transaction_type']?.toString() ?? '';
       final accountId = row['account_id']?.toString() ?? '';
       final transferAccountId = row['transfer_account_id']?.toString();
       final category = row['category_name']?.toString() ?? '';
-      final description = row['description']?.toString() ?? '';
+      final description = _tableDescription(row);
       final currency = row['currency_code']?.toString() ?? '';
       final date = DateTime.tryParse(row['transaction_date']?.toString() ?? '');
 
@@ -173,7 +185,11 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
       }
       if (_categoryFilter != 'all' && category != _categoryFilter) return false;
       if (_currencyFilter != 'all' && currency != _currencyFilter) return false;
-      if (_dateRange != null) {
+
+      if (periodStart != null && (date == null || date.isBefore(periodStart))) {
+        return false;
+      }
+      if (_periodFilter == 'custom' && _dateRange != null) {
         if (date == null) return false;
         final day = DateTime(date.year, date.month, date.day);
         final start = DateTime(
@@ -189,13 +205,25 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
         if (day.isBefore(start) || day.isAfter(end)) return false;
       }
 
+      if (_statusFilter == 'reversal' && !_isReversal(row)) return false;
+      if (_statusFilter == 'reversed' && !_isReversedOriginal(row)) {
+        return false;
+      }
+      if (_statusFilter == 'active' &&
+          (_isReversal(row) || _isReversedOriginal(row))) {
+        return false;
+      }
+
       if (query.isNotEmpty) {
         final accountName = _accountName(accountId).toLowerCase();
         final targetName = transferAccountId == null
             ? ''
             : _accountName(transferAccountId).toLowerCase();
+        final transactionIds =
+            '${row['id'] ?? ''} ${row['reversal_of_id'] ?? ''}';
         final searchable =
-            '$category $description $accountName $targetName'.toLowerCase();
+            '$category $description $accountName $targetName $transactionIds'
+                .toLowerCase();
         if (!searchable.contains(query)) return false;
       }
 
@@ -223,6 +251,30 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
   bool _isReversedOriginal(Map<String, dynamic> row) =>
       _reversedTransactionIds.contains(row['id']?.toString());
 
+  String _statusLabel(Map<String, dynamic> row) => _isReversal(row)
+      ? 'Reversal'
+      : _isReversedOriginal(row)
+          ? 'Reversed'
+          : 'Active';
+
+  /// Produces a readable table description without exposing generated UUIDs.
+  String _tableDescription(Map<String, dynamic> row) {
+    if (_isReversal(row)) {
+      final reason = row['reversal_reason']?.toString().trim() ?? '';
+      return reason.isEmpty ? 'Reversal transaction' : 'Reversal · $reason';
+    }
+
+    final description = row['description']?.toString().trim() ?? '';
+    if (description.isNotEmpty) return description;
+
+    final category = row['category_name']?.toString().trim() ?? '';
+    if (category.isNotEmpty) return category;
+
+    final type = row['transaction_type']?.toString().trim() ?? '';
+    if (type.isEmpty) return 'No description';
+    return '${type[0].toUpperCase()}${type.substring(1)} transaction';
+  }
+
   int _totalFor(String type, String currency) {
     return _filteredTransactions
         .where((row) =>
@@ -236,48 +288,80 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
         );
   }
 
-  int _totalReversals(String currency) {
-    return _filteredTransactions
-        .where((row) => _isReversal(row) && row['currency_code'] == currency)
-        .fold<int>(
-          0,
-          (sum, row) => sum + (row['amount_minor'] as num).toInt(),
-        );
-  }
-
   List<Widget> _summaryCards() {
     final currencies =
         _currencyFilter == 'all' ? _currencies : <String>[_currencyFilter];
+    final visibleCurrencies = currencies.isEmpty ? <String>['INR'] : currencies;
+    final cards = <Widget>[];
 
-    if (currencies.isEmpty) {
-      return [
+    for (final currency in visibleCurrencies) {
+      final income = _totalFor('income', currency);
+      final expenses = _totalFor('expense', currency);
+      final netCashFlow = income - expenses;
+      cards.addAll([
         _summaryCard(
-            'Income', 'INR', 0, const Color(0xFF159C67), Icons.trending_up),
+          'Income',
+          currency,
+          income,
+          const Color(0xFF159C67),
+          Icons.trending_up,
+        ),
         _summaryCard(
-            'Expenses', 'INR', 0, const Color(0xFFE16A48), Icons.trending_down),
+          'Expenses',
+          currency,
+          expenses,
+          const Color(0xFFE16A48),
+          Icons.trending_down,
+        ),
         _summaryCard(
-            'Transfers', 'INR', 0, const Color(0xFF68758A), Icons.swap_horiz),
-        _summaryCard(
-            'Reversals', 'INR', 0, const Color(0xFF7B61A8), Icons.undo),
-      ];
+          'Net cash flow',
+          currency,
+          netCashFlow,
+          netCashFlow >= 0 ? const Color(0xFF246BFD) : const Color(0xFFE16A48),
+          Icons.show_chart,
+        ),
+      ]);
     }
+    cards.add(_countSummaryCard(_filteredTransactions.length));
+    return cards;
+  }
 
-    return currencies
-        .expand((currency) => [
-              _summaryCard('Income', currency, _totalFor('income', currency),
-                  const Color(0xFF159C67), Icons.trending_up),
-              _summaryCard('Expenses', currency, _totalFor('expense', currency),
-                  const Color(0xFFE16A48), Icons.trending_down),
-              _summaryCard(
-                  'Transfers',
-                  currency,
-                  _totalFor('transfer', currency),
-                  const Color(0xFF68758A),
-                  Icons.swap_horiz),
-              _summaryCard('Reversals', currency, _totalReversals(currency),
-                  const Color(0xFF7B61A8), Icons.undo),
-            ])
-        .toList();
+  Widget _countSummaryCard(int count) {
+    return SizedBox(
+      width: 220,
+      child: Card(
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Row(
+            children: [
+              const CircleAvatar(
+                backgroundColor: Color(0x1A246BFD),
+                foregroundColor: Color(0xFF246BFD),
+                child: Icon(Icons.receipt_long_outlined),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Transactions shown',
+                      style:
+                          TextStyle(color: Colors.grey.shade700, fontSize: 12),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      count.toString(),
+                      style: const TextStyle(fontWeight: FontWeight.w800),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   Widget _summaryCard(
@@ -332,7 +416,10 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
       helpText: 'Filter transactions by date',
     );
     if (picked != null && mounted) {
-      setState(() => _dateRange = picked);
+      setState(() {
+        _dateRange = picked;
+        _periodFilter = 'custom';
+      });
     }
   }
 
@@ -344,6 +431,8 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
       _accountFilter = 'all';
       _categoryFilter = 'all';
       _currencyFilter = 'all';
+      _periodFilter = 'all';
+      _statusFilter = 'all';
       _dateRange = null;
     });
   }
@@ -378,11 +467,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
 
       for (final row in rows) {
         final amount = (row['amount_minor'] as num).toInt() / 100;
-        final status = _isReversal(row)
-            ? 'Reversal'
-            : _isReversedOriginal(row)
-                ? 'Reversed'
-                : 'Active';
+        final status = _statusLabel(row);
         csvRows.add([
           row['transaction_date']?.toString() ?? '',
           row['transaction_type']?.toString() ?? '',
@@ -655,79 +740,206 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
     );
   }
 
-  Widget _transactionTile(Map<String, dynamic> row) {
-    final type = row['transaction_type']?.toString() ?? '';
-    final currency = row['currency_code']?.toString() ?? '';
-    final amount = (row['amount_minor'] as num).toInt();
-    final date = DateTime.tryParse(row['transaction_date']?.toString() ?? '');
-    final isIncome = type == 'income';
-    final isExpense = type == 'expense';
-    final isReversal = _isReversal(row);
-    final isReversed = _isReversedOriginal(row);
-    final color = isIncome
-        ? const Color(0xFF159C67)
-        : isExpense
-            ? const Color(0xFFE16A48)
-            : const Color(0xFF68758A);
-    final sign = isIncome
-        ? '+'
-        : isExpense
-            ? '−'
-            : '';
-    final fromName = _accountName(row['account_id']?.toString());
-    final toName = row['transfer_account_id'] == null
-        ? null
-        : _accountName(row['transfer_account_id'].toString());
-    final description = row['description']?.toString() ?? '';
-    final subtitleParts = <String>[
-      if (description.isNotEmpty) description,
-      if (type == 'transfer' && toName != null)
-        '$fromName → $toName'
-      else
-        fromName,
-      if (date != null) DateFormat('d MMM yyyy').format(date),
-    ];
+  Widget _transactionTable(List<Map<String, dynamic>> rows) {
+    final sortedRows = List<Map<String, dynamic>>.from(rows);
+    sortedRows.sort((a, b) {
+      int result;
+      switch (_sortColumnIndex) {
+        case 1:
+          result = _tableDescription(a)
+              .toLowerCase()
+              .compareTo(_tableDescription(b).toLowerCase());
+          break;
+        case 2:
+          result = (a['category_name']?.toString() ?? '')
+              .toLowerCase()
+              .compareTo((b['category_name']?.toString() ?? '').toLowerCase());
+          break;
+        case 3:
+          result = _accountName(a['account_id']?.toString())
+              .toLowerCase()
+              .compareTo(
+                  _accountName(b['account_id']?.toString()).toLowerCase());
+          break;
+        case 4:
+          result = ((a['amount_minor'] as num?) ?? 0)
+              .compareTo((b['amount_minor'] as num?) ?? 0);
+          break;
+        case 5:
+          result = _statusLabel(a).compareTo(_statusLabel(b));
+          break;
+        case 0:
+        default:
+          final dateA =
+              DateTime.tryParse(a['transaction_date']?.toString() ?? '') ??
+                  DateTime(1970);
+          final dateB =
+              DateTime.tryParse(b['transaction_date']?.toString() ?? '') ??
+                  DateTime(1970);
+          result = dateA.compareTo(dateB);
+      }
+      return _sortAscending ? result : -result;
+    });
 
-    return Card(
-      margin: const EdgeInsets.only(bottom: 8),
-      child: ListTile(
-        onTap: () => _showDetails(row),
-        leading: CircleAvatar(
-          backgroundColor: color.withValues(alpha: 0.12),
-          foregroundColor: color,
-          child: Icon(
-            isIncome
-                ? Icons.south_west
-                : isExpense
-                    ? Icons.north_east
-                    : Icons.swap_horiz,
-          ),
-        ),
-        title: Wrap(
-          spacing: 8,
-          runSpacing: 4,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            Text(
-              row['category_name']?.toString() ?? 'Transaction',
-              style: const TextStyle(fontWeight: FontWeight.w700),
+    void setSort(int columnIndex, bool ascending) {
+      setState(() {
+        _sortColumnIndex = columnIndex;
+        _sortAscending = ascending;
+      });
+    }
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        return Card(
+          clipBehavior: Clip.antiAlias,
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(minWidth: constraints.maxWidth),
+              child: DataTable(
+                sortColumnIndex: _sortColumnIndex,
+                sortAscending: _sortAscending,
+                headingRowHeight: 50,
+                dataRowMinHeight: 64,
+                dataRowMaxHeight: 78,
+                columnSpacing: 12,
+                horizontalMargin: 20,
+                columns: [
+                  DataColumn(label: const Text('DATE'), onSort: setSort),
+                  DataColumn(label: const Text('DESCRIPTION'), onSort: setSort),
+                  DataColumn(label: const Text('CATEGORY'), onSort: setSort),
+                  DataColumn(label: const Text('ACCOUNT'), onSort: setSort),
+                  DataColumn(
+                    label: const Text('AMOUNT'),
+                    numeric: true,
+                    onSort: setSort,
+                  ),
+                  DataColumn(label: const Text('STATUS'), onSort: setSort),
+                  const DataColumn(label: Text('ACTIONS')),
+                ],
+                rows: sortedRows.map((row) {
+                  final type = row['transaction_type']?.toString() ?? '';
+                  final currency = row['currency_code']?.toString() ?? '';
+                  final amount = (row['amount_minor'] as num).toInt();
+                  final date = DateTime.tryParse(
+                    row['transaction_date']?.toString() ?? '',
+                  );
+                  final isIncome = type == 'income';
+                  final isExpense = type == 'expense';
+                  final amountColor = isIncome
+                      ? const Color(0xFF159C67)
+                      : isExpense
+                          ? const Color(0xFFE16A48)
+                          : const Color(0xFF68758A);
+                  final sign = isIncome
+                      ? '+'
+                      : isExpense
+                          ? '−'
+                          : '';
+                  final description = _tableDescription(row);
+                  final category =
+                      row['category_name']?.toString().trim() ?? '';
+                  final fromName = _accountName(
+                    row['account_id']?.toString(),
+                  );
+                  final toName = row['transfer_account_id'] == null
+                      ? null
+                      : _accountName(row['transfer_account_id'].toString());
+                  final accountLabel = type == 'transfer' && toName != null
+                      ? '$fromName → $toName'
+                      : fromName;
+                  final status = _statusLabel(row);
+                  final statusColor = status == 'Reversal'
+                      ? const Color(0xFF7B61A8)
+                      : status == 'Reversed'
+                          ? const Color(0xFF68758A)
+                          : const Color(0xFF159C67);
+
+                  return DataRow(
+                    cells: [
+                      DataCell(
+                        SizedBox(
+                          width: 118,
+                          child: Text(
+                            date == null
+                                ? '—'
+                                : DateFormat('dd MMM yyyy').format(date),
+                            style: const TextStyle(fontSize: 13),
+                            maxLines: 1,
+                          ),
+                        ),
+                      ),
+                      DataCell(
+                        SizedBox(
+                          width: 300,
+                          child: Text(
+                            description,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 13),
+                          ),
+                        ),
+                      ),
+                      DataCell(
+                        SizedBox(
+                          width: 160,
+                          child: Text(
+                            category.isEmpty ? 'Uncategorised' : category,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 13),
+                          ),
+                        ),
+                      ),
+                      DataCell(
+                        SizedBox(
+                          width: 220,
+                          child: Text(
+                            accountLabel,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 13),
+                          ),
+                        ),
+                      ),
+                      DataCell(
+                        SizedBox(
+                          width: 150,
+                          child: Text(
+                            '$sign${_money(amount, currency)}',
+                            textAlign: TextAlign.end,
+                            style: TextStyle(
+                              color: amountColor,
+                              fontWeight: FontWeight.w700,
+                              fontSize: 13,
+                            ),
+                          ),
+                        ),
+                      ),
+                      DataCell(
+                        SizedBox(
+                          width: 120,
+                          child: _transactionStatusBadge(
+                            status.toUpperCase(),
+                            statusColor,
+                          ),
+                        ),
+                      ),
+                      DataCell(
+                        IconButton(
+                          tooltip: 'View transaction details',
+                          onPressed: () => _showDetails(row),
+                          icon: const Icon(Icons.visibility_outlined, size: 19),
+                        ),
+                      ),
+                    ],
+                  );
+                }).toList(),
+              ),
             ),
-            if (isReversal)
-              _transactionStatusBadge('REVERSAL', const Color(0xFF7B61A8))
-            else if (isReversed)
-              _transactionStatusBadge('REVERSED', const Color(0xFF68758A)),
-          ],
-        ),
-        subtitle: Text(
-          subtitleParts.join(' · '),
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-        ),
-        trailing: Text(
-          '$sign${_money(amount, currency)}',
-          style: TextStyle(color: color, fontWeight: FontWeight.w700),
-        ),
-      ),
+          ),
+        );
+      },
     );
   }
 
@@ -800,7 +1012,8 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                 ? const SizedBox(
                     width: 20,
                     height: 20,
-                    child: CircularProgressIndicator(strokeWidth: 2))
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
                 : const Icon(Icons.file_download_outlined),
           ),
           const SizedBox(width: 8),
@@ -822,7 +1035,10 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                 },
               ),
               const VerticalDivider(
-                  width: 1, thickness: 1, color: Color(0xFFE8ECF3)),
+                width: 1,
+                thickness: 1,
+                color: Color(0xFFE8ECF3),
+              ),
               Expanded(
                 child: _loading && _transactions.isEmpty
                     ? const Center(child: CircularProgressIndicator())
@@ -855,192 +1071,302 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                             child: Center(
                               child: ConstrainedBox(
                                 constraints:
-                                    const BoxConstraints(maxWidth: 1250),
+                                    const BoxConstraints(maxWidth: 1450),
                                 child: ListView(
                                   padding:
-                                      const EdgeInsets.fromLTRB(20, 20, 20, 32),
+                                      const EdgeInsets.fromLTRB(24, 24, 24, 36),
                                   children: [
-                                    Text(widget.householdName,
-                                        style: Theme.of(context)
-                                            .textTheme
-                                            .titleMedium
-                                            ?.copyWith(
-                                                color: Colors.grey.shade700)),
+                                    Text(
+                                      widget.householdName,
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .titleMedium
+                                          ?.copyWith(
+                                              color: Colors.grey.shade700),
+                                    ),
                                     const SizedBox(height: 4),
                                     Text(
-                                      'Search, filter and review your household financial activity.',
+                                      'Review, filter and export your household financial activity.',
                                       style: TextStyle(
                                           color: Colors.grey.shade600),
                                     ),
-                                    const SizedBox(height: 18),
+                                    const SizedBox(height: 20),
                                     Wrap(
-                                        spacing: 10,
-                                        runSpacing: 10,
-                                        children: _summaryCards()),
+                                      spacing: 12,
+                                      runSpacing: 12,
+                                      children: _summaryCards(),
+                                    ),
+                                    const SizedBox(height: 24),
+                                    Row(
+                                      children: [
+                                        Expanded(
+                                          child: Text(
+                                            'Filters',
+                                            style: Theme.of(context)
+                                                .textTheme
+                                                .titleMedium
+                                                ?.copyWith(
+                                                    fontWeight:
+                                                        FontWeight.w700),
+                                          ),
+                                        ),
+                                        TextButton.icon(
+                                          onPressed: _clearFilters,
+                                          icon: const Icon(Icons.filter_alt_off,
+                                              size: 18),
+                                          label:
+                                              const Text('Reset all filters'),
+                                        ),
+                                      ],
+                                    ),
+                                    Card(
+                                      child: Padding(
+                                        padding: const EdgeInsets.all(18),
+                                        child: Wrap(
+                                          spacing: 12,
+                                          runSpacing: 14,
+                                          crossAxisAlignment:
+                                              WrapCrossAlignment.center,
+                                          children: [
+                                            _filterDropdown(
+                                              label: 'Period',
+                                              value: _periodFilter,
+                                              width: 190,
+                                              items: const [
+                                                DropdownMenuItem(
+                                                    value: 'all',
+                                                    child: Text('All time')),
+                                                DropdownMenuItem(
+                                                    value: 'last30',
+                                                    child:
+                                                        Text('Last 30 days')),
+                                                DropdownMenuItem(
+                                                    value: 'last3months',
+                                                    child:
+                                                        Text('Last 3 months')),
+                                                DropdownMenuItem(
+                                                    value: 'thisyear',
+                                                    child: Text('This year')),
+                                                DropdownMenuItem(
+                                                    value: 'custom',
+                                                    child:
+                                                        Text('Custom range')),
+                                              ],
+                                              onChanged: (value) async {
+                                                if (value == null) return;
+                                                if (value == 'custom') {
+                                                  final previousPeriod =
+                                                      _periodFilter;
+                                                  setState(() =>
+                                                      _periodFilter = 'custom');
+                                                  await _chooseDateRange();
+                                                  if (mounted &&
+                                                      _dateRange == null) {
+                                                    setState(() =>
+                                                        _periodFilter =
+                                                            previousPeriod);
+                                                  }
+                                                } else {
+                                                  setState(() {
+                                                    _periodFilter = value;
+                                                    _dateRange = null;
+                                                  });
+                                                }
+                                              },
+                                            ),
+                                            _filterDropdown(
+                                              label: 'Account',
+                                              value: _accountFilter,
+                                              width: 210,
+                                              items: [
+                                                const DropdownMenuItem(
+                                                    value: 'all',
+                                                    child:
+                                                        Text('All accounts')),
+                                                ...widget.accounts.map(
+                                                    (account) =>
+                                                        DropdownMenuItem(
+                                                          value: account['id']
+                                                              as String,
+                                                          child: Text(
+                                                            account['name']
+                                                                    ?.toString() ??
+                                                                'Account',
+                                                            overflow:
+                                                                TextOverflow
+                                                                    .ellipsis,
+                                                          ),
+                                                        )),
+                                              ],
+                                              onChanged: (value) => setState(
+                                                  () => _accountFilter =
+                                                      value ?? 'all'),
+                                            ),
+                                            _filterDropdown(
+                                              label: 'Currency',
+                                              value: _currencyFilter,
+                                              width: 160,
+                                              items: [
+                                                const DropdownMenuItem(
+                                                    value: 'all',
+                                                    child:
+                                                        Text('All currencies')),
+                                                ..._currencies.map((currency) =>
+                                                    DropdownMenuItem(
+                                                      value: currency,
+                                                      child: Text(currency),
+                                                    )),
+                                              ],
+                                              onChanged: (value) => setState(
+                                                  () => _currencyFilter =
+                                                      value ?? 'all'),
+                                            ),
+                                            _filterDropdown(
+                                              label: 'Type',
+                                              value: _typeFilter,
+                                              width: 160,
+                                              items: const [
+                                                DropdownMenuItem(
+                                                    value: 'all',
+                                                    child: Text('All types')),
+                                                DropdownMenuItem(
+                                                    value: 'income',
+                                                    child: Text('Income')),
+                                                DropdownMenuItem(
+                                                    value: 'expense',
+                                                    child: Text('Expenses')),
+                                                DropdownMenuItem(
+                                                    value: 'transfer',
+                                                    child: Text('Transfers')),
+                                              ],
+                                              onChanged: (value) => setState(
+                                                  () => _typeFilter =
+                                                      value ?? 'all'),
+                                            ),
+                                            _filterDropdown(
+                                              label: 'Category',
+                                              value: _categoryFilter,
+                                              width: 190,
+                                              items: [
+                                                const DropdownMenuItem(
+                                                    value: 'all',
+                                                    child:
+                                                        Text('All categories')),
+                                                ..._categories.map((category) =>
+                                                    DropdownMenuItem(
+                                                      value: category,
+                                                      child: Text(category,
+                                                          overflow: TextOverflow
+                                                              .ellipsis),
+                                                    )),
+                                              ],
+                                              onChanged: (value) => setState(
+                                                  () => _categoryFilter =
+                                                      value ?? 'all'),
+                                            ),
+                                            _filterDropdown(
+                                              label: 'Status',
+                                              value: _statusFilter,
+                                              width: 190,
+                                              items: const [
+                                                DropdownMenuItem(
+                                                    value: 'all',
+                                                    child:
+                                                        Text('All statuses')),
+                                                DropdownMenuItem(
+                                                    value: 'active',
+                                                    child: Text('Active')),
+                                                DropdownMenuItem(
+                                                    value: 'reversed',
+                                                    child: Text(
+                                                        'Reversed originals')),
+                                                DropdownMenuItem(
+                                                    value: 'reversal',
+                                                    child: Text(
+                                                        'Reversal entries')),
+                                              ],
+                                              onChanged: (value) => setState(
+                                                  () => _statusFilter =
+                                                      value ?? 'all'),
+                                            ),
+                                            SizedBox(
+                                              width: 320,
+                                              child: TextField(
+                                                controller: _searchController,
+                                                onChanged: (value) => setState(
+                                                    () => _search = value),
+                                                decoration: InputDecoration(
+                                                  labelText:
+                                                      'Search transactions',
+                                                  hintText:
+                                                      'Description, category or account',
+                                                  prefixIcon:
+                                                      const Icon(Icons.search),
+                                                  suffixIcon: _search.isEmpty
+                                                      ? null
+                                                      : IconButton(
+                                                          tooltip:
+                                                              'Clear search',
+                                                          onPressed: () {
+                                                            _searchController
+                                                                .clear();
+                                                            setState(() =>
+                                                                _search = '');
+                                                          },
+                                                          icon: const Icon(
+                                                              Icons.close),
+                                                        ),
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
                                     const SizedBox(height: 22),
                                     Row(
                                       children: [
                                         Expanded(
-                                          child: Text('All transactions',
-                                              style: Theme.of(context)
-                                                  .textTheme
-                                                  .titleLarge
-                                                  ?.copyWith(
-                                                      fontWeight:
-                                                          FontWeight.bold)),
-                                        ),
-                                        Text('${filtered.length} shown',
-                                            style: TextStyle(
-                                                color: Colors.grey.shade600)),
-                                      ],
-                                    ),
-                                    const SizedBox(height: 12),
-                                    Wrap(
-                                      spacing: 12,
-                                      runSpacing: 12,
-                                      crossAxisAlignment:
-                                          WrapCrossAlignment.center,
-                                      children: [
-                                        SizedBox(
-                                          width: 300,
-                                          child: TextField(
-                                            controller: _searchController,
-                                            onChanged: (value) =>
-                                                setState(() => _search = value),
-                                            decoration: InputDecoration(
-                                              labelText: 'Search transactions',
-                                              hintText:
-                                                  'Category, description or account',
-                                              prefixIcon:
-                                                  const Icon(Icons.search),
-                                              suffixIcon: _search.isEmpty
-                                                  ? null
-                                                  : IconButton(
-                                                      tooltip: 'Clear search',
-                                                      onPressed: () {
-                                                        _searchController
-                                                            .clear();
-                                                        setState(
-                                                            () => _search = '');
-                                                      },
-                                                      icon: const Icon(
-                                                          Icons.close),
-                                                    ),
-                                            ),
+                                          child: Text(
+                                            'All transactions',
+                                            style: Theme.of(context)
+                                                .textTheme
+                                                .titleLarge
+                                                ?.copyWith(
+                                                    fontWeight:
+                                                        FontWeight.bold),
                                           ),
                                         ),
-                                        _filterDropdown(
-                                          label: 'Type',
-                                          value: _typeFilter,
-                                          items: const [
-                                            DropdownMenuItem(
-                                                value: 'all',
-                                                child: Text('All types')),
-                                            DropdownMenuItem(
-                                                value: 'income',
-                                                child: Text('Income')),
-                                            DropdownMenuItem(
-                                                value: 'expense',
-                                                child: Text('Expenses')),
-                                            DropdownMenuItem(
-                                                value: 'transfer',
-                                                child: Text('Transfers')),
-                                          ],
-                                          onChanged: (value) => setState(() =>
-                                              _typeFilter = value ?? 'all'),
-                                        ),
-                                        _filterDropdown(
-                                          label: 'Account',
-                                          value: _accountFilter,
-                                          width: 210,
-                                          items: [
-                                            const DropdownMenuItem(
-                                                value: 'all',
-                                                child: Text('All accounts')),
-                                            ...widget.accounts.map(
-                                                (account) => DropdownMenuItem(
-                                                      value: account['id']
-                                                          as String,
-                                                      child: Text(
-                                                          account['name']
-                                                                  ?.toString() ??
-                                                              'Account',
-                                                          overflow: TextOverflow
-                                                              .ellipsis),
-                                                    )),
-                                          ],
-                                          onChanged: (value) => setState(() =>
-                                              _accountFilter = value ?? 'all'),
-                                        ),
-                                        _filterDropdown(
-                                          label: 'Category',
-                                          value: _categoryFilter,
-                                          width: 190,
-                                          items: [
-                                            const DropdownMenuItem(
-                                                value: 'all',
-                                                child: Text('All categories')),
-                                            ..._categories.map((category) =>
-                                                DropdownMenuItem(
-                                                    value: category,
-                                                    child: Text(category,
-                                                        overflow: TextOverflow
-                                                            .ellipsis))),
-                                          ],
-                                          onChanged: (value) => setState(() =>
-                                              _categoryFilter = value ?? 'all'),
-                                        ),
-                                        _filterDropdown(
-                                          label: 'Currency',
-                                          value: _currencyFilter,
-                                          width: 150,
-                                          items: [
-                                            const DropdownMenuItem(
-                                                value: 'all',
-                                                child: Text('All currencies')),
-                                            ..._currencies.map((currency) =>
-                                                DropdownMenuItem(
-                                                    value: currency,
-                                                    child: Text(currency))),
-                                          ],
-                                          onChanged: (value) => setState(() =>
-                                              _currencyFilter = value ?? 'all'),
-                                        ),
-                                        OutlinedButton.icon(
-                                          onPressed: _chooseDateRange,
-                                          icon: const Icon(Icons.date_range),
-                                          label: Text(_dateRange == null
-                                              ? 'Date range'
-                                              : '${DateFormat('d MMM yy').format(_dateRange!.start)} – ${DateFormat('d MMM yy').format(_dateRange!.end)}'),
-                                        ),
-                                        TextButton.icon(
-                                          onPressed: _clearFilters,
-                                          icon:
-                                              const Icon(Icons.filter_alt_off),
-                                          label: const Text('Clear filters'),
+                                        Text(
+                                          '${filtered.length} shown',
+                                          style: TextStyle(
+                                              color: Colors.grey.shade600),
                                         ),
                                       ],
                                     ),
-                                    const SizedBox(height: 12),
+                                    const SizedBox(height: 10),
                                     if (_hasMore)
-                                      Text(
-                                        'Search and filters apply to transactions loaded so far. Load older transactions to include them.',
-                                        style: TextStyle(
-                                            color: Colors.grey.shade600,
-                                            fontSize: 12),
+                                      Padding(
+                                        padding:
+                                            const EdgeInsets.only(bottom: 10),
+                                        child: Text(
+                                          'The table and summary include loaded rows only. Load older transactions to include more history.',
+                                          style: TextStyle(
+                                              color: Colors.grey.shade600,
+                                              fontSize: 12),
+                                        ),
                                       ),
-                                    const SizedBox(height: 8),
                                     if (filtered.isEmpty)
                                       Card(
                                         child: Padding(
-                                          padding: const EdgeInsets.all(28),
+                                          padding: const EdgeInsets.all(32),
                                           child: Column(
                                             children: [
                                               const Icon(
                                                   Icons.receipt_long_outlined,
-                                                  size: 36,
+                                                  size: 38,
                                                   color: Colors.grey),
-                                              const SizedBox(height: 8),
+                                              const SizedBox(height: 10),
                                               const Text(
                                                   'No matching transactions',
                                                   style: TextStyle(
@@ -1057,9 +1383,9 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                                         ),
                                       )
                                     else
-                                      ...filtered.map(_transactionTile),
+                                      _transactionTable(filtered),
                                     if (_hasMore) ...[
-                                      const SizedBox(height: 8),
+                                      const SizedBox(height: 14),
                                       Center(
                                         child: OutlinedButton.icon(
                                           onPressed: _loadingMore
@@ -1071,7 +1397,8 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                                                   height: 16,
                                                   child:
                                                       CircularProgressIndicator(
-                                                          strokeWidth: 2))
+                                                          strokeWidth: 2),
+                                                )
                                               : const Icon(Icons.expand_more),
                                           label: Text(_loadingMore
                                               ? 'Loading…'
@@ -1082,21 +1409,23 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                                     if (_error != null) ...[
                                       const SizedBox(height: 8),
                                       Text(
-                                          'Could not load the next page: $_error',
-                                          style: TextStyle(
-                                              color: Theme.of(context)
-                                                  .colorScheme
-                                                  .error)),
+                                        'Could not load the next page: $_error',
+                                        style: TextStyle(
+                                            color: Theme.of(context)
+                                                .colorScheme
+                                                .error),
+                                      ),
                                     ],
                                     if (isViewer)
                                       Padding(
-                                        padding: const EdgeInsets.only(top: 12),
+                                        padding: const EdgeInsets.only(top: 14),
                                         child: Text(
-                                            'Viewer access: transactions are read-only.',
-                                            textAlign: TextAlign.center,
-                                            style: TextStyle(
-                                                color: Colors.grey.shade600,
-                                                fontSize: 12)),
+                                          'Viewer access: transactions are read-only.',
+                                          textAlign: TextAlign.center,
+                                          style: TextStyle(
+                                              color: Colors.grey.shade600,
+                                              fontSize: 12),
+                                        ),
                                       ),
                                   ],
                                 ),
