@@ -1,0 +1,344 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+class SettingsScreen extends StatefulWidget {
+  const SettingsScreen({
+    super.key,
+    required this.household,
+    required this.role,
+    required this.onHouseholdUpdated,
+    required this.onProfileUpdated,
+  });
+
+  final Map<String, dynamic> household;
+  final String role;
+  final ValueChanged<Map<String, dynamic>> onHouseholdUpdated;
+  final ValueChanged<String> onProfileUpdated;
+
+  @override
+  State<SettingsScreen> createState() => _SettingsScreenState();
+}
+
+class _SettingsScreenState extends State<SettingsScreen> {
+  final _client = Supabase.instance.client;
+  final _displayNameController = TextEditingController();
+  final _householdNameController = TextEditingController();
+
+  String? _email;
+  String _currency = 'INR';
+  bool _loading = true;
+  bool _savingProfile = false;
+  bool _savingHousehold = false;
+
+  bool get _canManageHousehold =>
+      widget.role == 'owner' || widget.role == 'admin';
+
+  static const _currencies = {
+    'INR': 'Indian Rupee (INR)',
+    'USD': 'US Dollar (USD)',
+    'EUR': 'Euro (EUR)',
+    'GBP': 'British Pound (GBP)',
+    'AED': 'UAE Dirham (AED)',
+    'CAD': 'Canadian Dollar (CAD)',
+    'AUD': 'Australian Dollar (AUD)',
+    'SGD': 'Singapore Dollar (SGD)',
+  };
+
+  @override
+  void initState() {
+    super.initState();
+    _householdNameController.text = widget.household['name']?.toString() ?? '';
+    _currency = widget.household['base_currency']?.toString() ?? 'INR';
+    _loadProfile();
+  }
+
+  @override
+  void dispose() {
+    _displayNameController.dispose();
+    _householdNameController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadProfile() async {
+    try {
+      final user = _client.auth.currentUser;
+      if (user == null) return;
+
+      final profile = await _client
+          .from('profiles')
+          .select('display_name')
+          .eq('id', user.id)
+          .maybeSingle();
+
+      if (!mounted) return;
+
+      _displayNameController.text = profile?['display_name']?.toString() ?? '';
+      _email = user.email;
+    } catch (error) {
+      _message('Could not load profile: $error');
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _saveProfile() async {
+    final user = _client.auth.currentUser;
+    if (user == null) return;
+
+    setState(() => _savingProfile = true);
+
+    try {
+      await _client.from('profiles').update({
+        'display_name': _displayNameController.text.trim(),
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
+      }).eq('id', user.id);
+
+      widget.onProfileUpdated(_displayNameController.text.trim());
+      _message('Profile updated successfully.');
+    } catch (error) {
+      _message('Could not update profile: $error');
+    } finally {
+      if (mounted) setState(() => _savingProfile = false);
+    }
+  }
+
+  Future<void> _saveHousehold() async {
+    if (!_canManageHousehold) return;
+
+    final name = _householdNameController.text.trim();
+    if (name.length < 2 || name.length > 80) {
+      _message('Household name must be between 2 and 80 characters.');
+      return;
+    }
+
+    setState(() => _savingHousehold = true);
+
+    try {
+      final householdId = widget.household['id'] as String;
+
+      await _client.from('households').update({
+        'name': name,
+        'base_currency': _currency,
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
+      }).eq('id', householdId);
+
+      final updatedHousehold = {
+        ...widget.household,
+        'name': name,
+        'base_currency': _currency,
+      };
+
+      widget.onHouseholdUpdated(updatedHousehold);
+      _message('Household settings updated successfully.');
+    } catch (error) {
+      _message('Could not update household: $error');
+    } finally {
+      if (mounted) setState(() => _savingHousehold = false);
+    }
+  }
+
+  void _message(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Widget _sectionCard({
+    required String title,
+    required String description,
+    required IconData icon,
+    required List<Widget> children,
+  }) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(22),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(icon, color: const Color(0xFF246BFD), size: 22),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    title,
+                    style: const TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(
+              description,
+              style: TextStyle(color: Colors.grey.shade600, fontSize: 13),
+            ),
+            const SizedBox(height: 20),
+            ...children,
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final user = _client.auth.currentUser;
+
+    if (_loading) {
+      return const Center(child: CircularProgressIndicator());
+    }
+
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 1000),
+        child: ListView(
+          padding: const EdgeInsets.all(24),
+          children: [
+            const Text(
+              'Settings',
+              style: TextStyle(fontSize: 25, fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'Manage your profile, household and access.',
+              style: TextStyle(color: Colors.grey.shade600),
+            ),
+            const SizedBox(height: 22),
+            _sectionCard(
+              title: 'My Profile',
+              description: 'Your personal account information.',
+              icon: Icons.person_outline,
+              children: [
+                TextField(
+                  controller: _displayNameController,
+                  decoration: const InputDecoration(
+                    labelText: 'Display name',
+                    hintText: 'Enter your name',
+                  ),
+                ),
+                const SizedBox(height: 14),
+                TextField(
+                  readOnly: true,
+                  controller: TextEditingController(text: _email ?? ''),
+                  decoration: const InputDecoration(
+                    labelText: 'Email address',
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: FilledButton.icon(
+                    onPressed: _savingProfile ? null : _saveProfile,
+                    icon: const Icon(Icons.save_outlined),
+                    label: Text(
+                      _savingProfile ? 'Saving...' : 'Save profile',
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 18),
+            _sectionCard(
+              title: 'Household Settings',
+              description: 'Manage your shared finance workspace.',
+              icon: Icons.home_work_outlined,
+              children: [
+                TextField(
+                  controller: _householdNameController,
+                  readOnly: !_canManageHousehold,
+                  decoration: const InputDecoration(
+                    labelText: 'Household name',
+                  ),
+                ),
+                const SizedBox(height: 14),
+                DropdownButtonFormField<String>(
+                  value: _currency,
+                  decoration: const InputDecoration(
+                    labelText: 'Base currency',
+                  ),
+                  items: _currencies.entries.map((entry) {
+                    return DropdownMenuItem(
+                      value: entry.key,
+                      child: Text(entry.value),
+                    );
+                  }).toList(),
+                  onChanged: !_canManageHousehold
+                      ? null
+                      : (value) {
+                          if (value != null) {
+                            setState(() => _currency = value);
+                          }
+                        },
+                ),
+                const SizedBox(height: 12),
+                if (!_canManageHousehold)
+                  Text(
+                    'Only household owners and admins can change these settings.',
+                    style: TextStyle(
+                      color: Colors.grey.shade600,
+                      fontSize: 12,
+                    ),
+                  ),
+                const SizedBox(height: 8),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: FilledButton.icon(
+                    onPressed: !_canManageHousehold || _savingHousehold
+                        ? null
+                        : _saveHousehold,
+                    icon: const Icon(Icons.save_outlined),
+                    label: Text(
+                      _savingHousehold ? 'Saving...' : 'Save household',
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 18),
+            _sectionCard(
+              title: 'Security & Access',
+              description: 'Your current account and household permissions.',
+              icon: Icons.shield_outlined,
+              children: [
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.verified_user_outlined),
+                  title: const Text('Account status'),
+                  subtitle: const Text('Authenticated'),
+                ),
+                const Divider(),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.groups_outlined),
+                  title: const Text('Household role'),
+                  subtitle: Text(widget.role.toUpperCase()),
+                ),
+                const Divider(),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.lock_outline),
+                  title: const Text('Data access'),
+                  subtitle: const Text(
+                    'Household data is protected by Supabase authentication '
+                    'and row-level security policies.',
+                  ),
+                ),
+                if (user != null) ...[
+                  const Divider(),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Signed-in account'),
+                    subtitle: Text(user.email ?? 'Email unavailable'),
+                  ),
+                ],
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

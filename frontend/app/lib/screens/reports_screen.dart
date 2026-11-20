@@ -1,0 +1,814 @@
+import 'dart:math' as math;
+
+import 'package:intl/intl.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+/// Household income and expense reports.
+///
+/// The report uses only transactions visible through the signed-in user's
+/// existing Supabase RLS policies. Transfers, reversal rows, and the original
+/// transactions those reversals cancel are excluded from report totals.
+class ReportsScreen extends StatefulWidget {
+  const ReportsScreen({
+    super.key,
+    required this.householdId,
+    required this.householdName,
+    required this.accounts,
+    required this.initialCurrency,
+  });
+
+  final String householdId;
+  final String householdName;
+  final List<Map<String, dynamic>> accounts;
+  final String initialCurrency;
+
+  @override
+  State<ReportsScreen> createState() => _ReportsScreenState();
+}
+
+class _ReportsScreenState extends State<ReportsScreen> {
+  static const _incomeColor = Color(0xFF159C67);
+  static const _expenseColor = Color(0xFFE16A48);
+  static const _primaryColor = Color(0xFF246BFD);
+
+  static const _periodOptions = <String>[
+    'This month',
+    'Last month',
+    'Last 3 months',
+    'This year',
+    'Last 12 months',
+    'Custom range',
+  ];
+
+  final SupabaseClient _client = Supabase.instance.client;
+  String _period = 'This month';
+  late String _currency;
+  DateTimeRange? _customRange;
+  bool _loading = true;
+  String? _error;
+  List<Map<String, dynamic>> _transactions = [];
+  Set<String> _reversedIds = <String>{};
+
+  @override
+  void initState() {
+    super.initState();
+    final currencies = _availableCurrencies;
+    _currency = currencies.contains(widget.initialCurrency)
+        ? widget.initialCurrency
+        : currencies.first;
+    _loadReport();
+  }
+
+  List<String> get _availableCurrencies {
+    final result = widget.accounts
+        .map((account) => account['currency_code']?.toString() ?? '')
+        .where((value) => value.isNotEmpty)
+        .toSet()
+        .toList()
+      ..sort();
+    if (result.isEmpty) result.add(widget.initialCurrency);
+    return result;
+  }
+
+  DateTimeRange get _effectiveRange {
+    final now = DateTime.now();
+    switch (_period) {
+      case 'Last month':
+        final firstOfThisMonth = DateTime(now.year, now.month, 1);
+        return DateTimeRange(
+          start: DateTime(now.year, now.month - 1, 1),
+          end: firstOfThisMonth.subtract(const Duration(days: 1)),
+        );
+      case 'Last 3 months':
+        return DateTimeRange(
+          start: DateTime(now.year, now.month - 2, 1),
+          end: DateTime(now.year, now.month, now.day),
+        );
+      case 'This year':
+        return DateTimeRange(
+          start: DateTime(now.year, 1, 1),
+          end: DateTime(now.year, now.month, now.day),
+        );
+      case 'Last 12 months':
+        return DateTimeRange(
+          start: DateTime(now.year, now.month - 11, 1),
+          end: DateTime(now.year, now.month, now.day),
+        );
+      case 'Custom range':
+        return _customRange ??
+            DateTimeRange(
+              start: DateTime(now.year, now.month, 1),
+              end: DateTime(now.year, now.month, now.day),
+            );
+      default:
+        return DateTimeRange(
+          start: DateTime(now.year, now.month, 1),
+          end: DateTime(now.year, now.month, now.day),
+        );
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> _fetchAllTransactions(
+    String start,
+    String end,
+  ) async {
+    const pageSize = 500;
+    final result = <Map<String, dynamic>>[];
+    var offset = 0;
+
+    while (true) {
+      final rows = await _client
+          .from('transactions')
+          .select(
+            'id, transaction_type, amount_minor, currency_code, '
+            'category_name, description, transaction_date, reversal_of_id',
+          )
+          .eq('household_id', widget.householdId)
+          .inFilter('transaction_type', ['income', 'expense'])
+          .gte('transaction_date', start)
+          .lte('transaction_date', end)
+          .order('transaction_date', ascending: true)
+          .order('id', ascending: true)
+          .range(offset, offset + pageSize - 1);
+
+      final page = List<Map<String, dynamic>>.from(rows);
+      result.addAll(page);
+      if (page.length < pageSize) break;
+      offset += pageSize;
+    }
+
+    return result;
+  }
+
+  Future<Set<String>> _fetchReversedIds() async {
+    const pageSize = 500;
+    final result = <String>{};
+    var offset = 0;
+
+    while (true) {
+      final rows = await _client
+          .from('transactions')
+          .select('reversal_of_id')
+          .eq('household_id', widget.householdId)
+          .not('reversal_of_id', 'is', null)
+          .order('id', ascending: true)
+          .range(offset, offset + pageSize - 1);
+
+      final page = List<Map<String, dynamic>>.from(rows);
+      result.addAll(
+        page
+            .map((row) => row['reversal_of_id']?.toString())
+            .whereType<String>(),
+      );
+      if (page.length < pageSize) break;
+      offset += pageSize;
+    }
+
+    return result;
+  }
+
+  Future<void> _loadReport() async {
+    if (!mounted) return;
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+
+    try {
+      final range = _effectiveRange;
+      final start = DateFormat('yyyy-MM-dd').format(range.start);
+      final end = DateFormat('yyyy-MM-dd').format(range.end);
+      final results = await Future.wait([
+        _fetchAllTransactions(start, end),
+        _fetchReversedIds(),
+      ]);
+
+      if (!mounted) return;
+      setState(() {
+        _transactions = results[0] as List<Map<String, dynamic>>;
+        _reversedIds = results[1] as Set<String>;
+        _loading = false;
+      });
+    } on PostgrestException catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _error = error.message;
+        _loading = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _error = error.toString();
+        _loading = false;
+      });
+    }
+  }
+
+  List<Map<String, dynamic>> get _eligibleTransactions => _transactions
+      .where((row) =>
+          row['reversal_of_id'] == null &&
+          !_reversedIds.contains(row['id']?.toString()))
+      .toList();
+
+  List<Map<String, dynamic>> get _currencyTransactions => _eligibleTransactions
+      .where((row) => row['currency_code'] == _currency)
+      .toList();
+
+  int _totalFor(String type) => _currencyTransactions
+      .where((row) => row['transaction_type'] == type)
+      .fold<int>(
+        0,
+        (total, row) => total + ((row['amount_minor'] as num?)?.toInt() ?? 0),
+      );
+
+  int get _incomeTotal => _totalFor('income');
+  int get _expenseTotal => _totalFor('expense');
+  int get _net => _incomeTotal - _expenseTotal;
+
+  String _money(int minor) {
+    final amount = minor / 100;
+    try {
+      return NumberFormat.currency(name: _currency, decimalDigits: 2)
+          .format(amount);
+    } catch (_) {
+      return '$_currency ${amount.toStringAsFixed(2)}';
+    }
+  }
+
+  List<_CategoryAmount> _categoryTotals(String type) {
+    final totals = <String, int>{};
+    for (final row in _currencyTransactions) {
+      if (row['transaction_type'] != type) continue;
+      final rawCategory = row['category_name']?.toString().trim();
+      final category = rawCategory == null || rawCategory.isEmpty
+          ? 'Uncategorised'
+          : rawCategory;
+      totals[category] = totals[category] ?? 0;
+      totals[category] =
+          totals[category]! + ((row['amount_minor'] as num?)?.toInt() ?? 0);
+    }
+
+    final items = totals.entries
+        .map((entry) => _CategoryAmount(
+              category: entry.key,
+              amount: entry.value,
+            ))
+        .toList()
+      ..sort((a, b) => b.amount.compareTo(a.amount));
+    return items;
+  }
+
+  List<_MonthAmount> get _monthlyTotals {
+    final range = _effectiveRange;
+    var cursor = DateTime(range.start.year, range.start.month);
+    final last = DateTime(range.end.year, range.end.month);
+    final buckets = <DateTime, _MonthAmount>{};
+
+    while (!cursor.isAfter(last)) {
+      buckets[cursor] = _MonthAmount(month: cursor);
+      cursor = DateTime(cursor.year, cursor.month + 1);
+    }
+
+    for (final row in _currencyTransactions) {
+      final date = DateTime.tryParse(row['transaction_date']?.toString() ?? '');
+      if (date == null) continue;
+      final key = DateTime(date.year, date.month);
+      final bucket = buckets[key];
+      if (bucket == null) continue;
+      final amount = (row['amount_minor'] as num?)?.toInt() ?? 0;
+      if (row['transaction_type'] == 'income') {
+        bucket.income += amount;
+      } else if (row['transaction_type'] == 'expense') {
+        bucket.expenses += amount;
+      }
+    }
+
+    return buckets.values.toList();
+  }
+
+  Future<void> _changePeriod(String? value) async {
+    if (value == null || value == _period) return;
+    if (value == 'Custom range') {
+      final now = DateTime.now();
+      final selected = await showDateRangePicker(
+        context: context,
+        firstDate: DateTime(2000),
+        lastDate: DateTime(now.year + 1, 12, 31),
+        initialDateRange: _customRange ?? _effectiveRange,
+        helpText: 'Choose report date range',
+      );
+      if (selected == null || !mounted) return;
+      setState(() {
+        _customRange = selected;
+        _period = value;
+      });
+    } else {
+      setState(() => _period = value);
+    }
+    await _loadReport();
+  }
+
+  void _changeCurrency(String? value) {
+    if (value == null || value == _currency) return;
+    setState(() => _currency = value);
+  }
+
+  Widget _metricCard({
+    required String label,
+    required String value,
+    required IconData icon,
+    required Color color,
+    String? footnote,
+  }) {
+    return SizedBox(
+      width: 245,
+      child: Card(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Row(
+            children: [
+              Container(
+                width: 42,
+                height: 42,
+                decoration: BoxDecoration(
+                  color: color.withValues(alpha: 0.11),
+                  borderRadius: BorderRadius.circular(13),
+                ),
+                child: Icon(icon, color: color),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(label,
+                        style: TextStyle(
+                            color: Colors.grey.shade700, fontSize: 12)),
+                    const SizedBox(height: 5),
+                    Text(
+                      value,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    if (footnote != null) ...[
+                      const SizedBox(height: 2),
+                      Text(footnote,
+                          style: TextStyle(
+                              color: Colors.grey.shade600, fontSize: 10)),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _sectionCard({
+    required String title,
+    required IconData icon,
+    required Widget child,
+  }) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(icon, color: _primaryColor, size: 20),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(title,
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w800,
+                      )),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            child,
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _categorySection(String type) {
+    final items = _categoryTotals(type);
+    final total = type == 'income' ? _incomeTotal : _expenseTotal;
+    final color = type == 'income' ? _incomeColor : _expenseColor;
+    final label =
+        type == 'income' ? 'Income by category' : 'Expenses by category';
+
+    if (items.isEmpty) {
+      return _sectionCard(
+        title: label,
+        icon: Icons.pie_chart_outline_rounded,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 18),
+          child: Center(
+            child: Text(
+                'No ${type == 'income' ? 'income' : 'expense'} records in this period.'),
+          ),
+        ),
+      );
+    }
+
+    return _sectionCard(
+      title: label,
+      icon: Icons.pie_chart_outline_rounded,
+      child: Column(
+        children: items.map((item) {
+          final percentage = total == 0 ? 0.0 : item.amount / total * 100;
+          final progress = (percentage / 100).clamp(0.0, 1.0);
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 14),
+            child: Column(
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(item.category,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontWeight: FontWeight.w600)),
+                    ),
+                    const SizedBox(width: 12),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        Text(_money(item.amount),
+                            style:
+                                const TextStyle(fontWeight: FontWeight.w700)),
+                        Text('${percentage.toStringAsFixed(1)}%',
+                            style: TextStyle(
+                                color: Colors.grey.shade600, fontSize: 11)),
+                      ],
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 7),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(20),
+                  child: LinearProgressIndicator(
+                    value: progress,
+                    minHeight: 7,
+                    color: color,
+                    backgroundColor: color.withValues(alpha: 0.10),
+                  ),
+                ),
+              ],
+            ),
+          );
+        }).toList(),
+      ),
+    );
+  }
+
+  Widget _monthlySection() {
+    final months = _monthlyTotals;
+    final maxValue = months.fold<int>(
+      0,
+      (largest, item) =>
+          math.max(largest, math.max(item.income, item.expenses)),
+    );
+
+    return _sectionCard(
+      title: 'Monthly income vs expenses',
+      icon: Icons.bar_chart_rounded,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Wrap(
+            spacing: 18,
+            children: [
+              _legendDot('Income', _incomeColor),
+              _legendDot('Expenses', _expenseColor),
+            ],
+          ),
+          const SizedBox(height: 14),
+          if (months.every((item) => item.income == 0 && item.expenses == 0))
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 18),
+              child: Center(child: Text('No monthly activity in this period.')),
+            )
+          else
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: SizedBox(
+                width: math.max(560.0, months.length * 92.0),
+                height: 205,
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: months.map((item) {
+                    final incomeHeight =
+                        maxValue == 0 ? 0.0 : item.income / maxValue * 138;
+                    final expenseHeight =
+                        maxValue == 0 ? 0.0 : item.expenses / maxValue * 138;
+                    return Expanded(
+                      child: Tooltip(
+                        message:
+                            '${DateFormat('MMMM yyyy').format(item.month)}\n'
+                            'Income: ${_money(item.income)}\n'
+                            'Expenses: ${_money(item.expenses)}',
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                          child: Column(
+                            children: [
+                              Expanded(
+                                child: Align(
+                                  alignment: Alignment.bottomCenter,
+                                  child: Row(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    crossAxisAlignment: CrossAxisAlignment.end,
+                                    children: [
+                                      _chartBar(incomeHeight, _incomeColor),
+                                      const SizedBox(width: 5),
+                                      _chartBar(expenseHeight, _expenseColor),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 9),
+                              Text(DateFormat('MMM yy').format(item.month),
+                                  style: TextStyle(
+                                      color: Colors.grey.shade700,
+                                      fontSize: 11)),
+                            ],
+                          ),
+                        ),
+                      ),
+                    );
+                  }).toList(),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _chartBar(double height, Color color) {
+    return Container(
+      width: 17,
+      height: height == 0 ? 2.0 : math.max(4.0, height),
+      decoration: BoxDecoration(
+        color: color,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(5)),
+      ),
+    );
+  }
+
+  Widget _legendDot(String label, Color color) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 9,
+          height: 9,
+          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+        ),
+        const SizedBox(width: 7),
+        Text(label,
+            style: TextStyle(color: Colors.grey.shade700, fontSize: 12)),
+      ],
+    );
+  }
+
+  Widget _recentRows() {
+    final rows =
+        _currencyTransactions.reversed.take(10).toList().reversed.toList();
+    return _sectionCard(
+      title: 'Included transactions',
+      icon: Icons.receipt_long_outlined,
+      child: rows.isEmpty
+          ? const Padding(
+              padding: EdgeInsets.symmetric(vertical: 18),
+              child: Center(
+                  child: Text('No included transactions in this period.')),
+            )
+          : Column(
+              children: rows.map((row) {
+                final isIncome = row['transaction_type'] == 'income';
+                final color = isIncome ? _incomeColor : _expenseColor;
+                final amount = (row['amount_minor'] as num?)?.toInt() ?? 0;
+                final date = DateTime.tryParse(
+                    row['transaction_date']?.toString() ?? '');
+                final description = row['description']?.toString().trim();
+                final rawCategory = row['category_name']?.toString().trim();
+                final category = rawCategory == null || rawCategory.isEmpty
+                    ? 'Uncategorised'
+                    : rawCategory;
+                final title = description == null || description.isEmpty
+                    ? category
+                    : description;
+                return ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: CircleAvatar(
+                    backgroundColor: color.withValues(alpha: 0.11),
+                    foregroundColor: color,
+                    child: Icon(isIncome ? Icons.south_west : Icons.north_east),
+                  ),
+                  title:
+                      Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
+                  subtitle: Text(
+                    '$category · ${date == null ? '' : DateFormat('d MMM yyyy').format(date)}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  trailing: Text(
+                    '${isIncome ? '+' : '−'}${_money(amount)}',
+                    style: TextStyle(color: color, fontWeight: FontWeight.w800),
+                  ),
+                );
+              }).toList(),
+            ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final range = _effectiveRange;
+    final rangeLabel = '${DateFormat('d MMM yyyy').format(range.start)} – '
+        '${DateFormat('d MMM yyyy').format(range.end)}';
+
+    return RefreshIndicator(
+      onRefresh: _loadReport,
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 1250),
+          child: ListView(
+            key: const PageStorageKey<String>('reports-page-list'),
+            padding: const EdgeInsets.fromLTRB(20, 28, 20, 40),
+            children: [
+              Text('Reports',
+                  style: Theme.of(context)
+                      .textTheme
+                      .headlineMedium
+                      ?.copyWith(fontWeight: FontWeight.w800)),
+              const SizedBox(height: 4),
+              Text(
+                'Review income, expenses and spending patterns for ${widget.householdName}.',
+                style: TextStyle(color: Colors.grey.shade700),
+              ),
+              const SizedBox(height: 18),
+              Wrap(
+                spacing: 12,
+                runSpacing: 10,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  SizedBox(
+                    width: 190,
+                    child: DropdownButtonFormField<String>(
+                      initialValue: _period,
+                      isExpanded: true,
+                      decoration: const InputDecoration(
+                        labelText: 'Reporting period',
+                        prefixIcon: Icon(Icons.date_range),
+                      ),
+                      items: _periodOptions
+                          .map((value) => DropdownMenuItem(
+                                value: value,
+                                child: Text(value),
+                              ))
+                          .toList(),
+                      onChanged: _loading ? null : _changePeriod,
+                    ),
+                  ),
+                  SizedBox(
+                    width: 145,
+                    child: DropdownButtonFormField<String>(
+                      initialValue: _currency,
+                      isExpanded: true,
+                      decoration: const InputDecoration(
+                        labelText: 'Currency',
+                        prefixIcon: Icon(Icons.currency_exchange),
+                      ),
+                      items: _availableCurrencies
+                          .map((value) => DropdownMenuItem(
+                                value: value,
+                                child: Text(value),
+                              ))
+                          .toList(),
+                      onChanged: _loading ? null : _changeCurrency,
+                    ),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: _loading ? null : _loadReport,
+                    icon: const Icon(Icons.refresh, size: 18),
+                    label: const Text('Refresh'),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    child: Text(rangeLabel,
+                        style: TextStyle(
+                            color: Colors.grey.shade600, fontSize: 12)),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 18),
+              if (_loading)
+                const Padding(
+                  padding: EdgeInsets.all(48),
+                  child: Center(child: CircularProgressIndicator()),
+                )
+              else if (_error != null)
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(20),
+                    child: Column(
+                      children: [
+                        const Icon(Icons.cloud_off_outlined, size: 36),
+                        const SizedBox(height: 8),
+                        const Text('Could not load report data'),
+                        const SizedBox(height: 6),
+                        SelectableText(_error!, textAlign: TextAlign.center),
+                        const SizedBox(height: 12),
+                        FilledButton.icon(
+                          onPressed: _loadReport,
+                          icon: const Icon(Icons.refresh),
+                          label: const Text('Try again'),
+                        ),
+                      ],
+                    ),
+                  ),
+                )
+              else ...[
+                Wrap(
+                  spacing: 12,
+                  runSpacing: 12,
+                  children: [
+                    _metricCard(
+                      label: 'Total income',
+                      value: _money(_incomeTotal),
+                      icon: Icons.trending_up,
+                      color: _incomeColor,
+                    ),
+                    _metricCard(
+                      label: 'Total expenses',
+                      value: _money(_expenseTotal),
+                      icon: Icons.trending_down,
+                      color: _expenseColor,
+                    ),
+                    _metricCard(
+                      label: _net < 0 ? 'Net deficit' : 'Net surplus',
+                      value: '${_net < 0 ? '−' : '+'}${_money(_net.abs())}',
+                      icon: Icons.account_balance_wallet_outlined,
+                      color: _net < 0 ? _expenseColor : _incomeColor,
+                      footnote: _net < 0
+                          ? 'Expenses exceed income'
+                          : 'Income exceeds expenses',
+                    ),
+                    _metricCard(
+                      label: 'Transactions included',
+                      value: '${_currencyTransactions.length}',
+                      icon: Icons.receipt_long_outlined,
+                      color: _primaryColor,
+                      footnote: 'Income and expenses only',
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                _monthlySection(),
+                const SizedBox(height: 16),
+                _categorySection('expense'),
+                const SizedBox(height: 16),
+                _categorySection('income'),
+                const SizedBox(height: 16),
+                _recentRows(),
+                const SizedBox(height: 12),
+                Text(
+                  'Reporting note: transfers are excluded. Reversal entries and the original transactions they reverse are excluded from income and expense totals. Data is limited to transactions visible under your household role. Currency totals are kept separate and are not converted.',
+                  style: TextStyle(color: Colors.grey.shade600, fontSize: 11),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CategoryAmount {
+  const _CategoryAmount({required this.category, required this.amount});
+  final String category;
+  final int amount;
+}
+
+class _MonthAmount {
+  _MonthAmount({required this.month});
+  final DateTime month;
+  int income = 0;
+  int expenses = 0;
+}

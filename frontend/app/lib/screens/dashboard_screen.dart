@@ -6,6 +6,12 @@ import 'transactions_screen.dart';
 import '../widgets/finance_sidebar.dart';
 import 'cash_flow_screen.dart';
 import 'budget_screen.dart';
+import 'balance_sheet_screen.dart';
+import 'reports_screen.dart';
+import 'yearly_trends_screen.dart';
+import 'goals_screen.dart';
+import 'fire_planning_screen.dart';
+import 'settings_screen.dart';
 
 class DashboardScreen extends StatefulWidget {
   const DashboardScreen({super.key, required this.households});
@@ -16,8 +22,10 @@ class DashboardScreen extends StatefulWidget {
 }
 
 class _DashboardScreenState extends State<DashboardScreen> {
+  late List<Map<String, dynamic>> _households;
   String? _selectedHouseholdId;
   String? _role;
+  String? _profileDisplayName;
   FinanceSection _activeSection = FinanceSection.dashboard;
   List<Map<String, dynamic>> _accounts = [];
   List<Map<String, dynamic>> _transactions = [];
@@ -33,17 +41,63 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   SupabaseClient get _client => Supabase.instance.client;
   Map<String, dynamic>? get _household {
-    for (final household in widget.households) {
+    for (final household in _households) {
       if (household['id'] == _selectedHouseholdId) return household;
     }
-    return widget.households.isEmpty ? null : widget.households.first;
+    return _households.isEmpty ? null : _households.first;
+  }
+
+  void _updateProfileDisplayName(String name) {
+    setState(() {
+      _profileDisplayName = name;
+    });
+  }
+
+  void _updateHousehold(Map<String, dynamic> updatedHousehold) {
+    setState(() {
+      final index = _households.indexWhere(
+        (item) => item['id'] == updatedHousehold['id'],
+      );
+
+      if (index != -1) {
+        _households[index] = Map<String, dynamic>.from(updatedHousehold);
+      }
+    });
+
+    _refresh();
+  }
+
+  Future<void> _loadProfileSummary() async {
+    final user = _client.auth.currentUser;
+    if (user == null) return;
+
+    try {
+      final profile = await _client
+          .from('profiles')
+          .select('display_name')
+          .eq('id', user.id)
+          .maybeSingle();
+
+      if (!mounted) return;
+
+      setState(() {
+        _profileDisplayName = profile?['display_name']?.toString();
+      });
+    } catch (_) {
+      // Keep the account menu usable if profile loading fails.
+    }
   }
 
   @override
   void initState() {
     super.initState();
-    _selectedHouseholdId = widget.households.first['id'] as String;
+    _households = widget.households
+        .map((item) => Map<String, dynamic>.from(item))
+        .toList();
+
+    _selectedHouseholdId = _households.first['id'] as String;
     _refresh();
+    _loadProfileSummary();
   }
 
   @override
@@ -345,10 +399,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
     if (_activeSection == FinanceSection.budget) {
       final household = _household;
-
-      if (household == null) {
-        return const SizedBox.shrink();
-      }
+      if (household == null) return const SizedBox.shrink();
 
       return BudgetScreen(
         householdId: household['id'] as String,
@@ -361,16 +412,90 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
     if (_activeSection == FinanceSection.cashFlow) {
       final household = _household;
-
-      if (household == null) {
-        return const SizedBox.shrink();
-      }
+      if (household == null) return const SizedBox.shrink();
 
       return CashFlowScreen(
         householdId: household['id'] as String,
         householdName: household['name'] as String? ?? 'My household',
         accounts: List<Map<String, dynamic>>.from(_accounts),
         initialCurrency: currency,
+      );
+    }
+
+    if (_activeSection == FinanceSection.balanceSheet) {
+      final household = _household;
+      if (household == null) return const SizedBox.shrink();
+
+      return BalanceSheetScreen(
+        householdName: household['name'] as String? ?? 'My household',
+        accounts: List<Map<String, dynamic>>.from(_accounts),
+        initialCurrency: currency,
+        onRefresh: _refresh,
+      );
+    }
+
+    if (_activeSection == FinanceSection.reports) {
+      final household = _household;
+      if (household == null) return const SizedBox.shrink();
+
+      return ReportsScreen(
+        householdId: household['id'] as String,
+        householdName: household['name'] as String? ?? 'My household',
+        accounts: List<Map<String, dynamic>>.from(_accounts),
+        initialCurrency: currency,
+      );
+    }
+
+    if (_activeSection == FinanceSection.yearlyTrends) {
+      final household = _household;
+      if (household == null) return const SizedBox.shrink();
+
+      return YearlyTrendsScreen(
+        householdId: household['id'] as String,
+        householdName: household['name'] as String? ?? 'My household',
+        accounts: List<Map<String, dynamic>>.from(_accounts),
+        initialCurrency: currency,
+      );
+    }
+
+    if (_activeSection == FinanceSection.firePlanning) {
+      final household = _household;
+      if (household == null) return const SizedBox.shrink();
+
+      return FirePlanningScreen(
+        householdId: household['id'] as String,
+        householdName: household['name'] as String? ?? 'My household',
+        accounts: List<Map<String, dynamic>>.from(_accounts),
+        initialCurrency: currency,
+        role: _role ?? 'viewer',
+      );
+    }
+
+    if (_activeSection == FinanceSection.goals) {
+      final household = _household;
+
+      if (household == null) {
+        return const SizedBox.shrink();
+      }
+
+      return GoalsScreen(
+        householdId: household['id'] as String,
+        householdName: household['name'] as String? ?? 'My household',
+        accounts: List<Map<String, dynamic>>.from(_accounts),
+        initialCurrency: currency,
+        role: _role ?? 'viewer',
+      );
+    }
+
+    if (_activeSection == FinanceSection.settings) {
+      final household = _household;
+      if (household == null) return const SizedBox.shrink();
+
+      return SettingsScreen(
+        household: household,
+        role: _role ?? 'viewer',
+        onHouseholdUpdated: _updateHousehold,
+        onProfileUpdated: _updateProfileDisplayName,
       );
     }
 
@@ -830,9 +955,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   @override
   Widget build(BuildContext context) {
     final household = _household;
-    final currency = _accounts.isNotEmpty
-        ? _accounts.first['currency_code'] as String
-        : household?['base_currency'] as String? ?? 'INR';
+    final currency = household?['base_currency'] as String? ?? 'INR';
     final canInvite = _role == 'owner' || _role == 'admin';
 
     return Scaffold(
@@ -840,11 +963,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
         title: const Text('Family Finance',
             style: TextStyle(fontWeight: FontWeight.bold)),
         actions: [
-          if (widget.households.length > 1)
+          if (_households.length > 1)
             DropdownButtonHideUnderline(
               child: DropdownButton<String>(
                 value: _selectedHouseholdId,
-                items: widget.households
+                items: _households
                     .map((item) => DropdownMenuItem<String>(
                         value: item['id'] as String,
                         child: Text(item['name'] as String)))
@@ -863,15 +986,68 @@ class _DashboardScreenState extends State<DashboardScreen> {
               onPressed: _refresh,
               icon: const Icon(Icons.refresh)),
           PopupMenuButton<String>(
+            tooltip: 'Account menu',
+            onOpened: () => _loadProfileSummary(),
             onSelected: (value) async {
               if (value == 'invite') await _inviteMember();
-              if (value == 'signout') await _client.auth.signOut();
+              if (value == 'settings') {
+                _selectSection(FinanceSection.settings);
+              }
+              if (value == 'signout') {
+                await _client.auth.signOut();
+              }
             },
             itemBuilder: (_) => [
+              PopupMenuItem<String>(
+                enabled: false,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _profileDisplayName?.isNotEmpty == true
+                          ? _profileDisplayName!
+                          : 'My Account',
+                      style: const TextStyle(
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    Text(
+                      _client.auth.currentUser?.email ?? '',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: Colors.grey.shade600,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const PopupMenuDivider(),
+              const PopupMenuItem(
+                value: 'settings',
+                child: ListTile(
+                  leading: Icon(Icons.settings_outlined),
+                  title: Text('Settings'),
+                  contentPadding: EdgeInsets.zero,
+                ),
+              ),
               if (canInvite)
                 const PopupMenuItem(
-                    value: 'invite', child: Text('Invite household member')),
-              const PopupMenuItem(value: 'signout', child: Text('Sign out')),
+                  value: 'invite',
+                  child: ListTile(
+                    leading: Icon(Icons.person_add_outlined),
+                    title: Text('Invite household member'),
+                    contentPadding: EdgeInsets.zero,
+                  ),
+                ),
+              const PopupMenuDivider(),
+              const PopupMenuItem(
+                value: 'signout',
+                child: ListTile(
+                  leading: Icon(Icons.logout),
+                  title: Text('Sign out'),
+                  contentPadding: EdgeInsets.zero,
+                ),
+              ),
             ],
           ),
           const SizedBox(width: 8),

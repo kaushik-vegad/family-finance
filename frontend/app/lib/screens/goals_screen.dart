@@ -1,0 +1,1501 @@
+import 'package:intl/intl.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+/// Household savings goals with milestone checkpoints and contribution history.
+/// Contributions are stored separately from account transactions and do not
+/// change account balances. All monetary values use integer minor units.
+class GoalsScreen extends StatefulWidget {
+  const GoalsScreen({
+    super.key,
+    required this.householdId,
+    required this.householdName,
+    required this.accounts,
+    required this.initialCurrency,
+    required this.role,
+  });
+
+  final String householdId;
+  final String householdName;
+  final List<Map<String, dynamic>> accounts;
+  final String initialCurrency;
+  final String role;
+
+  @override
+  State<GoalsScreen> createState() => _GoalsScreenState();
+}
+
+class _GoalsScreenState extends State<GoalsScreen> {
+  static const _primaryColor = Color(0xFF246BFD);
+  static const _successColor = Color(0xFF159C67);
+  static const _warningColor = Color(0xFFE6A126);
+  static const _mutedColor = Color(0xFF68758A);
+
+  final SupabaseClient _client = Supabase.instance.client;
+  bool _loading = true;
+  String? _error;
+  String? _currency;
+  List<Map<String, dynamic>> _goals = [];
+  List<Map<String, dynamic>> _milestones = [];
+  List<Map<String, dynamic>> _contributions = [];
+
+  bool get _canWrite =>
+      widget.role == 'owner' ||
+      widget.role == 'admin' ||
+      widget.role == 'member';
+
+  bool get _canManage => widget.role == 'owner' || widget.role == 'admin';
+
+  @override
+  void initState() {
+    super.initState();
+    _currency = widget.initialCurrency;
+    _loadData();
+  }
+
+  List<String> get _availableCurrencies {
+    final values = <String>{
+      ...widget.accounts
+          .map((row) => row['currency_code']?.toString() ?? '')
+          .where((value) => value.isNotEmpty),
+      ..._goals
+          .map((row) => row['currency_code']?.toString() ?? '')
+          .where((value) => value.isNotEmpty),
+      widget.initialCurrency,
+    };
+    final result = values.toList()..sort();
+    return result;
+  }
+
+  String get _selectedCurrency => _currency ?? widget.initialCurrency;
+
+  List<Map<String, dynamic>> get _currencyGoals => _goals
+      .where((goal) => goal['currency_code'] == _selectedCurrency)
+      .toList()
+    ..sort((a, b) {
+      final aDate = a['target_date']?.toString() ?? '9999-12-31';
+      final bDate = b['target_date']?.toString() ?? '9999-12-31';
+      final dateCompare = aDate.compareTo(bDate);
+      if (dateCompare != 0) return dateCompare;
+      return (a['name']?.toString() ?? '')
+          .toLowerCase()
+          .compareTo((b['name']?.toString() ?? '').toLowerCase());
+    });
+
+  List<Map<String, dynamic>> _milestonesFor(String goalId) =>
+      _milestones.where((row) => row['goal_id']?.toString() == goalId).toList()
+        ..sort((a, b) {
+          final order = ((a['sort_order'] as num?)?.toInt() ?? 0)
+              .compareTo((b['sort_order'] as num?)?.toInt() ?? 0);
+          if (order != 0) return order;
+          return (a['created_at']?.toString() ?? '')
+              .compareTo(b['created_at']?.toString() ?? '');
+        });
+
+  List<Map<String, dynamic>> _contributionsFor(String goalId) => _contributions
+      .where((row) => row['goal_id']?.toString() == goalId)
+      .toList()
+    ..sort((a, b) {
+      final dateCompare = (b['contribution_date']?.toString() ?? '')
+          .compareTo(a['contribution_date']?.toString() ?? '');
+      if (dateCompare != 0) return dateCompare;
+      return (b['created_at']?.toString() ?? '')
+          .compareTo(a['created_at']?.toString() ?? '');
+    });
+
+  int _targetOf(Map<String, dynamic> goal) =>
+      (goal['target_amount_minor'] as num?)?.toInt() ?? 0;
+
+  int _savedOf(Map<String, dynamic> goal) =>
+      (goal['current_amount_minor'] as num?)?.toInt() ?? 0;
+
+  int get _totalTarget => _currencyGoals.fold<int>(
+        0,
+        (total, goal) => total + _targetOf(goal),
+      );
+
+  int get _totalSaved => _currencyGoals.fold<int>(
+        0,
+        (total, goal) => total + _savedOf(goal),
+      );
+
+  int get _totalRemaining => _currencyGoals.fold<int>(
+        0,
+        (total, goal) {
+          final difference = _targetOf(goal) - _savedOf(goal);
+          return total + (difference > 0 ? difference : 0);
+        },
+      );
+
+  int get _activeGoalCount =>
+      _currencyGoals.where((goal) => _displayStatus(goal) == 'Active').length;
+
+  String _displayStatus(Map<String, dynamic> goal) {
+    final stored = goal['status']?.toString() ?? 'active';
+    if (stored == 'paused') return 'Paused';
+    if (_savedOf(goal) >= _targetOf(goal)) return 'Completed';
+    return 'Active';
+  }
+
+  double _progressOf(Map<String, dynamic> goal) {
+    final target = _targetOf(goal);
+    if (target <= 0) return 0;
+    return (_savedOf(goal) / target).clamp(0.0, 1.0).toDouble();
+  }
+
+  String _money(int minor, {String? currency}) {
+    final code = currency ?? _selectedCurrency;
+    final value = minor / 100;
+    try {
+      return NumberFormat.currency(name: code, decimalDigits: 2).format(value);
+    } catch (_) {
+      return '$code ${value.toStringAsFixed(2)}';
+    }
+  }
+
+  String _dateLabel(Object? raw) {
+    if (raw == null) return 'No target date';
+    final date = DateTime.tryParse(raw.toString());
+    if (date == null) return 'No target date';
+    return DateFormat('d MMM yyyy').format(date);
+  }
+
+  Future<void> _loadData() async {
+    if (!mounted) return;
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+
+    try {
+      final goalRows = await _client
+          .from('savings_goals')
+          .select(
+            'id, household_id, name, description, target_amount_minor, '
+            'current_amount_minor, currency_code, target_date, status, '
+            'created_by, created_at, updated_at',
+          )
+          .eq('household_id', widget.householdId)
+          .order('created_at', ascending: false)
+          .limit(500);
+
+      final milestoneRows = await _client
+          .from('goal_milestones')
+          .select(
+            'id, goal_id, household_id, title, target_amount_minor, '
+            'target_date, sort_order, created_by, created_at',
+          )
+          .eq('household_id', widget.householdId)
+          .order('sort_order')
+          .limit(1000);
+
+      final contributionRows = await _client
+          .from('goal_contributions')
+          .select(
+            'id, goal_id, household_id, amount_minor, contribution_date, '
+            'note, created_by, created_at',
+          )
+          .eq('household_id', widget.householdId)
+          .order('contribution_date', ascending: false)
+          .order('created_at', ascending: false)
+          .limit(1000);
+
+      if (!mounted) return;
+      final loadedGoals = List<Map<String, dynamic>>.from(goalRows);
+      final loadedCurrencies = <String>{
+        ...widget.accounts
+            .map((row) => row['currency_code']?.toString() ?? '')
+            .where((value) => value.isNotEmpty),
+        ...loadedGoals
+            .map((row) => row['currency_code']?.toString() ?? '')
+            .where((value) => value.isNotEmpty),
+        widget.initialCurrency,
+      };
+      setState(() {
+        _goals = loadedGoals;
+        _milestones = List<Map<String, dynamic>>.from(milestoneRows);
+        _contributions = List<Map<String, dynamic>>.from(contributionRows);
+        if (!loadedCurrencies.contains(_selectedCurrency)) {
+          _currency = loadedCurrencies.isEmpty
+              ? widget.initialCurrency
+              : loadedCurrencies.first;
+        }
+        _loading = false;
+      });
+    } on PostgrestException catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _error = error.message;
+        _loading = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _error = error.toString();
+        _loading = false;
+      });
+    }
+  }
+
+  void _show(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> _openGoalDialog({Map<String, dynamic>? existing}) async {
+    if (!_canWrite) {
+      _show('Viewers cannot create or edit savings goals.');
+      return;
+    }
+    final currencies = _availableCurrencies.toSet();
+    if (existing != null) {
+      currencies
+          .add(existing['currency_code']?.toString() ?? _selectedCurrency);
+    }
+    final result = await showDialog<_GoalInput>(
+      context: context,
+      builder: (_) => _GoalDialog(
+        currencies: currencies.toList()..sort(),
+        initialCurrency:
+            existing?['currency_code']?.toString() ?? _selectedCurrency,
+        existing: existing,
+      ),
+    );
+    if (result == null) return;
+
+    try {
+      if (existing == null) {
+        await _client.from('savings_goals').insert({
+          'household_id': widget.householdId,
+          'name': result.name,
+          'description': result.description.isEmpty ? null : result.description,
+          'target_amount_minor': result.targetAmountMinor,
+          'currency_code': result.currency,
+          'target_date': result.targetDate == null
+              ? null
+              : DateFormat('yyyy-MM-dd').format(result.targetDate!),
+          'status': 'active',
+          'created_by': _client.auth.currentUser!.id,
+        });
+        _show('Savings goal created.');
+      } else {
+        final currentAmount = _savedOf(existing);
+        final previousStatus = existing['status']?.toString() ?? 'active';
+        final newStatus = previousStatus == 'paused'
+            ? 'paused'
+            : currentAmount >= result.targetAmountMinor
+                ? 'completed'
+                : 'active';
+        await _client
+            .from('savings_goals')
+            .update({
+              'name': result.name,
+              'description':
+                  result.description.isEmpty ? null : result.description,
+              'target_amount_minor': result.targetAmountMinor,
+              'target_date': result.targetDate == null
+                  ? null
+                  : DateFormat('yyyy-MM-dd').format(result.targetDate!),
+              'status': newStatus,
+              'updated_at': DateTime.now().toUtc().toIso8601String(),
+            })
+            .eq('id', existing['id'])
+            .eq('household_id', widget.householdId);
+        _show('Savings goal updated.');
+      }
+      await _loadData();
+    } on PostgrestException catch (error) {
+      _show(error.message);
+    } catch (error) {
+      _show('Could not save the goal: $error');
+    }
+  }
+
+  Future<void> _addContribution(Map<String, dynamic> goal) async {
+    if (!_canWrite) {
+      _show('Viewers cannot add contributions.');
+      return;
+    }
+    if (goal['status'] == 'paused') {
+      _show('Resume this goal before adding a contribution.');
+      return;
+    }
+    final result = await showDialog<_ContributionInput>(
+      context: context,
+      builder: (_) => _ContributionDialog(currency: _selectedCurrency),
+    );
+    if (result == null) return;
+
+    try {
+      await _client.rpc('add_goal_contribution', params: {
+        'p_goal_id': goal['id'],
+        'p_amount_minor': result.amountMinor,
+        'p_contribution_date':
+            DateFormat('yyyy-MM-dd').format(result.contributionDate),
+        'p_note': result.note.isEmpty ? null : result.note,
+      });
+      _show('Contribution recorded.');
+      await _loadData();
+    } on PostgrestException catch (error) {
+      _show(error.message);
+    } catch (error) {
+      _show('Could not record contribution: $error');
+    }
+  }
+
+  Future<void> _addMilestone(Map<String, dynamic> goal) async {
+    if (!_canWrite) {
+      _show('Viewers cannot add milestones.');
+      return;
+    }
+    final result = await showDialog<_MilestoneInput>(
+      context: context,
+      builder: (_) => _MilestoneDialog(
+        currency: goal['currency_code']?.toString() ?? _selectedCurrency,
+        goalTargetMinor: _targetOf(goal),
+      ),
+    );
+    if (result == null) return;
+
+    try {
+      final existing = _milestonesFor(goal['id'].toString());
+      await _client.from('goal_milestones').insert({
+        'goal_id': goal['id'],
+        'household_id': widget.householdId,
+        'title': result.title,
+        'target_amount_minor': result.targetAmountMinor,
+        'target_date': result.targetDate == null
+            ? null
+            : DateFormat('yyyy-MM-dd').format(result.targetDate!),
+        'sort_order': existing.length,
+        'created_by': _client.auth.currentUser!.id,
+      });
+      _show('Milestone added.');
+      await _loadData();
+    } on PostgrestException catch (error) {
+      _show(error.message);
+    } catch (error) {
+      _show('Could not add milestone: $error');
+    }
+  }
+
+  Future<void> _deleteGoal(Map<String, dynamic> goal) async {
+    if (!_canManage) {
+      _show('Only household owners and admins can delete goals.');
+      return;
+    }
+    final goalName = goal['name']?.toString() ?? 'this goal';
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Delete savings goal?'),
+        content: Text(
+          'Delete "$goalName" and its milestones and contribution history? This cannot be undone.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            style: FilledButton.styleFrom(backgroundColor: Colors.red),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+
+    try {
+      await _client
+          .from('savings_goals')
+          .delete()
+          .eq('id', goal['id'])
+          .eq('household_id', widget.householdId);
+      _show('Savings goal deleted.');
+      await _loadData();
+    } on PostgrestException catch (error) {
+      _show(error.message);
+    } catch (error) {
+      _show('Could not delete goal: $error');
+    }
+  }
+
+  Future<void> _deleteMilestone(Map<String, dynamic> milestone) async {
+    if (!_canManage) {
+      _show('Only household owners and admins can delete milestones.');
+      return;
+    }
+    try {
+      await _client
+          .from('goal_milestones')
+          .delete()
+          .eq('id', milestone['id'])
+          .eq('household_id', widget.householdId);
+      await _loadData();
+      _show('Milestone deleted.');
+    } on PostgrestException catch (error) {
+      _show(error.message);
+    } catch (error) {
+      _show('Could not delete milestone: $error');
+    }
+  }
+
+  Future<void> _togglePause(Map<String, dynamic> goal) async {
+    if (!_canWrite) return;
+    final isPaused = goal['status'] == 'paused';
+    final newStatus = isPaused
+        ? (_savedOf(goal) >= _targetOf(goal) ? 'completed' : 'active')
+        : 'paused';
+    try {
+      await _client
+          .from('savings_goals')
+          .update({
+            'status': newStatus,
+            'updated_at': DateTime.now().toUtc().toIso8601String(),
+          })
+          .eq('id', goal['id'])
+          .eq('household_id', widget.householdId);
+      await _loadData();
+      _show(isPaused ? 'Goal resumed.' : 'Goal paused.');
+    } on PostgrestException catch (error) {
+      _show(error.message);
+    } catch (error) {
+      _show('Could not update goal: $error');
+    }
+  }
+
+  Widget _metricCard({
+    required String label,
+    required String value,
+    required IconData icon,
+    required Color color,
+    String? footnote,
+  }) {
+    return SizedBox(
+      width: 245,
+      child: Card(
+        child: Padding(
+          padding: const EdgeInsets.all(17),
+          child: Row(
+            children: [
+              Container(
+                width: 42,
+                height: 42,
+                decoration: BoxDecoration(
+                  color: color.withValues(alpha: 0.11),
+                  borderRadius: BorderRadius.circular(13),
+                ),
+                child: Icon(icon, color: color),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(label,
+                        style: TextStyle(
+                            color: Colors.grey.shade700, fontSize: 12)),
+                    const SizedBox(height: 4),
+                    Text(
+                      value,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          fontWeight: FontWeight.w800, fontSize: 17),
+                    ),
+                    if (footnote != null) ...[
+                      const SizedBox(height: 3),
+                      Text(footnote,
+                          style: TextStyle(
+                              color: Colors.grey.shade600, fontSize: 10)),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _statusPill(String status) {
+    final color = switch (status) {
+      'Completed' => _successColor,
+      'Paused' => _mutedColor,
+      _ => _primaryColor,
+    };
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.10),
+        borderRadius: BorderRadius.circular(9),
+      ),
+      child: Text(
+        status,
+        style: TextStyle(
+          color: color,
+          fontSize: 11,
+          fontWeight: FontWeight.w800,
+        ),
+      ),
+    );
+  }
+
+  Widget _goalCard(Map<String, dynamic> goal) {
+    final goalId = goal['id']?.toString() ?? '';
+    final currency = goal['currency_code']?.toString() ?? _selectedCurrency;
+    final target = _targetOf(goal);
+    final saved = _savedOf(goal);
+    final remaining = target > saved ? target - saved : 0;
+    final aboveTarget = saved > target;
+    final goalReached = saved >= target;
+    final status = _displayStatus(goal);
+    final progress = _progressOf(goal);
+    final percent = target <= 0 ? 0.0 : (saved / target) * 100;
+    final milestones = _milestonesFor(goalId);
+    final contributions = _contributionsFor(goalId);
+    final targetDate = goal['target_date'];
+    final isPaused = goal['status'] == 'paused';
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        goal['name']?.toString() ?? 'Savings goal',
+                        style: const TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      if ((goal['description']?.toString() ?? '')
+                          .isNotEmpty) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          goal['description'].toString(),
+                          style: TextStyle(color: Colors.grey.shade700),
+                        ),
+                      ],
+                      const SizedBox(height: 4),
+                      Text(
+                        'Target date: ${_dateLabel(targetDate)}',
+                        style: TextStyle(
+                          color: Colors.grey.shade600,
+                          fontSize: 11,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                _statusPill(status),
+              ],
+            ),
+            const SizedBox(height: 18),
+            Wrap(
+              spacing: 26,
+              runSpacing: 12,
+              children: [
+                _goalStat(
+                    'Saved', _money(saved, currency: currency), _successColor),
+                _goalStat('Target', _money(target, currency: currency),
+                    Colors.black87),
+                _goalStat(
+                  aboveTarget
+                      ? 'Above target'
+                      : goalReached
+                          ? 'Remaining'
+                          : 'Still needed',
+                  _money(
+                    aboveTarget ? saved - target : remaining,
+                    currency: currency,
+                  ),
+                  goalReached ? _successColor : _primaryColor,
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(20),
+              child: LinearProgressIndicator(
+                value: progress,
+                minHeight: 9,
+                color: status == 'Completed' ? _successColor : _primaryColor,
+                backgroundColor: const Color(0xFFEFF1F5),
+              ),
+            ),
+            const SizedBox(height: 5),
+            Text(
+              '${percent.toStringAsFixed(1)}% funded',
+              style: TextStyle(color: Colors.grey.shade600, fontSize: 11),
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                if (_canWrite && !isPaused)
+                  OutlinedButton.icon(
+                    onPressed: () => _addContribution(goal),
+                    icon: const Icon(Icons.add, size: 17),
+                    label: const Text('Add contribution'),
+                  ),
+                if (_canWrite)
+                  OutlinedButton.icon(
+                    onPressed: () => _addMilestone(goal),
+                    icon: const Icon(Icons.flag_outlined, size: 17),
+                    label: const Text('Add milestone'),
+                  ),
+                if (_canWrite)
+                  IconButton(
+                    tooltip: 'Edit goal',
+                    onPressed: () => _openGoalDialog(existing: goal),
+                    icon: const Icon(Icons.edit_outlined),
+                  ),
+                if (_canWrite && status != 'Completed')
+                  IconButton(
+                    tooltip: isPaused ? 'Resume goal' : 'Pause goal',
+                    onPressed: () => _togglePause(goal),
+                    icon: Icon(
+                      isPaused ? Icons.play_arrow_rounded : Icons.pause_rounded,
+                    ),
+                  ),
+                if (_canManage)
+                  IconButton(
+                    tooltip: 'Delete goal',
+                    onPressed: () => _deleteGoal(goal),
+                    icon: const Icon(Icons.delete_outline, color: Colors.red),
+                  ),
+              ],
+            ),
+            const Divider(height: 24),
+            Row(
+              children: [
+                const Icon(Icons.flag_outlined, size: 18, color: _primaryColor),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Milestones (${milestones.length})',
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                ),
+              ],
+            ),
+            if (milestones.isEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 9),
+                child: Text(
+                  'No milestones yet. Add checkpoints to break this goal into steps.',
+                  style: TextStyle(color: Colors.grey.shade600, fontSize: 12),
+                ),
+              )
+            else
+              ...milestones.map((milestone) => _milestoneTile(
+                    milestone,
+                    saved: saved,
+                    currency: currency,
+                  )),
+            if (contributions.isNotEmpty) ...[
+              const Divider(height: 24),
+              ExpansionTile(
+                tilePadding: EdgeInsets.zero,
+                childrenPadding: const EdgeInsets.only(bottom: 6),
+                title: Text(
+                  'Contribution history (${contributions.length})',
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                children: contributions.take(10).map((row) {
+                  final note = row['note']?.toString() ?? '';
+                  final noteSuffix = note.isEmpty ? '' : ' · $note';
+                  final dateLabel = _dateLabel(row['contribution_date']);
+                  return ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: const CircleAvatar(
+                      radius: 15,
+                      backgroundColor: Color(0xFFE7F5EE),
+                      child: Icon(Icons.south_west,
+                          size: 15, color: _successColor),
+                    ),
+                    title: Text(
+                      _money((row['amount_minor'] as num?)?.toInt() ?? 0,
+                          currency: currency),
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                    subtitle: Text(
+                      '$dateLabel$noteSuffix',
+                    ),
+                  );
+                }).toList(),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _goalStat(String label, String value, Color color) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(label,
+            style: TextStyle(color: Colors.grey.shade600, fontSize: 11)),
+        const SizedBox(height: 3),
+        Text(value,
+            style: TextStyle(fontWeight: FontWeight.w800, color: color)),
+      ],
+    );
+  }
+
+  Widget _milestoneTile(
+    Map<String, dynamic> milestone, {
+    required int saved,
+    required String currency,
+  }) {
+    final target = (milestone['target_amount_minor'] as num?)?.toInt() ?? 0;
+    final reached = saved >= target;
+    final milestoneDate = milestone['target_date'];
+    final milestoneDateSuffix =
+        milestoneDate == null ? '' : ' · ${_dateLabel(milestoneDate)}';
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Row(
+        children: [
+          Icon(
+            reached ? Icons.check_circle : Icons.radio_button_unchecked,
+            size: 18,
+            color: reached ? _successColor : _mutedColor,
+          ),
+          const SizedBox(width: 9),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  milestone['title']?.toString() ?? 'Milestone',
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+                Text(
+                  '${_money(target, currency: currency)}$milestoneDateSuffix',
+                  style: TextStyle(color: Colors.grey.shade600, fontSize: 11),
+                ),
+              ],
+            ),
+          ),
+          Text(
+            reached ? 'Reached' : 'Pending',
+            style: TextStyle(
+              color: reached ? _successColor : _mutedColor,
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          if (_canManage)
+            IconButton(
+              tooltip: 'Delete milestone',
+              visualDensity: VisualDensity.compact,
+              onPressed: () => _deleteMilestone(milestone),
+              icon: const Icon(Icons.close, size: 17),
+            ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final goals = _currencyGoals;
+    final currencyOptions = _availableCurrencies;
+
+    if (_loading && _goals.isEmpty && _error == null) {
+      return const Center(child: CircularProgressIndicator());
+    }
+
+    if (_error != null && _goals.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.cloud_off_outlined, size: 42),
+              const SizedBox(height: 12),
+              const Text('Could not load savings goals'),
+              const SizedBox(height: 8),
+              SelectableText(_error!, textAlign: TextAlign.center),
+              const SizedBox(height: 14),
+              FilledButton.icon(
+                onPressed: _loadData,
+                icon: const Icon(Icons.refresh),
+                label: const Text('Try again'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return RefreshIndicator(
+      onRefresh: _loadData,
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 1220),
+          child: ListView(
+            key: const PageStorageKey<String>('goals-page-list'),
+            padding: const EdgeInsets.fromLTRB(22, 24, 22, 48),
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Goals & Milestones',
+                          style: Theme.of(context)
+                              .textTheme
+                              .headlineMedium
+                              ?.copyWith(fontWeight: FontWeight.w800),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          'Plan savings targets and track each step for ${widget.householdName}.',
+                          style: TextStyle(color: Colors.grey.shade700),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (_canWrite)
+                    FilledButton.icon(
+                      onPressed: () => _openGoalDialog(),
+                      icon: const Icon(Icons.add, size: 18),
+                      label: const Text('Add goal'),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 18),
+              Wrap(
+                spacing: 12,
+                runSpacing: 10,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  SizedBox(
+                    width: 160,
+                    child: DropdownButtonFormField<String>(
+                      initialValue: currencyOptions.contains(_selectedCurrency)
+                          ? _selectedCurrency
+                          : currencyOptions.first,
+                      isExpanded: true,
+                      decoration: const InputDecoration(
+                        labelText: 'Currency',
+                        prefixIcon: Icon(Icons.currency_exchange),
+                      ),
+                      items: currencyOptions
+                          .map((value) => DropdownMenuItem(
+                                value: value,
+                                child: Text(value),
+                              ))
+                          .toList(),
+                      onChanged: _loading
+                          ? null
+                          : (value) {
+                              if (value != null) {
+                                setState(() => _currency = value);
+                              }
+                            },
+                    ),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: _loading ? null : _loadData,
+                    icon: const Icon(Icons.refresh, size: 18),
+                    label: const Text('Refresh'),
+                  ),
+                  Text(
+                    '${goals.length} ${goals.length == 1 ? 'goal' : 'goals'} · $_activeGoalCount active',
+                    style: TextStyle(color: Colors.grey.shade600, fontSize: 12),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              Wrap(
+                spacing: 12,
+                runSpacing: 12,
+                children: [
+                  _metricCard(
+                    label: 'Total target',
+                    value: _money(_totalTarget),
+                    icon: Icons.flag_outlined,
+                    color: _primaryColor,
+                    footnote: '${goals.length} goals in this currency',
+                  ),
+                  _metricCard(
+                    label: 'Total saved',
+                    value: _money(_totalSaved),
+                    icon: Icons.savings_outlined,
+                    color: _successColor,
+                    footnote: 'Recorded contributions',
+                  ),
+                  _metricCard(
+                    label: 'Still needed',
+                    value: _money(_totalRemaining),
+                    icon: Icons.trending_up,
+                    color: _warningColor,
+                    footnote: 'Across these goals',
+                  ),
+                ],
+              ),
+              const SizedBox(height: 22),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Your savings goals',
+                      style: Theme.of(context)
+                          .textTheme
+                          .titleLarge
+                          ?.copyWith(fontWeight: FontWeight.w800),
+                    ),
+                  ),
+                  Text(
+                    '${goals.length} ${goals.length == 1 ? 'goal' : 'goals'}',
+                    style: TextStyle(color: Colors.grey.shade600),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              if (_error != null) ...[
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.warning_amber_rounded,
+                            color: Colors.orange),
+                        const SizedBox(width: 8),
+                        Expanded(child: Text(_error!)),
+                        TextButton(
+                            onPressed: _loadData, child: const Text('Retry')),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+              if (goals.isEmpty)
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 24, vertical: 34),
+                    child: Column(
+                      children: [
+                        const Icon(Icons.savings_outlined,
+                            size: 42, color: Colors.grey),
+                        const SizedBox(height: 12),
+                        const Text(
+                          'No savings goals for this currency yet.',
+                          style: TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                        const SizedBox(height: 5),
+                        Text(
+                          _canWrite
+                              ? 'Create a goal to start tracking your progress.'
+                              : 'A household member can create a savings goal.',
+                          style: TextStyle(color: Colors.grey.shade600),
+                          textAlign: TextAlign.center,
+                        ),
+                        if (_canWrite) ...[
+                          const SizedBox(height: 14),
+                          OutlinedButton.icon(
+                            onPressed: () => _openGoalDialog(),
+                            icon: const Icon(Icons.add),
+                            label: const Text('Create first goal'),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                )
+              else
+                ...goals.map(_goalCard),
+              const SizedBox(height: 10),
+              Text(
+                'Reporting note: goal contributions are recorded in the goal history and do not change account balances or create income/expense transactions. Each currency is tracked separately. Viewers can read goals; owners, admins and members can create and update them.',
+                style: TextStyle(color: Colors.grey.shade600, fontSize: 11),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _GoalInput {
+  const _GoalInput({
+    required this.name,
+    required this.description,
+    required this.targetAmountMinor,
+    required this.currency,
+    required this.targetDate,
+  });
+
+  final String name;
+  final String description;
+  final int targetAmountMinor;
+  final String currency;
+  final DateTime? targetDate;
+}
+
+class _GoalDialog extends StatefulWidget {
+  const _GoalDialog({
+    required this.currencies,
+    required this.initialCurrency,
+    this.existing,
+  });
+
+  final List<String> currencies;
+  final String initialCurrency;
+  final Map<String, dynamic>? existing;
+
+  @override
+  State<_GoalDialog> createState() => _GoalDialogState();
+}
+
+class _GoalDialogState extends State<_GoalDialog> {
+  late final TextEditingController _name;
+  late final TextEditingController _description;
+  late final TextEditingController _target;
+  late String _currency;
+  DateTime? _targetDate;
+  String? _validationError;
+
+  @override
+  void initState() {
+    super.initState();
+    final goal = widget.existing;
+    _name = TextEditingController(text: goal?['name']?.toString() ?? '');
+    _description =
+        TextEditingController(text: goal?['description']?.toString() ?? '');
+    final existingTarget = (goal?['target_amount_minor'] as num?)?.toInt();
+    _target = TextEditingController(
+      text: existingTarget == null
+          ? ''
+          : (existingTarget / 100).toStringAsFixed(2),
+    );
+    _currency = widget.currencies.contains(widget.initialCurrency)
+        ? widget.initialCurrency
+        : widget.currencies.first;
+    _targetDate = DateTime.tryParse(goal?['target_date']?.toString() ?? '');
+  }
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _description.dispose();
+    _target.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pickDate() async {
+    final today = DateTime.now();
+    final selected = await showDatePicker(
+      context: context,
+      initialDate: _targetDate ?? today,
+      firstDate: DateTime(today.year - 1),
+      lastDate: DateTime(today.year + 30),
+    );
+    if (selected != null) setState(() => _targetDate = selected);
+  }
+
+  void _save() {
+    final name = _name.text.trim();
+    final parsed = double.tryParse(_target.text.trim());
+    if (name.length < 2 || name.length > 100) {
+      setState(
+          () => _validationError = 'Enter a goal name (2–100 characters).');
+      return;
+    }
+    if (parsed == null ||
+        !parsed.isFinite ||
+        parsed <= 0 ||
+        (parsed * 100).round() <= 0) {
+      setState(
+          () => _validationError = 'Enter a target amount greater than zero.');
+      return;
+    }
+    if (_description.text.trim().length > 500) {
+      setState(
+          () => _validationError = 'Description cannot exceed 500 characters.');
+      return;
+    }
+    Navigator.pop(
+      context,
+      _GoalInput(
+        name: name,
+        description: _description.text.trim(),
+        targetAmountMinor: (parsed * 100).round(),
+        currency: _currency,
+        targetDate: _targetDate,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.existing == null
+          ? 'Create savings goal'
+          : 'Edit savings goal'),
+      content: SizedBox(
+        width: 440,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: _name,
+                maxLength: 100,
+                decoration: const InputDecoration(
+                  labelText: 'Goal name',
+                  hintText: 'e.g. Emergency fund, New car, House deposit',
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: _description,
+                maxLines: 2,
+                maxLength: 500,
+                decoration: const InputDecoration(
+                  labelText: 'Description (optional)',
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: _target,
+                keyboardType:
+                    const TextInputType.numberWithOptions(decimal: true),
+                decoration: const InputDecoration(
+                  labelText: 'Target amount',
+                  hintText: 'e.g. 100000',
+                ),
+              ),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<String>(
+                initialValue: _currency,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'Currency'),
+                items: widget.currencies
+                    .map((value) => DropdownMenuItem(
+                          value: value,
+                          child: Text(value),
+                        ))
+                    .toList(),
+                onChanged: widget.existing == null
+                    ? (value) => setState(() => _currency = value ?? _currency)
+                    : null,
+              ),
+              const SizedBox(height: 12),
+              OutlinedButton.icon(
+                onPressed: _pickDate,
+                icon: const Icon(Icons.calendar_month_outlined),
+                label: Text(_targetDate == null
+                    ? 'Set target date (optional)'
+                    : DateFormat('d MMM yyyy').format(_targetDate!)),
+              ),
+              if (_targetDate != null)
+                TextButton(
+                  onPressed: () => setState(() => _targetDate = null),
+                  child: const Text('Clear target date'),
+                ),
+              if (_validationError != null) ...[
+                const SizedBox(height: 8),
+                Text(_validationError!,
+                    style:
+                        TextStyle(color: Theme.of(context).colorScheme.error)),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: _save,
+          child: Text(widget.existing == null ? 'Create goal' : 'Save changes'),
+        ),
+      ],
+    );
+  }
+}
+
+class _ContributionInput {
+  const _ContributionInput({
+    required this.amountMinor,
+    required this.contributionDate,
+    required this.note,
+  });
+
+  final int amountMinor;
+  final DateTime contributionDate;
+  final String note;
+}
+
+class _ContributionDialog extends StatefulWidget {
+  const _ContributionDialog({required this.currency});
+  final String currency;
+
+  @override
+  State<_ContributionDialog> createState() => _ContributionDialogState();
+}
+
+class _ContributionDialogState extends State<_ContributionDialog> {
+  final _amount = TextEditingController();
+  final _note = TextEditingController();
+  DateTime _date = DateTime.now();
+  String? _validationError;
+
+  @override
+  void dispose() {
+    _amount.dispose();
+    _note.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pickDate() async {
+    final selected = await showDatePicker(
+      context: context,
+      initialDate: _date,
+      firstDate: DateTime(2000),
+      lastDate: DateTime.now().add(const Duration(days: 1)),
+    );
+    if (selected != null) setState(() => _date = selected);
+  }
+
+  void _save() {
+    final parsed = double.tryParse(_amount.text.trim());
+    if (parsed == null ||
+        !parsed.isFinite ||
+        parsed <= 0 ||
+        (parsed * 100).round() <= 0) {
+      setState(() => _validationError = 'Enter an amount greater than zero.');
+      return;
+    }
+    if (_note.text.trim().length > 500) {
+      setState(() => _validationError = 'Note cannot exceed 500 characters.');
+      return;
+    }
+    Navigator.pop(
+      context,
+      _ContributionInput(
+        amountMinor: (parsed * 100).round(),
+        contributionDate: _date,
+        note: _note.text.trim(),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Add contribution'),
+      content: SizedBox(
+        width: 400,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: _amount,
+              autofocus: true,
+              keyboardType:
+                  const TextInputType.numberWithOptions(decimal: true),
+              decoration: InputDecoration(
+                labelText: 'Contribution amount (${widget.currency})',
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _note,
+              maxLength: 500,
+              decoration: const InputDecoration(labelText: 'Note (optional)'),
+            ),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: _pickDate,
+              icon: const Icon(Icons.calendar_today_outlined),
+              label: Text(DateFormat('d MMM yyyy').format(_date)),
+            ),
+            if (_validationError != null) ...[
+              const SizedBox(height: 8),
+              Text(_validationError!,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error)),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel')),
+        FilledButton(onPressed: _save, child: const Text('Save contribution')),
+      ],
+    );
+  }
+}
+
+class _MilestoneInput {
+  const _MilestoneInput({
+    required this.title,
+    required this.targetAmountMinor,
+    required this.targetDate,
+  });
+
+  final String title;
+  final int targetAmountMinor;
+  final DateTime? targetDate;
+}
+
+class _MilestoneDialog extends StatefulWidget {
+  const _MilestoneDialog({
+    required this.currency,
+    required this.goalTargetMinor,
+  });
+
+  final String currency;
+  final int goalTargetMinor;
+
+  @override
+  State<_MilestoneDialog> createState() => _MilestoneDialogState();
+}
+
+class _MilestoneDialogState extends State<_MilestoneDialog> {
+  final _title = TextEditingController();
+  final _amount = TextEditingController();
+  DateTime? _targetDate;
+  String? _validationError;
+
+  @override
+  void dispose() {
+    _title.dispose();
+    _amount.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pickDate() async {
+    final today = DateTime.now();
+    final selected = await showDatePicker(
+      context: context,
+      initialDate: _targetDate ?? today,
+      firstDate: DateTime(today.year - 1),
+      lastDate: DateTime(today.year + 30),
+    );
+    if (selected != null) setState(() => _targetDate = selected);
+  }
+
+  void _save() {
+    final title = _title.text.trim();
+    final parsed = double.tryParse(_amount.text.trim());
+    if (title.length < 2 || title.length > 100) {
+      setState(() =>
+          _validationError = 'Enter a milestone name (2–100 characters).');
+      return;
+    }
+    if (parsed == null ||
+        !parsed.isFinite ||
+        parsed <= 0 ||
+        (parsed * 100).round() <= 0) {
+      setState(() =>
+          _validationError = 'Enter a milestone amount greater than zero.');
+      return;
+    }
+    final minor = (parsed * 100).round();
+    if (minor > widget.goalTargetMinor) {
+      setState(() =>
+          _validationError = 'Milestone amount cannot exceed the goal target.');
+      return;
+    }
+    Navigator.pop(
+      context,
+      _MilestoneInput(
+        title: title,
+        targetAmountMinor: minor,
+        targetDate: _targetDate,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Add milestone'),
+      content: SizedBox(
+        width: 400,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: _title,
+              maxLength: 100,
+              decoration: const InputDecoration(
+                labelText: 'Milestone name',
+                hintText: 'e.g. First 25% saved',
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _amount,
+              keyboardType:
+                  const TextInputType.numberWithOptions(decimal: true),
+              decoration: InputDecoration(
+                labelText: 'Checkpoint amount (${widget.currency})',
+              ),
+            ),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: _pickDate,
+              icon: const Icon(Icons.calendar_month_outlined),
+              label: Text(_targetDate == null
+                  ? 'Target date (optional)'
+                  : DateFormat('d MMM yyyy').format(_targetDate!)),
+            ),
+            if (_targetDate != null)
+              TextButton(
+                onPressed: () => setState(() => _targetDate = null),
+                child: const Text('Clear date'),
+              ),
+            if (_validationError != null) ...[
+              const SizedBox(height: 8),
+              Text(_validationError!,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error)),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel')),
+        FilledButton(onPressed: _save, child: const Text('Add milestone')),
+      ],
+    );
+  }
+}
