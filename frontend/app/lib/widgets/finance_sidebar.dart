@@ -72,6 +72,12 @@ extension FinanceSectionDetails on FinanceSection {
       this == FinanceSection.accounts ||
       this == FinanceSection.transactions ||
       this == FinanceSection.budget ||
+      this == FinanceSection.balanceSheet ||
+      this == FinanceSection.reports ||
+      this == FinanceSection.yearlyTrends ||
+      this == FinanceSection.goals ||
+      this == FinanceSection.firePlanning ||
+      this == FinanceSection.settings ||
       this == FinanceSection.cashFlow;
 }
 
