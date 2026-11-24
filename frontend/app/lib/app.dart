@@ -19,12 +19,14 @@ class FamilyFinanceApp extends StatelessWidget {
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         useMaterial3: true,
-        colorScheme: ColorScheme.fromSeed(seedColor: seed, brightness: Brightness.light),
+        colorScheme:
+            ColorScheme.fromSeed(seedColor: seed, brightness: Brightness.light),
         scaffoldBackgroundColor: const Color(0xFFF6F8FC),
         cardTheme: CardThemeData(
           color: Colors.white,
           elevation: 0,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
           margin: EdgeInsets.zero,
         ),
         inputDecorationTheme: InputDecorationTheme(
@@ -92,11 +94,12 @@ class _WorkspaceGateState extends State<_WorkspaceGate> {
         .from('household_members')
         .select('household_id, role')
         .eq('user_id', user.id);
-    final ids = memberships.map((row) => row['household_id'] as String).toList();
+    final ids =
+        memberships.map((row) => row['household_id'] as String).toList();
     if (ids.isEmpty) return [];
     return client
         .from('households')
-        .select('id, name, base_currency')
+        .select('id, name, base_currency, workspace_type, created_at')
         .inFilter('id', ids)
         .order('created_at');
   }
@@ -107,7 +110,8 @@ class _WorkspaceGateState extends State<_WorkspaceGate> {
       future: _householdsFuture,
       builder: (context, snapshot) {
         if (snapshot.connectionState != ConnectionState.done) {
-          return const Scaffold(body: Center(child: CircularProgressIndicator()));
+          return const Scaffold(
+              body: Center(child: CircularProgressIndicator()));
         }
         if (snapshot.hasError) {
           return Scaffold(
@@ -119,12 +123,13 @@ class _WorkspaceGateState extends State<_WorkspaceGate> {
                   children: [
                     const Icon(Icons.cloud_off_outlined, size: 42),
                     const SizedBox(height: 12),
-                    const Text('Could not load your households.'),
+                    const Text('Could not load your workspaces.'),
                     const SizedBox(height: 8),
                     Text('${snapshot.error}', textAlign: TextAlign.center),
                     const SizedBox(height: 16),
                     FilledButton(
-                      onPressed: () => setState(() => _householdsFuture = _loadHouseholds()),
+                      onPressed: () =>
+                          setState(() => _householdsFuture = _loadHouseholds()),
                       child: const Text('Try again'),
                     ),
                     TextButton(

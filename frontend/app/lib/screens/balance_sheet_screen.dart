@@ -42,25 +42,24 @@ class _BalanceSheetScreenState extends State<BalanceSheetScreen> {
   }
 
   @override
+  @override
   void didUpdateWidget(covariant BalanceSheetScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    final currencies = _availableCurrencies;
-    if (!currencies.contains(_currency)) {
-      _currency = currencies.contains(widget.initialCurrency)
-          ? widget.initialCurrency
-          : currencies.first;
+
+    if (oldWidget.initialCurrency != widget.initialCurrency) {
+      _currency = widget.initialCurrency;
     }
   }
 
   List<String> get _availableCurrencies {
-    final currencies = widget.accounts
+    final values = widget.accounts
         .map((account) => account['currency_code']?.toString() ?? '')
-        .where((currency) => currency.isNotEmpty)
-        .toSet()
-        .toList()
-      ..sort();
+        .where((value) => value.isNotEmpty)
+        .toSet();
 
-    if (currencies.isEmpty) currencies.add(widget.initialCurrency);
+    values.add(widget.initialCurrency);
+
+    final currencies = values.toList()..sort();
     return currencies;
   }
 

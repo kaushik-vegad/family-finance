@@ -52,15 +52,25 @@ class _YearlyTrendsScreenState extends State<YearlyTrendsScreen> {
     _loadYear();
   }
 
+  @override
+  void didUpdateWidget(covariant YearlyTrendsScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+
+    if (oldWidget.initialCurrency != widget.initialCurrency) {
+      _currency = widget.initialCurrency;
+    }
+  }
+
   List<String> get _availableCurrencies {
     final values = widget.accounts
         .map((account) => account['currency_code']?.toString() ?? '')
         .where((value) => value.isNotEmpty)
-        .toSet()
-        .toList()
-      ..sort();
-    if (values.isEmpty) values.add(widget.initialCurrency);
-    return values;
+        .toSet();
+
+    values.add(widget.initialCurrency);
+
+    final currencies = values.toList()..sort();
+    return currencies;
   }
 
   List<int> get _availableYears {

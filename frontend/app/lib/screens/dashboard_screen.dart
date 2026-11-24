@@ -47,6 +47,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
     return _households.isEmpty ? null : _households.first;
   }
 
+  String? get _personalWorkspaceId {
+    for (final workspace in _households) {
+      if (workspace['workspace_type'] == 'personal') {
+        return workspace['id']?.toString();
+      }
+    }
+    return null;
+  }
+
   void _updateProfileDisplayName(String name) {
     setState(() {
       _profileDisplayName = name;
@@ -60,7 +69,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
       );
 
       if (index != -1) {
-        _households[index] = Map<String, dynamic>.from(updatedHousehold);
+        _households[index] = {
+          ..._households[index],
+          ...Map<String, dynamic>.from(updatedHousehold),
+        };
       }
     });
 
@@ -95,7 +107,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
         .map((item) => Map<String, dynamic>.from(item))
         .toList();
 
-    _selectedHouseholdId = _households.first['id'] as String;
+    Map<String, dynamic>? personalWorkspace;
+    for (final item in _households) {
+      if (item['workspace_type'] == 'personal') {
+        personalWorkspace = item;
+        break;
+      }
+    }
+    _selectedHouseholdId =
+        (personalWorkspace ?? _households.first)['id'] as String;
     _refresh();
     _loadProfileSummary();
   }
@@ -250,12 +270,22 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   Future<void> _addAccount() async {
-    if (_role == 'viewer') {
-      _show('Viewers cannot create accounts.');
+    final isPersonalWorkspace = _household?['workspace_type'] == 'personal';
+    final canCreate = isPersonalWorkspace
+        ? _role == 'owner'
+        : (_role == 'owner' || _role == 'admin');
+    if (!canCreate) {
+      _show(isPersonalWorkspace
+          ? 'Only the Personal Workspace owner can create accounts.'
+          : 'Only Family Workspace owners and admins can create shared accounts.');
       return;
     }
     final result = await showDialog<_AccountInput>(
-        context: context, builder: (_) => const _AccountDialog());
+      context: context,
+      builder: (_) => _AccountDialog(
+        workspaceType: isPersonalWorkspace ? 'personal' : 'family',
+      ),
+    );
     if (result == null) return;
     try {
       final user = _client.auth.currentUser!;
@@ -314,6 +344,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   Future<void> _inviteMember() async {
+    if (_household?['workspace_type'] != 'family') {
+      _show('Invitations can only be created from a Family Workspace.');
+      return;
+    }
+    if (_role != 'owner' && _role != 'admin') {
+      _show('Only Family Workspace owners and admins can invite members.');
+      return;
+    }
     final result = await showDialog<_InviteInput>(
         context: context, builder: (_) => const _InviteDialog());
     if (result == null) return;
@@ -348,6 +386,276 @@ class _DashboardScreenState extends State<DashboardScreen> {
       _show(error.message);
     } catch (error) {
       _show('Could not create invitation: $error');
+    }
+  }
+
+  Future<void> _reloadWorkspaces({String? selectWorkspaceId}) async {
+    final user = _client.auth.currentUser;
+    if (user == null) return;
+    final memberships = await _client
+        .from('household_members')
+        .select('household_id')
+        .eq('user_id', user.id);
+    final ids =
+        memberships.map((row) => row['household_id'] as String).toList();
+    if (ids.isEmpty) return;
+    final rows = await _client
+        .from('households')
+        .select('id, name, base_currency, workspace_type, created_at')
+        .inFilter('id', ids)
+        .order('created_at');
+    if (!mounted) return;
+    final workspaces = List<Map<String, dynamic>>.from(rows);
+    setState(() {
+      _households = workspaces;
+      if (selectWorkspaceId != null &&
+          workspaces.any((row) => row['id'] == selectWorkspaceId)) {
+        _selectedHouseholdId = selectWorkspaceId;
+      } else if (!workspaces.any((row) => row['id'] == _selectedHouseholdId)) {
+        final personal =
+            workspaces.where((row) => row['workspace_type'] == 'personal');
+        _selectedHouseholdId = (personal.isNotEmpty
+            ? personal.first
+            : workspaces.first)['id'] as String;
+      }
+      _activeSection = FinanceSection.dashboard;
+    });
+    await _refresh();
+  }
+
+  Future<void> _createFamilyWorkspace() async {
+    final nameController = TextEditingController();
+    var currency = _household?['base_currency']?.toString() ?? 'INR';
+    final result = await showDialog<Map<String, String>>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('Create Family Workspace'),
+          content: SizedBox(
+            width: 420,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: nameController,
+                  autofocus: true,
+                  maxLength: 80,
+                  decoration: const InputDecoration(
+                    labelText: 'Family Workspace name',
+                    hintText: 'e.g. Patel Family',
+                  ),
+                ),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<String>(
+                  value: currency,
+                  decoration: const InputDecoration(labelText: 'Base currency'),
+                  items: const [
+                    'INR',
+                    'USD',
+                    'EUR',
+                    'GBP',
+                    'AED',
+                    'CAD',
+                    'AUD',
+                    'SGD'
+                  ]
+                      .map((code) =>
+                          DropdownMenuItem(value: code, child: Text(code)))
+                      .toList(),
+                  onChanged: (value) =>
+                      setDialogState(() => currency = value ?? 'INR'),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(dialogContext),
+                child: const Text('Cancel')),
+            FilledButton(
+              onPressed: () {
+                final name = nameController.text.trim();
+                if (name.length < 2) return;
+                Navigator.pop(
+                    dialogContext, {'name': name, 'currency': currency});
+              },
+              child: const Text('Create'),
+            ),
+          ],
+        ),
+      ),
+    );
+    nameController.dispose();
+    if (!mounted || result == null) return;
+    try {
+      final householdId = await _client.rpc('create_household', params: {
+        'p_name': result['name'],
+        'p_base_currency': result['currency'],
+      });
+      _show('Family Workspace created.');
+      await _reloadWorkspaces(selectWorkspaceId: householdId.toString());
+    } on PostgrestException catch (error) {
+      _show(error.message);
+    } catch (error) {
+      _show('Could not create Family Workspace: $error');
+    }
+  }
+
+  Future<void> _joinFamilyWorkspace() async {
+    final codeController = TextEditingController();
+    final code = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Join Family Workspace'),
+        content: SizedBox(
+          width: 420,
+          child: TextField(
+            controller: codeController,
+            autofocus: true,
+            decoration: const InputDecoration(
+              labelText: 'Invitation code',
+              hintText: 'Paste the one-time invitation code',
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Cancel')),
+          FilledButton(
+            onPressed: () =>
+                Navigator.pop(dialogContext, codeController.text.trim()),
+            child: const Text('Join'),
+          ),
+        ],
+      ),
+    );
+    codeController.dispose();
+    if (!mounted || code == null) return;
+    if (code.length < 32) {
+      _show('Enter the complete invitation code.');
+      return;
+    }
+    try {
+      final householdId = await _client
+          .rpc('accept_household_invite', params: {'p_token': code});
+      _show('You joined the Family Workspace.');
+      await _reloadWorkspaces(selectWorkspaceId: householdId.toString());
+    } on PostgrestException catch (error) {
+      _show(error.message);
+    } catch (error) {
+      _show('Could not join Family Workspace: $error');
+    }
+  }
+
+  Future<void> _manageMembers() async {
+    final household = _household;
+    if (household == null ||
+        household['workspace_type'] != 'family' ||
+        (_role != 'owner' && _role != 'admin')) {
+      _show('Only Family Workspace owners and admins can manage members.');
+      return;
+    }
+    try {
+      final memberRows = await _client
+          .from('household_members')
+          .select('user_id, role')
+          .eq('household_id', household['id'])
+          .order('role');
+      final memberIds =
+          memberRows.map((row) => row['user_id'].toString()).toList();
+      final names = <String, String>{};
+      try {
+        if (memberIds.isNotEmpty) {
+          final profileRows = await _client
+              .from('profiles')
+              .select('id, display_name')
+              .inFilter('id', memberIds);
+          for (final profile in profileRows) {
+            final id = profile['id']?.toString();
+            final name = profile['display_name']?.toString();
+            if (id != null && name != null && name.trim().isNotEmpty)
+              names[id] = name;
+          }
+        }
+      } catch (_) {
+        // Member IDs and roles remain available even if profile names are hidden by RLS.
+      }
+      if (!mounted) return;
+      final targetId = await showDialog<String>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: Text('Members · ${household['name']}'),
+          content: SizedBox(
+            width: 460,
+            height: 360,
+            child: memberRows.isEmpty
+                ? const Center(child: Text('No members found.'))
+                : ListView.separated(
+                    itemCount: memberRows.length,
+                    separatorBuilder: (_, __) => const Divider(height: 1),
+                    itemBuilder: (context, index) {
+                      final row = memberRows[index];
+                      final id = row['user_id'].toString();
+                      final role = row['role'].toString();
+                      final isSelf = id == _client.auth.currentUser?.id;
+                      final canRemove = !isSelf &&
+                          (_role == 'owner' ||
+                              (role == 'member' || role == 'viewer'));
+                      return ListTile(
+                        title: Text(names[id] ?? '${id.substring(0, 8)}…'),
+                        subtitle: Text(
+                            '${role[0].toUpperCase()}${role.substring(1)}${isSelf ? ' · You' : ''}'),
+                        trailing: canRemove
+                            ? IconButton(
+                                tooltip: 'Remove member',
+                                icon: const Icon(Icons.person_remove_outlined),
+                                onPressed: () =>
+                                    Navigator.pop(dialogContext, id),
+                              )
+                            : const Icon(Icons.lock_outline, size: 18),
+                      );
+                    },
+                  ),
+          ),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(dialogContext),
+                child: const Text('Close'))
+          ],
+        ),
+      );
+      if (targetId == null || !mounted) return;
+      final targetRow =
+          memberRows.firstWhere((row) => row['user_id'].toString() == targetId);
+      final displayName = names[targetId] ?? 'this member';
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Remove member?'),
+          content: Text(
+              'Remove $displayName from ${household['name']}? Their Personal Workspace and Personal plans remain theirs. Family data stays in this Family Workspace.'),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(dialogContext, false),
+                child: const Text('Cancel')),
+            FilledButton(
+                onPressed: () => Navigator.pop(dialogContext, true),
+                child: const Text('Remove')),
+          ],
+        ),
+      );
+      if (confirmed != true) return;
+      await _client.rpc('remove_household_member', params: {
+        'p_household_id': household['id'],
+        'p_user_id': targetRow['user_id'],
+      });
+      _show('Member removed from the Family Workspace.');
+      await _refresh();
+    } on PostgrestException catch (error) {
+      _show(error.message);
+    } catch (error) {
+      _show('Could not manage Family Workspace members: $error');
     }
   }
 
@@ -407,6 +715,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
         accounts: List<Map<String, dynamic>>.from(_accounts),
         initialCurrency: currency,
         role: _role ?? 'viewer',
+        workspaceType: household['workspace_type']?.toString() ?? 'family',
+        personalWorkspaceId: _personalWorkspaceId ?? household['id'] as String,
       );
     }
 
@@ -468,6 +778,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         accounts: List<Map<String, dynamic>>.from(_accounts),
         initialCurrency: currency,
         role: _role ?? 'viewer',
+        workspaceType: household['workspace_type']?.toString() ?? 'family',
       );
     }
 
@@ -484,6 +795,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         accounts: List<Map<String, dynamic>>.from(_accounts),
         initialCurrency: currency,
         role: _role ?? 'viewer',
+        workspaceType: household['workspace_type']?.toString() ?? 'family',
       );
     }
 
@@ -956,7 +1268,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
   Widget build(BuildContext context) {
     final household = _household;
     final currency = household?['base_currency'] as String? ?? 'INR';
-    final canInvite = _role == 'owner' || _role == 'admin';
+    final isFamilyWorkspace = household?['workspace_type'] == 'family';
+    final canManageFamily =
+        isFamilyWorkspace && (_role == 'owner' || _role == 'admin');
+    final canInvite = canManageFamily;
 
     return Scaffold(
       appBar: AppBar(
@@ -966,19 +1281,40 @@ class _DashboardScreenState extends State<DashboardScreen> {
           if (_households.length > 1)
             DropdownButtonHideUnderline(
               child: DropdownButton<String>(
-                value: _selectedHouseholdId,
-                items: _households
-                    .map((item) => DropdownMenuItem<String>(
-                        value: item['id'] as String,
-                        child: Text(item['name'] as String)))
-                    .toList(),
+                value: _households
+                        .any((item) => item['id'] == _selectedHouseholdId)
+                    ? _selectedHouseholdId
+                    : null,
+                hint: const Text('Workspace'),
+                items: _households.map((item) {
+                  final isPersonal = item['workspace_type'] == 'personal';
+                  return DropdownMenuItem<String>(
+                    value: item['id'] as String,
+                    child: Text(
+                        '${isPersonal ? 'Personal' : 'Family'} · ${item['name']}'),
+                  );
+                }).toList(),
                 onChanged: (value) {
-                  if (value != null)
-                    setState(() {
-                      _selectedHouseholdId = value;
-                    });
+                  if (value == null) return;
+                  setState(() {
+                    _selectedHouseholdId = value;
+                    _activeSection = FinanceSection.dashboard;
+                  });
                   _refresh();
                 },
+              ),
+            )
+          else if (household != null)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
+              child: Chip(
+                avatar: Icon(
+                    isFamilyWorkspace
+                        ? Icons.family_restroom
+                        : Icons.person_outline,
+                    size: 17),
+                label: Text(isFamilyWorkspace ? 'Family' : 'Personal'),
+                visualDensity: VisualDensity.compact,
               ),
             ),
           IconButton(
@@ -986,16 +1322,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
               onPressed: _refresh,
               icon: const Icon(Icons.refresh)),
           PopupMenuButton<String>(
-            tooltip: 'Account menu',
+            tooltip: 'Account and workspace menu',
             onOpened: () => _loadProfileSummary(),
             onSelected: (value) async {
               if (value == 'invite') await _inviteMember();
-              if (value == 'settings') {
-                _selectSection(FinanceSection.settings);
-              }
-              if (value == 'signout') {
-                await _client.auth.signOut();
-              }
+              if (value == 'create_family') await _createFamilyWorkspace();
+              if (value == 'join_family') await _joinFamilyWorkspace();
+              if (value == 'members') await _manageMembers();
+              if (value == 'settings') _selectSection(FinanceSection.settings);
+              if (value == 'signout') await _client.auth.signOut();
             },
             itemBuilder: (_) => [
               PopupMenuItem<String>(
@@ -1007,20 +1342,49 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       _profileDisplayName?.isNotEmpty == true
                           ? _profileDisplayName!
                           : 'My Account',
-                      style: const TextStyle(
-                        fontWeight: FontWeight.bold,
-                      ),
+                      style: const TextStyle(fontWeight: FontWeight.bold),
                     ),
-                    Text(
-                      _client.auth.currentUser?.email ?? '',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: Colors.grey.shade600,
-                      ),
-                    ),
+                    Text(_client.auth.currentUser?.email ?? '',
+                        style: TextStyle(
+                            fontSize: 12, color: Colors.grey.shade600)),
                   ],
                 ),
               ),
+              const PopupMenuDivider(),
+              const PopupMenuItem(
+                value: 'create_family',
+                child: ListTile(
+                  leading: Icon(Icons.add_home_work_outlined),
+                  title: Text('Create Family Workspace'),
+                  contentPadding: EdgeInsets.zero,
+                ),
+              ),
+              const PopupMenuItem(
+                value: 'join_family',
+                child: ListTile(
+                  leading: Icon(Icons.group_add_outlined),
+                  title: Text('Join Family Workspace'),
+                  contentPadding: EdgeInsets.zero,
+                ),
+              ),
+              if (canInvite)
+                const PopupMenuItem(
+                  value: 'invite',
+                  child: ListTile(
+                    leading: Icon(Icons.person_add_outlined),
+                    title: Text('Invite family member'),
+                    contentPadding: EdgeInsets.zero,
+                  ),
+                ),
+              if (canManageFamily)
+                const PopupMenuItem(
+                  value: 'members',
+                  child: ListTile(
+                    leading: Icon(Icons.manage_accounts_outlined),
+                    title: Text('Manage members'),
+                    contentPadding: EdgeInsets.zero,
+                  ),
+                ),
               const PopupMenuDivider(),
               const PopupMenuItem(
                 value: 'settings',
@@ -1030,15 +1394,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   contentPadding: EdgeInsets.zero,
                 ),
               ),
-              if (canInvite)
-                const PopupMenuItem(
-                  value: 'invite',
-                  child: ListTile(
-                    leading: Icon(Icons.person_add_outlined),
-                    title: Text('Invite household member'),
-                    contentPadding: EdgeInsets.zero,
-                  ),
-                ),
               const PopupMenuDivider(),
               const PopupMenuItem(
                 value: 'signout',
@@ -1465,7 +1820,9 @@ class _AccountInput {
 }
 
 class _AccountDialog extends StatefulWidget {
-  const _AccountDialog();
+  const _AccountDialog({required this.workspaceType});
+
+  final String workspaceType;
 
   @override
   State<_AccountDialog> createState() => _AccountDialogState();
@@ -1481,6 +1838,12 @@ class _AccountDialogState extends State<_AccountDialog> {
   String _visibility = 'personal';
   String _currency = 'INR';
   String? _validationError;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.workspaceType == 'family') _visibility = 'shared';
+  }
 
   @override
   void dispose() {
@@ -1597,19 +1960,20 @@ class _AccountDialogState extends State<_AccountDialog> {
                   decoration: const InputDecoration(
                     labelText: 'Who can see this account?',
                   ),
-                  items: const [
-                    DropdownMenuItem(
-                      value: 'personal',
-                      child: Text('Personal – only me'),
-                    ),
-                    DropdownMenuItem(
-                      value: 'shared',
-                      child: Text('Shared – household members'),
-                    ),
-                  ],
-                  onChanged: (value) {
-                    setState(() => _visibility = value ?? 'personal');
-                  },
+                  items: widget.workspaceType == 'personal'
+                      ? const [
+                          DropdownMenuItem(
+                            value: 'personal',
+                            child: Text('Personal – only me'),
+                          ),
+                        ]
+                      : const [
+                          DropdownMenuItem(
+                            value: 'shared',
+                            child: Text('Shared – Family Workspace members'),
+                          ),
+                        ],
+                  onChanged: null,
                 ),
                 const SizedBox(height: 12),
                 DropdownButtonFormField<String>(

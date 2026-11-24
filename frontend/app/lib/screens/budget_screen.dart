@@ -15,6 +15,8 @@ class BudgetScreen extends StatefulWidget {
     required this.accounts,
     required this.initialCurrency,
     required this.role,
+    required this.workspaceType,
+    required this.personalWorkspaceId,
   });
 
   final String householdId;
@@ -22,6 +24,8 @@ class BudgetScreen extends StatefulWidget {
   final List<Map<String, dynamic>> accounts;
   final String initialCurrency;
   final String role;
+  final String workspaceType;
+  final String personalWorkspaceId;
 
   @override
   State<BudgetScreen> createState() => _BudgetScreenState();
@@ -37,6 +41,7 @@ class _BudgetScreenState extends State<BudgetScreen> {
 
   late DateTime _month;
   late String _currency;
+  late String _planScope;
   bool _loading = true;
   String? _error;
   List<Map<String, dynamic>> _budgets = [];
@@ -44,13 +49,21 @@ class _BudgetScreenState extends State<BudgetScreen> {
   Set<String> _reversedTransactionIds = <String>{};
 
   bool get _canEdit => widget.role != 'viewer';
-  bool get _canDelete => widget.role == 'owner' || widget.role == 'admin';
+  bool get _canDeleteFamilyPlans =>
+      widget.role == 'owner' || widget.role == 'admin';
+
+  bool _canDeleteBudget(Map<String, dynamic> row) {
+    final personalOwner = row['plan_scope'] == 'personal' &&
+        row['owner_user_id']?.toString() == _client.auth.currentUser?.id;
+    return personalOwner || _canDeleteFamilyPlans;
+  }
 
   @override
   void initState() {
     super.initState();
     final now = DateTime.now();
     _month = DateTime(now.year, now.month);
+    _planScope = widget.workspaceType == 'personal' ? 'personal' : 'family';
     final currencies = _availableCurrencies;
     _currency = currencies.contains(widget.initialCurrency)
         ? widget.initialCurrency
@@ -58,15 +71,31 @@ class _BudgetScreenState extends State<BudgetScreen> {
     _loadBudgetData();
   }
 
+  @override
+  void didUpdateWidget(covariant BudgetScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+
+    if (oldWidget.initialCurrency != widget.initialCurrency) {
+      _currency = widget.initialCurrency;
+    }
+    if (oldWidget.workspaceType != widget.workspaceType ||
+        oldWidget.householdId != widget.householdId ||
+        oldWidget.personalWorkspaceId != widget.personalWorkspaceId) {
+      _planScope = widget.workspaceType == 'personal' ? 'personal' : 'family';
+      _loadBudgetData();
+    }
+  }
+
   List<String> get _availableCurrencies {
     final values = widget.accounts
         .map((account) => account['currency_code']?.toString() ?? '')
         .where((value) => value.isNotEmpty)
-        .toSet()
-        .toList()
-      ..sort();
-    if (values.isEmpty) values.add(widget.initialCurrency);
-    return values;
+        .toSet();
+
+    values.add(widget.initialCurrency);
+
+    final currencies = values.toList()..sort();
+    return currencies;
   }
 
   String get _monthStart => DateFormat('yyyy-MM-dd').format(_month);
@@ -87,19 +116,25 @@ class _BudgetScreenState extends State<BudgetScreen> {
     try {
       final budgetRows = await _client
           .from('budgets')
-          .select('id, category_name, currency_code, limit_minor, month_start')
+          .select(
+              'id, category_name, currency_code, limit_minor, month_start, plan_scope, owner_user_id')
           .eq('household_id', widget.householdId)
           .eq('month_start', _monthStart)
           .order('category_name');
 
-      // RLS limits these rows to transactions this user may access.
+      // Personal budgets use the user's private Personal Workspace activity,
+      // even when the plan itself was created from a Family Workspace.
+      // Family budgets use the selected Family Workspace's transactions.
+      final transactionWorkspaceId = _planScope == 'personal'
+          ? widget.personalWorkspaceId
+          : widget.householdId;
       final expenseRows = await _client
           .from('transactions')
           .select(
             'id, transaction_type, amount_minor, currency_code, '
             'category_name, transaction_date, reversal_of_id',
           )
-          .eq('household_id', widget.householdId)
+          .eq('household_id', transactionWorkspaceId)
           .eq('transaction_type', 'expense')
           .gte('transaction_date', _monthStart)
           .lte('transaction_date', _monthEnd)
@@ -110,7 +145,7 @@ class _BudgetScreenState extends State<BudgetScreen> {
       final reversalRows = await _client
           .from('transactions')
           .select('reversal_of_id')
-          .eq('household_id', widget.householdId)
+          .eq('household_id', transactionWorkspaceId)
           .not('reversal_of_id', 'is', null);
 
       final reversedIds = reversalRows
@@ -141,7 +176,9 @@ class _BudgetScreenState extends State<BudgetScreen> {
   }
 
   List<Map<String, dynamic>> get _currencyBudgets => _budgets
-      .where((row) => row['currency_code']?.toString() == _currency)
+      .where((row) =>
+          row['currency_code']?.toString() == _currency &&
+          (row['plan_scope']?.toString() ?? 'family') == _planScope)
       .toList();
 
   Map<String, _CategorySpend> get _spendingByCategory {
@@ -244,6 +281,9 @@ class _BudgetScreenState extends State<BudgetScreen> {
         initialCategory: existing?['category_name']?.toString() ?? '',
         initialAmountMinor: (existing?['limit_minor'] as num?)?.toInt(),
         suggestedCategories: _suggestedCategories,
+        canChoosePlanScope:
+            widget.workspaceType == 'family' && existing == null,
+        initialPlanScope: existing?['plan_scope']?.toString() ?? _planScope,
       ),
     );
 
@@ -277,7 +317,14 @@ class _BudgetScreenState extends State<BudgetScreen> {
           'limit_minor': result.limitMinor,
           'month_start': _monthStart,
           'created_by': _client.auth.currentUser!.id,
+          'plan_scope': result.planScope,
+          'owner_user_id': result.planScope == 'personal'
+              ? _client.auth.currentUser!.id
+              : null,
         });
+        if (widget.workspaceType == 'family') {
+          setState(() => _planScope = result.planScope);
+        }
       }
       await _loadBudgetData();
       _showMessage(existingId == null ? 'Budget created.' : 'Budget updated.');
@@ -293,7 +340,7 @@ class _BudgetScreenState extends State<BudgetScreen> {
   }
 
   Future<void> _deleteBudget(Map<String, dynamic> row) async {
-    if (!_canDelete) return;
+    if (!_canDeleteBudget(row)) return;
     final category = row['category_name']?.toString() ?? 'this budget';
     final confirmed = await showDialog<bool>(
       context: context,
@@ -481,7 +528,7 @@ class _BudgetScreenState extends State<BudgetScreen> {
                     icon: const Icon(Icons.edit_outlined, size: 18),
                   ),
                 ],
-                if (_canDelete)
+                if (_canDeleteBudget(row))
                   IconButton(
                     tooltip: 'Delete budget',
                     visualDensity: VisualDensity.compact,
@@ -650,6 +697,27 @@ class _BudgetScreenState extends State<BudgetScreen> {
                     ),
                 ],
               ),
+              if (widget.workspaceType == 'family') ...[
+                const SizedBox(height: 14),
+                SizedBox(
+                  width: 220,
+                  child: DropdownButtonFormField<String>(
+                    value: _planScope,
+                    decoration: const InputDecoration(labelText: 'Plan scope'),
+                    items: const [
+                      DropdownMenuItem(
+                          value: 'family', child: Text('Family budget')),
+                      DropdownMenuItem(
+                          value: 'personal', child: Text('Personal budget')),
+                    ],
+                    onChanged: (value) async {
+                      if (value == null || value == _planScope) return;
+                      setState(() => _planScope = value);
+                      await _loadBudgetData();
+                    },
+                  ),
+                ),
+              ],
               const SizedBox(height: 18),
               Wrap(
                 spacing: 10,
@@ -826,10 +894,14 @@ class _CategorySpend {
 }
 
 class _BudgetInput {
-  const _BudgetInput({required this.category, required this.limitMinor});
+  const _BudgetInput(
+      {required this.category,
+      required this.limitMinor,
+      required this.planScope});
 
   final String category;
   final int limitMinor;
+  final String planScope;
 }
 
 class _BudgetDialog extends StatefulWidget {
@@ -837,11 +909,15 @@ class _BudgetDialog extends StatefulWidget {
     required this.initialCategory,
     required this.initialAmountMinor,
     required this.suggestedCategories,
+    required this.canChoosePlanScope,
+    required this.initialPlanScope,
   });
 
   final String initialCategory;
   final int? initialAmountMinor;
   final List<String> suggestedCategories;
+  final bool canChoosePlanScope;
+  final String initialPlanScope;
 
   @override
   State<_BudgetDialog> createState() => _BudgetDialogState();
@@ -851,10 +927,12 @@ class _BudgetDialogState extends State<_BudgetDialog> {
   late final TextEditingController _categoryController;
   late final TextEditingController _amountController;
   String? _validationError;
+  late String _planScope;
 
   @override
   void initState() {
     super.initState();
+    _planScope = widget.initialPlanScope;
     _categoryController = TextEditingController(text: widget.initialCategory);
     _amountController = TextEditingController(
       text: widget.initialAmountMinor == null
@@ -899,7 +977,8 @@ class _BudgetDialogState extends State<_BudgetDialog> {
 
     Navigator.pop(
       context,
-      _BudgetInput(category: category, limitMinor: minor),
+      _BudgetInput(
+          category: category, limitMinor: minor, planScope: _planScope),
     );
   }
 
@@ -961,6 +1040,25 @@ class _BudgetDialogState extends State<_BudgetDialog> {
                 onChanged: (_) => setState(() => _validationError = null),
                 onSubmitted: (_) => _submit(),
               ),
+              if (widget.canChoosePlanScope) ...[
+                const SizedBox(height: 12),
+                DropdownButtonFormField<String>(
+                  value: _planScope,
+                  decoration:
+                      const InputDecoration(labelText: 'Who owns this budget?'),
+                  items: const [
+                    DropdownMenuItem(
+                        value: 'family',
+                        child:
+                            Text('Family – stays with the Family Workspace')),
+                    DropdownMenuItem(
+                        value: 'personal',
+                        child: Text('Personal – moves with me if I leave')),
+                  ],
+                  onChanged: (value) =>
+                      setState(() => _planScope = value ?? _planScope),
+                ),
+              ],
               if (_validationError != null) ...[
                 const SizedBox(height: 10),
                 Text(
