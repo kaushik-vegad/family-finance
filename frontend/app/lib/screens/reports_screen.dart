@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:family_finance/services/currency_conversion_service.dart';
 
 /// Household income and expense reports.
 ///
@@ -49,26 +50,27 @@ class _ReportsScreenState extends State<ReportsScreen> {
   String? _error;
   List<Map<String, dynamic>> _transactions = [];
   Set<String> _reversedIds = <String>{};
+  Map<String, FxConversionResult> _conversionsById = {};
 
   @override
   void initState() {
     super.initState();
-    final currencies = _availableCurrencies;
-    _currency = currencies.contains(widget.initialCurrency)
-        ? widget.initialCurrency
-        : currencies.first;
+    _currency = widget.initialCurrency.toUpperCase();
     _loadReport();
   }
 
-  List<String> get _availableCurrencies {
-    final result = widget.accounts
-        .map((account) => account['currency_code']?.toString() ?? '')
-        .where((value) => value.isNotEmpty)
-        .toSet()
-        .toList()
-      ..sort();
-    if (result.isEmpty) result.add(widget.initialCurrency);
-    return result;
+  @override
+  void didUpdateWidget(covariant ReportsScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+
+    if (oldWidget.initialCurrency != widget.initialCurrency ||
+        oldWidget.householdId != widget.householdId) {
+      _currency = widget.initialCurrency;
+
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _loadReport();
+      });
+    }
   }
 
   DateTimeRange get _effectiveRange {
@@ -170,6 +172,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
 
   Future<void> _loadReport() async {
     if (!mounted) return;
+
     setState(() {
       _loading = true;
       _error = null;
@@ -179,25 +182,71 @@ class _ReportsScreenState extends State<ReportsScreen> {
       final range = _effectiveRange;
       final start = DateFormat('yyyy-MM-dd').format(range.start);
       final end = DateFormat('yyyy-MM-dd').format(range.end);
+
       final results = await Future.wait([
         _fetchAllTransactions(start, end),
         _fetchReversedIds(),
       ]);
 
+      final transactions = results[0] as List<Map<String, dynamic>>;
+      final reversedIds = results[1] as Set<String>;
+
+      final eligible = transactions.where((row) =>
+          row['reversal_of_id'] == null &&
+          !reversedIds.contains(row['id']?.toString()));
+
+      final sourceCurrencies = eligible
+          .map((row) => row['currency_code']?.toString() ?? '')
+          .where((value) => value.isNotEmpty)
+          .toSet();
+
+      final rateBook =
+          await CurrencyConversionService(client: _client).loadRateBook(
+        baseCurrency: _currency,
+        sourceCurrencies: sourceCurrencies,
+        fromDate: range.start,
+        toDate: range.end,
+      );
+
+      final conversions = <String, FxConversionResult>{};
+
+      for (final row in eligible) {
+        final id = row['id']?.toString();
+        final date = DateTime.tryParse(
+          row['transaction_date']?.toString() ?? '',
+        );
+
+        if (id == null || date == null) continue;
+
+        final result = rateBook.convertToBase(
+          amountMinor: (row['amount_minor'] as num?)?.toInt() ?? 0,
+          sourceCurrency: row['currency_code']?.toString() ?? '',
+          asOfDate: date,
+        );
+
+        if (result != null) {
+          conversions[id] = result;
+        }
+      }
+
       if (!mounted) return;
+
       setState(() {
-        _transactions = results[0] as List<Map<String, dynamic>>;
-        _reversedIds = results[1] as Set<String>;
+        _transactions = transactions;
+        _reversedIds = reversedIds;
+        _conversionsById = conversions;
         _loading = false;
       });
     } on PostgrestException catch (error) {
       if (!mounted) return;
+
       setState(() {
         _error = error.message;
         _loading = false;
       });
     } catch (error) {
       if (!mounted) return;
+
       setState(() {
         _error = error.toString();
         _loading = false;
@@ -211,28 +260,40 @@ class _ReportsScreenState extends State<ReportsScreen> {
           !_reversedIds.contains(row['id']?.toString()))
       .toList();
 
-  List<Map<String, dynamic>> get _currencyTransactions => _eligibleTransactions
-      .where((row) => row['currency_code'] == _currency)
-      .toList();
+  List<Map<String, dynamic>> get _currencyTransactions {
+    return _eligibleTransactions.where((row) {
+      final id = row['id']?.toString();
+      return id != null && _conversionsById.containsKey(id);
+    }).toList();
+  }
 
-  int _totalFor(String type) => _currencyTransactions
-      .where((row) => row['transaction_type'] == type)
-      .fold<int>(
-        0,
-        (total, row) => total + ((row['amount_minor'] as num?)?.toInt() ?? 0),
-      );
+  int _convertedAmountOf(Map<String, dynamic> row) {
+    final id = row['id']?.toString();
+    return id == null ? 0 : (_conversionsById[id]?.convertedAmountMinor ?? 0);
+  }
+
+  int get _missingConversionCount {
+    return _eligibleTransactions.length - _currencyTransactions.length;
+  }
+
+  int _totalFor(String type) {
+    return _currencyTransactions
+        .where((row) => row['transaction_type'] == type)
+        .fold<int>(0, (total, row) => total + _convertedAmountOf(row));
+  }
 
   int get _incomeTotal => _totalFor('income');
   int get _expenseTotal => _totalFor('expense');
   int get _net => _incomeTotal - _expenseTotal;
 
-  String _money(int minor) {
+  String _money(int minor, {String? currency}) {
+    final code = (currency ?? _currency).toUpperCase();
     final amount = minor / 100;
+
     try {
-      return NumberFormat.currency(name: _currency, decimalDigits: 2)
-          .format(amount);
+      return NumberFormat.currency(name: code, decimalDigits: 2).format(amount);
     } catch (_) {
-      return '$_currency ${amount.toStringAsFixed(2)}';
+      return '$code ${amount.toStringAsFixed(2)}';
     }
   }
 
@@ -245,8 +306,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
           ? 'Uncategorised'
           : rawCategory;
       totals[category] = totals[category] ?? 0;
-      totals[category] =
-          totals[category]! + ((row['amount_minor'] as num?)?.toInt() ?? 0);
+      totals[category] = totals[category]! + _convertedAmountOf(row);
     }
 
     final items = totals.entries
@@ -276,7 +336,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
       final key = DateTime(date.year, date.month);
       final bucket = buckets[key];
       if (bucket == null) continue;
-      final amount = (row['amount_minor'] as num?)?.toInt() ?? 0;
+      final amount = _convertedAmountOf(row);
       if (row['transaction_type'] == 'income') {
         bucket.income += amount;
       } else if (row['transaction_type'] == 'expense') {
@@ -307,11 +367,6 @@ class _ReportsScreenState extends State<ReportsScreen> {
       setState(() => _period = value);
     }
     await _loadReport();
-  }
-
-  void _changeCurrency(String? value) {
-    if (value == null || value == _currency) return;
-    setState(() => _currency = value);
   }
 
   Widget _metricCard({
@@ -587,7 +642,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
 
   Widget _recentRows() {
     final rows =
-        _currencyTransactions.reversed.take(10).toList().reversed.toList();
+        _eligibleTransactions.reversed.take(10).toList().reversed.toList();
+
     return _sectionCard(
       title: 'Included transactions',
       icon: Icons.receipt_long_outlined,
@@ -595,40 +651,103 @@ class _ReportsScreenState extends State<ReportsScreen> {
           ? const Padding(
               padding: EdgeInsets.symmetric(vertical: 18),
               child: Center(
-                  child: Text('No included transactions in this period.')),
+                child: Text('No eligible transactions in this period.'),
+              ),
             )
           : Column(
               children: rows.map((row) {
                 final isIncome = row['transaction_type'] == 'income';
                 final color = isIncome ? _incomeColor : _expenseColor;
+
                 final amount = (row['amount_minor'] as num?)?.toInt() ?? 0;
+
+                final originalCurrency =
+                    (row['currency_code']?.toString() ?? _currency)
+                        .toUpperCase();
+
+                final id = row['id']?.toString();
+                final conversion = id == null ? null : _conversionsById[id];
+
                 final date = DateTime.tryParse(
-                    row['transaction_date']?.toString() ?? '');
+                  row['transaction_date']?.toString() ?? '',
+                );
+
                 final description = row['description']?.toString().trim();
                 final rawCategory = row['category_name']?.toString().trim();
+
                 final category = rawCategory == null || rawCategory.isEmpty
                     ? 'Uncategorised'
                     : rawCategory;
+
                 final title = description == null || description.isEmpty
                     ? category
                     : description;
+
+                final subtitleLines = <String>[
+                  '$category · ${date == null ? '' : DateFormat('d MMM yyyy').format(date)}',
+                  'Original: ${_money(amount, currency: originalCurrency)}',
+                ];
+
+                if (conversion == null) {
+                  subtitleLines.add(
+                    'Not converted — exchange rate unavailable or too old',
+                  );
+                } else if (originalCurrency != _currency &&
+                    conversion.rate > 0) {
+                  final parsedRateDate = DateTime.tryParse(conversion.rateDate);
+                  final rateDate = parsedRateDate == null
+                      ? conversion.rateDate
+                      : DateFormat('d MMM yyyy').format(parsedRateDate);
+
+                  final baseAmount = 1 / conversion.rate;
+
+                  subtitleLines.add(
+                    'Rate: 1 $originalCurrency = '
+                    '${baseAmount.toStringAsFixed(4)} $_currency '
+                    '($rateDate)',
+                  );
+                }
+
+                final displayAmount = conversion == null
+                    ? _money(amount, currency: originalCurrency)
+                    : _money(conversion.convertedAmountMinor);
+
                 return ListTile(
                   contentPadding: EdgeInsets.zero,
                   leading: CircleAvatar(
                     backgroundColor: color.withValues(alpha: 0.11),
                     foregroundColor: color,
-                    child: Icon(isIncome ? Icons.south_west : Icons.north_east),
+                    child: Icon(
+                      isIncome ? Icons.south_west : Icons.north_east,
+                    ),
                   ),
-                  title:
-                      Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
-                  subtitle: Text(
-                    '$category · ${date == null ? '' : DateFormat('d MMM yyyy').format(date)}',
+                  title: Text(
+                    title,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
+                  subtitle: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: subtitleLines.map((line) {
+                      return Text(
+                        line,
+                        style: TextStyle(
+                          color: line.startsWith('Not converted')
+                              ? Theme.of(context).colorScheme.error
+                              : null,
+                        ),
+                      );
+                    }).toList(),
+                  ),
                   trailing: Text(
-                    '${isIncome ? '+' : '−'}${_money(amount)}',
-                    style: TextStyle(color: color, fontWeight: FontWeight.w800),
+                    '${isIncome ? '+' : '−'}$displayAmount',
+                    style: TextStyle(
+                      color: conversion == null
+                          ? Theme.of(context).colorScheme.error
+                          : color,
+                      fontWeight: FontWeight.w800,
+                    ),
                   ),
                 );
               }).toList(),
@@ -686,21 +805,16 @@ class _ReportsScreenState extends State<ReportsScreen> {
                     ),
                   ),
                   SizedBox(
-                    width: 145,
-                    child: DropdownButtonFormField<String>(
-                      initialValue: _currency,
-                      isExpanded: true,
+                    width: 180,
+                    child: InputDecorator(
                       decoration: const InputDecoration(
-                        labelText: 'Currency',
+                        labelText: 'Reporting currency',
                         prefixIcon: Icon(Icons.currency_exchange),
                       ),
-                      items: _availableCurrencies
-                          .map((value) => DropdownMenuItem(
-                                value: value,
-                                child: Text(value),
-                              ))
-                          .toList(),
-                      onChanged: _loading ? null : _changeCurrency,
+                      child: Text(
+                        _currency,
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
                     ),
                   ),
                   OutlinedButton.icon(
@@ -770,15 +884,34 @@ class _ReportsScreenState extends State<ReportsScreen> {
                           : 'Income exceeds expenses',
                     ),
                     _metricCard(
-                      label: 'Transactions included',
+                      label: 'Transactions converted',
                       value: '${_currencyTransactions.length}',
                       icon: Icons.receipt_long_outlined,
                       color: _primaryColor,
-                      footnote: 'Income and expenses only',
+                      footnote: 'Income and expenses with valid exchange rates',
                     ),
                   ],
                 ),
                 const SizedBox(height: 16),
+                if (_missingConversionCount > 0) ...[
+                  Card(
+                    child: ListTile(
+                      leading: Icon(
+                        Icons.warning_amber_rounded,
+                        color: Theme.of(context).colorScheme.error,
+                      ),
+                      title: Text(
+                        '$_missingConversionCount transactions could not be converted',
+                      ),
+                      subtitle: const Text(
+                        'These transactions are excluded from converted income and '
+                        'expense totals because a valid exchange rate is unavailable '
+                        'or too old. Their original amounts remain visible below.',
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                ],
                 _monthlySection(),
                 const SizedBox(height: 16),
                 _categorySection('expense'),
@@ -788,7 +921,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                 _recentRows(),
                 const SizedBox(height: 12),
                 Text(
-                  'Reporting note: transfers are excluded. Reversal entries and the original transactions they reverse are excluded from income and expense totals. Data is limited to transactions visible under your household role. Currency totals are kept separate and are not converted.',
+                  'Reporting note: Transfers are excluded. Reversal entries and the original transactions they reverse are excluded. Eligible income and expense transactions are converted into the household base currency using the latest available exchange rate on or before the transaction date. Transactions without a sufficiently recent rate are excluded from converted totals, but their original amounts remain visible. Data is limited to transactions visible under your household role.',
                   style: TextStyle(color: Colors.grey.shade600, fontSize: 11),
                 ),
               ],

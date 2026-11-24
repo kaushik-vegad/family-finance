@@ -13,6 +13,7 @@ class GoalsScreen extends StatefulWidget {
     required this.accounts,
     required this.initialCurrency,
     required this.role,
+    required this.workspaceType,
   });
 
   final String householdId;
@@ -20,6 +21,7 @@ class GoalsScreen extends StatefulWidget {
   final List<Map<String, dynamic>> accounts;
   final String initialCurrency;
   final String role;
+  final String workspaceType;
 
   @override
   State<GoalsScreen> createState() => _GoalsScreenState();
@@ -35,6 +37,7 @@ class _GoalsScreenState extends State<GoalsScreen> {
   bool _loading = true;
   String? _error;
   String? _currency;
+  late String _planScope;
   List<Map<String, dynamic>> _goals = [];
   List<Map<String, dynamic>> _milestones = [];
   List<Map<String, dynamic>> _contributions = [];
@@ -46,11 +49,38 @@ class _GoalsScreenState extends State<GoalsScreen> {
 
   bool get _canManage => widget.role == 'owner' || widget.role == 'admin';
 
+  bool _canDeleteGoal(Map<String, dynamic> goal) {
+    final personalOwner = goal['plan_scope'] == 'personal' &&
+        goal['owner_user_id']?.toString() == _client.auth.currentUser?.id;
+    return personalOwner || _canManage;
+  }
+
+  bool _canDeleteMilestone(Map<String, dynamic> milestone) {
+    final goalId = milestone['goal_id']?.toString();
+    final parent = _goals.where((goal) => goal['id']?.toString() == goalId);
+    return parent.isNotEmpty && _canDeleteGoal(parent.first);
+  }
+
   @override
   void initState() {
     super.initState();
     _currency = widget.initialCurrency;
+    _planScope = widget.workspaceType == 'personal' ? 'personal' : 'family';
     _loadData();
+  }
+
+  @override
+  void didUpdateWidget(covariant GoalsScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+
+    if (oldWidget.initialCurrency != widget.initialCurrency) {
+      _currency = widget.initialCurrency;
+    }
+    if (oldWidget.workspaceType != widget.workspaceType ||
+        oldWidget.householdId != widget.householdId) {
+      _planScope = widget.workspaceType == 'personal' ? 'personal' : 'family';
+      _loadData();
+    }
   }
 
   List<String> get _availableCurrencies {
@@ -70,7 +100,9 @@ class _GoalsScreenState extends State<GoalsScreen> {
   String get _selectedCurrency => _currency ?? widget.initialCurrency;
 
   List<Map<String, dynamic>> get _currencyGoals => _goals
-      .where((goal) => goal['currency_code'] == _selectedCurrency)
+      .where((goal) =>
+          goal['currency_code'] == _selectedCurrency &&
+          (goal['plan_scope']?.toString() ?? 'family') == _planScope)
       .toList()
     ..sort((a, b) {
       final aDate = a['target_date']?.toString() ?? '9999-12-31';
@@ -173,7 +205,7 @@ class _GoalsScreenState extends State<GoalsScreen> {
           .select(
             'id, household_id, name, description, target_amount_minor, '
             'current_amount_minor, currency_code, target_date, status, '
-            'created_by, created_at, updated_at',
+            'created_by, created_at, updated_at, plan_scope, owner_user_id',
           )
           .eq('household_id', widget.householdId)
           .order('created_at', ascending: false)
@@ -260,6 +292,9 @@ class _GoalsScreenState extends State<GoalsScreen> {
         initialCurrency:
             existing?['currency_code']?.toString() ?? _selectedCurrency,
         existing: existing,
+        canChoosePlanScope:
+            widget.workspaceType == 'family' && existing == null,
+        initialPlanScope: existing?['plan_scope']?.toString() ?? _planScope,
       ),
     );
     if (result == null) return;
@@ -277,7 +312,14 @@ class _GoalsScreenState extends State<GoalsScreen> {
               : DateFormat('yyyy-MM-dd').format(result.targetDate!),
           'status': 'active',
           'created_by': _client.auth.currentUser!.id,
+          'plan_scope': result.planScope,
+          'owner_user_id': result.planScope == 'personal'
+              ? _client.auth.currentUser!.id
+              : null,
         });
+        if (widget.workspaceType == 'family') {
+          setState(() => _planScope = result.planScope);
+        }
         _show('Savings goal created.');
       } else {
         final currentAmount = _savedOf(existing);
@@ -381,8 +423,8 @@ class _GoalsScreenState extends State<GoalsScreen> {
   }
 
   Future<void> _deleteGoal(Map<String, dynamic> goal) async {
-    if (!_canManage) {
-      _show('Only household owners and admins can delete goals.');
+    if (!_canDeleteGoal(goal)) {
+      _show('You do not have permission to delete this goal.');
       return;
     }
     final goalName = goal['name']?.toString() ?? 'this goal';
@@ -424,8 +466,8 @@ class _GoalsScreenState extends State<GoalsScreen> {
   }
 
   Future<void> _deleteMilestone(Map<String, dynamic> milestone) async {
-    if (!_canManage) {
-      _show('Only household owners and admins can delete milestones.');
+    if (!_canDeleteMilestone(milestone)) {
+      _show('You do not have permission to delete this milestone.');
       return;
     }
     try {
@@ -673,7 +715,7 @@ class _GoalsScreenState extends State<GoalsScreen> {
                       isPaused ? Icons.play_arrow_rounded : Icons.pause_rounded,
                     ),
                   ),
-                if (_canManage)
+                if (_canDeleteGoal(goal))
                   IconButton(
                     tooltip: 'Delete goal',
                     onPressed: () => _deleteGoal(goal),
@@ -807,7 +849,7 @@ class _GoalsScreenState extends State<GoalsScreen> {
               fontWeight: FontWeight.w700,
             ),
           ),
-          if (_canManage)
+          if (_canDeleteMilestone(milestone))
             IconButton(
               tooltip: 'Delete milestone',
               visualDensity: VisualDensity.compact,
@@ -923,6 +965,24 @@ class _GoalsScreenState extends State<GoalsScreen> {
                             },
                     ),
                   ),
+                  if (widget.workspaceType == 'family')
+                    SizedBox(
+                      width: 180,
+                      child: DropdownButtonFormField<String>(
+                        value: _planScope,
+                        decoration:
+                            const InputDecoration(labelText: 'Plan scope'),
+                        items: const [
+                          DropdownMenuItem(
+                              value: 'family', child: Text('Family goals')),
+                          DropdownMenuItem(
+                              value: 'personal', child: Text('Personal goals')),
+                        ],
+                        onChanged: (value) {
+                          if (value != null) setState(() => _planScope = value);
+                        },
+                      ),
+                    ),
                   OutlinedButton.icon(
                     onPressed: _loading ? null : _loadData,
                     icon: const Icon(Icons.refresh, size: 18),
@@ -1054,6 +1114,7 @@ class _GoalInput {
     required this.targetAmountMinor,
     required this.currency,
     required this.targetDate,
+    required this.planScope,
   });
 
   final String name;
@@ -1061,6 +1122,7 @@ class _GoalInput {
   final int targetAmountMinor;
   final String currency;
   final DateTime? targetDate;
+  final String planScope;
 }
 
 class _GoalDialog extends StatefulWidget {
@@ -1068,11 +1130,15 @@ class _GoalDialog extends StatefulWidget {
     required this.currencies,
     required this.initialCurrency,
     this.existing,
+    required this.canChoosePlanScope,
+    required this.initialPlanScope,
   });
 
   final List<String> currencies;
   final String initialCurrency;
   final Map<String, dynamic>? existing;
+  final bool canChoosePlanScope;
+  final String initialPlanScope;
 
   @override
   State<_GoalDialog> createState() => _GoalDialogState();
@@ -1083,6 +1149,7 @@ class _GoalDialogState extends State<_GoalDialog> {
   late final TextEditingController _description;
   late final TextEditingController _target;
   late String _currency;
+  late String _planScope;
   DateTime? _targetDate;
   String? _validationError;
 
@@ -1102,6 +1169,7 @@ class _GoalDialogState extends State<_GoalDialog> {
     _currency = widget.currencies.contains(widget.initialCurrency)
         ? widget.initialCurrency
         : widget.currencies.first;
+    _planScope = widget.initialPlanScope;
     _targetDate = DateTime.tryParse(goal?['target_date']?.toString() ?? '');
   }
 
@@ -1153,6 +1221,7 @@ class _GoalDialogState extends State<_GoalDialog> {
         targetAmountMinor: (parsed * 100).round(),
         currency: _currency,
         targetDate: _targetDate,
+        planScope: _planScope,
       ),
     );
   }
@@ -1211,6 +1280,25 @@ class _GoalDialogState extends State<_GoalDialog> {
                     ? (value) => setState(() => _currency = value ?? _currency)
                     : null,
               ),
+              if (widget.canChoosePlanScope) ...[
+                const SizedBox(height: 12),
+                DropdownButtonFormField<String>(
+                  value: _planScope,
+                  decoration:
+                      const InputDecoration(labelText: 'Who owns this goal?'),
+                  items: const [
+                    DropdownMenuItem(
+                        value: 'family',
+                        child:
+                            Text('Family – stays with the Family Workspace')),
+                    DropdownMenuItem(
+                        value: 'personal',
+                        child: Text('Personal – moves with me if I leave')),
+                  ],
+                  onChanged: (value) =>
+                      setState(() => _planScope = value ?? _planScope),
+                ),
+              ],
               const SizedBox(height: 12),
               OutlinedButton.icon(
                 onPressed: _pickDate,

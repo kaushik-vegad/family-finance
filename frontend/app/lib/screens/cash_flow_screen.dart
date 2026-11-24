@@ -60,15 +60,25 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
     _loadCashFlow();
   }
 
+  @override
+  void didUpdateWidget(covariant CashFlowScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+
+    if (oldWidget.initialCurrency != widget.initialCurrency) {
+      _currency = widget.initialCurrency;
+    }
+  }
+
   List<String> get _availableCurrencies {
     final values = widget.accounts
         .map((account) => account['currency_code']?.toString() ?? '')
         .where((value) => value.isNotEmpty)
-        .toSet()
-        .toList()
-      ..sort();
-    if (values.isEmpty) values.add(widget.initialCurrency);
-    return values;
+        .toSet();
+
+    values.add(widget.initialCurrency);
+
+    final currencies = values.toList()..sort();
+    return currencies;
   }
 
   Map<String, dynamic> get _accountsById => {

@@ -3,6 +3,9 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'dashboard_screen.dart';
 
+/// Fallback setup screen for accounts that do not yet have any workspace.
+/// After migration 0008, normal new users start in their Personal Workspace
+/// and use the dashboard actions to create or join a Family Workspace.
 class HouseholdSetupScreen extends StatefulWidget {
   const HouseholdSetupScreen({super.key});
 
@@ -25,28 +28,30 @@ class _HouseholdSetupScreenState extends State<HouseholdSetupScreen> {
 
   Future<void> _createHousehold() async {
     if (_householdName.text.trim().length < 2) {
-      _message('Enter a household name with at least 2 characters.');
+      _message('Enter a Family Workspace name with at least 2 characters.');
       return;
     }
     setState(() => _busy = true);
     try {
-      final householdId = await Supabase.instance.client.rpc('create_household', params: {
+      final householdId =
+          await Supabase.instance.client.rpc('create_household', params: {
         'p_name': _householdName.text.trim(),
         'p_base_currency': _currency,
       });
       final household = await Supabase.instance.client
           .from('households')
-          .select('id, name, base_currency')
+          .select('id, name, base_currency, workspace_type, created_at')
           .eq('id', householdId)
           .single();
       if (!mounted) return;
       Navigator.of(context).pushReplacement(
-        MaterialPageRoute(builder: (_) => DashboardScreen(households: [household])),
+        MaterialPageRoute(
+            builder: (_) => DashboardScreen(households: [household])),
       );
     } on PostgrestException catch (error) {
       _message(error.message);
     } catch (error) {
-      _message('Could not create household: $error');
+      _message('Could not create Family Workspace: $error');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -60,27 +65,32 @@ class _HouseholdSetupScreenState extends State<HouseholdSetupScreen> {
     }
     setState(() => _busy = true);
     try {
-      final householdId = await Supabase.instance.client.rpc('accept_household_invite', params: {'p_token': code});
+      final householdId = await Supabase.instance.client.rpc(
+        'accept_household_invite',
+        params: {'p_token': code},
+      );
       final household = await Supabase.instance.client
           .from('households')
-          .select('id, name, base_currency')
+          .select('id, name, base_currency, workspace_type, created_at')
           .eq('id', householdId)
           .single();
       if (!mounted) return;
       Navigator.of(context).pushReplacement(
-        MaterialPageRoute(builder: (_) => DashboardScreen(households: [household])),
+        MaterialPageRoute(
+            builder: (_) => DashboardScreen(households: [household])),
       );
     } on PostgrestException catch (error) {
       _message(error.message);
     } catch (error) {
-      _message('Could not join household: $error');
+      _message('Could not join Family Workspace: $error');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 
   void _message(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
   }
 
   @override
@@ -95,23 +105,41 @@ class _HouseholdSetupScreenState extends State<HouseholdSetupScreen> {
               mainAxisAlignment: MainAxisAlignment.center,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const Icon(Icons.home_work_outlined, color: Color(0xFF246BFD), size: 48),
+                const Icon(Icons.home_work_outlined,
+                    color: Color(0xFF246BFD), size: 48),
                 const SizedBox(height: 16),
-                Text('Set up your finance space', textAlign: TextAlign.center, style: Theme.of(context).textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.bold)),
+                Text('Set up a Family Workspace',
+                    textAlign: TextAlign.center,
+                    style: Theme.of(context)
+                        .textTheme
+                        .headlineMedium
+                        ?.copyWith(fontWeight: FontWeight.bold)),
                 const SizedBox(height: 8),
-                const Text('Create a household for your family, or join one using an invitation code.', textAlign: TextAlign.center, style: TextStyle(color: Colors.black54)),
+                const Text(
+                    'Create a separate Family Workspace or join one using an invitation code. Your Personal Workspace remains separate.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: Colors.black54)),
                 const SizedBox(height: 28),
                 LayoutBuilder(builder: (context, constraints) {
                   final create = _createCard();
                   final join = _joinCard();
                   if (constraints.maxWidth < 620) {
-                    return Column(children: [create, const SizedBox(height: 16), join]);
+                    return Column(
+                        children: [create, const SizedBox(height: 16), join]);
                   }
-                  return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [Expanded(child: create), const SizedBox(width: 16), Expanded(child: join)]);
+                  return Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(child: create),
+                        const SizedBox(width: 16),
+                        Expanded(child: join)
+                      ]);
                 }),
                 const SizedBox(height: 16),
                 TextButton.icon(
-                  onPressed: _busy ? null : () => Supabase.instance.client.auth.signOut(),
+                  onPressed: _busy
+                      ? null
+                      : () => Supabase.instance.client.auth.signOut(),
                   icon: const Icon(Icons.logout),
                   label: const Text('Sign out'),
                 ),
@@ -126,19 +154,32 @@ class _HouseholdSetupScreenState extends State<HouseholdSetupScreen> {
   Widget _createCard() => Card(
         child: Padding(
           padding: const EdgeInsets.all(20),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            const Text('Create a household', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            const Text('Create a Family Workspace',
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
             const SizedBox(height: 16),
-            TextField(controller: _householdName, decoration: const InputDecoration(labelText: 'Household name', hintText: 'e.g. Patel Family')),
+            TextField(
+                controller: _householdName,
+                decoration: const InputDecoration(
+                    labelText: 'Family Workspace name',
+                    hintText: 'e.g. Patel Family')),
             const SizedBox(height: 12),
             DropdownButtonFormField<String>(
               value: _currency,
               decoration: const InputDecoration(labelText: 'Default currency'),
-              items: _currencies.map((currency) => DropdownMenuItem(value: currency, child: Text(currency))).toList(),
-              onChanged: _busy ? null : (value) => setState(() => _currency = value ?? 'INR'),
+              items: _currencies
+                  .map((currency) =>
+                      DropdownMenuItem(value: currency, child: Text(currency)))
+                  .toList(),
+              onChanged: _busy
+                  ? null
+                  : (value) => setState(() => _currency = value ?? 'INR'),
             ),
             const SizedBox(height: 16),
-            FilledButton(onPressed: _busy ? null : _createHousehold, child: const Text('Create household')),
+            FilledButton(
+                onPressed: _busy ? null : _createHousehold,
+                child: const Text('Create Family Workspace')),
           ]),
         ),
       );
@@ -146,14 +187,24 @@ class _HouseholdSetupScreenState extends State<HouseholdSetupScreen> {
   Widget _joinCard() => Card(
         child: Padding(
           padding: const EdgeInsets.all(20),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            const Text('Join a household', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            const Text('Join a Family Workspace',
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
             const SizedBox(height: 16),
-            TextField(controller: _inviteCode, decoration: const InputDecoration(labelText: 'Invitation code', hintText: 'Paste the code you received')),
+            TextField(
+                controller: _inviteCode,
+                decoration: const InputDecoration(
+                    labelText: 'Invitation code',
+                    hintText: 'Paste the code you received')),
             const SizedBox(height: 12),
-            const Text('The invitation must be created for the same email address you used to sign in.', style: TextStyle(color: Colors.black54, fontSize: 12)),
+            const Text(
+                'The invitation must be created for the same email address you used to sign in.',
+                style: TextStyle(color: Colors.black54, fontSize: 12)),
             const SizedBox(height: 16),
-            OutlinedButton(onPressed: _busy ? null : _joinHousehold, child: const Text('Join household')),
+            OutlinedButton(
+                onPressed: _busy ? null : _joinHousehold,
+                child: const Text('Join Family Workspace')),
           ]),
         ),
       );

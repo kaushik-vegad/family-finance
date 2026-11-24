@@ -1,0 +1,2 @@
+[functions.fx-refresh]
+verify_jwt = true

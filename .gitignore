@@ -17,3 +17,9 @@ android/key.properties
 .env.*
 !.env.example
 .DS_Store
+# Local Node.js dependencies
+node_modules/
+
+# Local Supabase CLI state
+supabase/.temp/
+supabase/.branches/

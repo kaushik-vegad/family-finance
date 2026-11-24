@@ -16,6 +16,7 @@ class FirePlanningScreen extends StatefulWidget {
     required this.accounts,
     required this.initialCurrency,
     required this.role,
+    required this.workspaceType,
   });
 
   final String householdId;
@@ -23,6 +24,7 @@ class FirePlanningScreen extends StatefulWidget {
   final List<Map<String, dynamic>> accounts;
   final String initialCurrency;
   final String role;
+  final String workspaceType;
 
   @override
   State<FirePlanningScreen> createState() => _FirePlanningScreenState();
@@ -46,6 +48,7 @@ class _FirePlanningScreenState extends State<FirePlanningScreen> {
   bool _saving = false;
   String? _error;
   String? _currency;
+  late String _planScope;
   List<Map<String, dynamic>> _plans = [];
   Map<String, dynamic>? _currentPlan;
 
@@ -75,8 +78,26 @@ class _FirePlanningScreenState extends State<FirePlanningScreen> {
   void initState() {
     super.initState();
     _currency = widget.initialCurrency;
+    _planScope = widget.workspaceType == 'personal' ? 'personal' : 'family';
     _applyPlan(null);
     _loadPlans();
+  }
+
+  @override
+  void didUpdateWidget(covariant FirePlanningScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+
+    if (oldWidget.initialCurrency != widget.initialCurrency) {
+      final plan = _planForCurrency(_plans, widget.initialCurrency, _planScope);
+      _currency = widget.initialCurrency;
+      _currentPlan = plan;
+      _applyPlan(plan);
+    }
+    if (oldWidget.workspaceType != widget.workspaceType ||
+        oldWidget.householdId != widget.householdId) {
+      _planScope = widget.workspaceType == 'personal' ? 'personal' : 'family';
+      _loadPlans();
+    }
   }
 
   @override
@@ -152,14 +173,15 @@ class _FirePlanningScreenState extends State<FirePlanningScreen> {
             'current_corpus_minor, monthly_investment_minor, '
             'expected_return_percent, inflation_percent, '
             'withdrawal_rate_percent, annual_investment_step_up_percent, '
-            'created_by, created_at, updated_at',
+            'created_by, created_at, updated_at, plan_scope, owner_user_id',
           )
           .eq('household_id', widget.householdId)
           .order('currency_code')
           .limit(100);
 
       final loaded = List<Map<String, dynamic>>.from(rows);
-      final selectedPlan = _planForCurrency(loaded, _selectedCurrency);
+      final selectedPlan =
+          _planForCurrency(loaded, _selectedCurrency, _planScope);
       if (!mounted) return;
       setState(() {
         _plans = loaded;
@@ -186,18 +208,30 @@ class _FirePlanningScreenState extends State<FirePlanningScreen> {
   Map<String, dynamic>? _planForCurrency(
     List<Map<String, dynamic>> plans,
     String currency,
+    String scope,
   ) {
     for (final plan in plans) {
-      if (plan['currency_code']?.toString() == currency) return plan;
+      if (plan['currency_code']?.toString() == currency &&
+          (plan['plan_scope']?.toString() ?? 'family') == scope) return plan;
     }
     return null;
   }
 
   void _selectCurrency(String? value) {
     if (value == null || value == _selectedCurrency) return;
-    final plan = _planForCurrency(_plans, value);
+    final plan = _planForCurrency(_plans, value, _planScope);
     setState(() {
       _currency = value;
+      _currentPlan = plan;
+      _applyPlan(plan);
+    });
+  }
+
+  void _selectPlanScope(String? value) {
+    if (value == null || value == _planScope) return;
+    final plan = _planForCurrency(_plans, _selectedCurrency, value);
+    setState(() {
+      _planScope = value;
       _currentPlan = plan;
       _applyPlan(plan);
     });
@@ -263,6 +297,9 @@ class _FirePlanningScreenState extends State<FirePlanningScreen> {
           'household_id': widget.householdId,
           'currency_code': _selectedCurrency,
           'created_by': _client.auth.currentUser!.id,
+          'plan_scope': _planScope,
+          'owner_user_id':
+              _planScope == 'personal' ? _client.auth.currentUser!.id : null,
         });
       } else {
         await _client
@@ -776,6 +813,30 @@ class _FirePlanningScreenState extends State<FirePlanningScreen> {
                                       onChanged: _selectCurrency,
                                     ),
                                   ),
+                                  if (widget.workspaceType == 'family') ...[
+                                    const SizedBox(width: 8),
+                                    SizedBox(
+                                      width: 125,
+                                      child: DropdownButtonFormField<String>(
+                                        value: _planScope,
+                                        isExpanded: true,
+                                        decoration: const InputDecoration(
+                                          labelText: 'Plan scope',
+                                          contentPadding: EdgeInsets.symmetric(
+                                              horizontal: 10, vertical: 10),
+                                        ),
+                                        items: const [
+                                          DropdownMenuItem(
+                                              value: 'family',
+                                              child: Text('Family')),
+                                          DropdownMenuItem(
+                                              value: 'personal',
+                                              child: Text('Personal')),
+                                        ],
+                                        onChanged: _selectPlanScope,
+                                      ),
+                                    ),
+                                  ],
                                   const SizedBox(width: 8),
                                   IconButton(
                                     tooltip: 'Refresh',
