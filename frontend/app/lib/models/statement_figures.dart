@@ -46,6 +46,40 @@ class CardLedgerEntry {
   final String? transferAccountId;
   final int amountMinor;
   final DateTime date;
+  final String? category;
+  final String? description;
+
+  /// Effect on the card balance: negative when it adds to what is owed.
+  /// Zero when the entry does not touch [cardAccountId].
+  int deltaFor(String cardAccountId) {
+    if (type == 'expense' && accountId == cardAccountId) return -amountMinor;
+    if (type == 'income' && accountId == cardAccountId) return amountMinor;
+    if (type == 'transfer' && transferAccountId == cardAccountId) {
+      return amountMinor;
+    }
+    if (type == 'transfer' && accountId == cardAccountId) return -amountMinor;
+    return 0;
+  }
+}
+
+/// The entries that touch the card within [periodStart]..[periodEnd]
+/// (inclusive), newest first.
+List<CardLedgerEntry> statementEntries({
+  required List<CardLedgerEntry> entries,
+  required String cardAccountId,
+  required DateTime periodStart,
+  required DateTime periodEnd,
+}) {
+  final start = _dateOnly(periodStart);
+  final end = _dateOnly(periodEnd);
+  final result = entries
+      .where((e) =>
+          e.deltaFor(cardAccountId) != 0 &&
+          !e.date.isBefore(start) &&
+          !e.date.isAfter(end))
+      .toList();
+  result.sort((a, b) => b.date.compareTo(a.date));
+  return result;
 }
 
 class StatementFigures {
