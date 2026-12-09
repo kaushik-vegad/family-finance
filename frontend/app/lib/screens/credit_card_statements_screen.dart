@@ -158,6 +158,23 @@ class _CreditCardStatementsScreenState
 
   void _toast(String message) {
     if (!mounted) return;
+    // Failures stay on screen (and can be copied) until dismissed.
+    if (message.startsWith('Could not')) {
+      showDialog<void>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Something went wrong'),
+          content: SelectableText(message),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('OK'),
+            ),
+          ],
+        ),
+      );
+      return;
+    }
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text(message)),
     );
@@ -519,6 +536,23 @@ class _StatementDetailScreenState extends State<StatementDetailScreen> {
 
   void _toast(String message) {
     if (!mounted) return;
+    // Failures stay on screen (and can be copied) until dismissed.
+    if (message.startsWith('Could not')) {
+      showDialog<void>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Something went wrong'),
+          content: SelectableText(message),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('OK'),
+            ),
+          ],
+        ),
+      );
+      return;
+    }
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text(message)),
     );
