@@ -1,0 +1,402 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../models/finance_category.dart';
+import '../services/category_service.dart';
+import '../widgets/category_field.dart';
+
+/// Manage the expense and income categories of one workspace.
+///
+/// Categories are added or hidden, never renamed or deleted, because existing
+/// transactions, budgets and recurring schedules refer to them by name.
+class CategoriesScreen extends StatefulWidget {
+  const CategoriesScreen({
+    super.key,
+    required this.householdId,
+    required this.role,
+  });
+
+  final String householdId;
+  final String role;
+
+  @override
+  State<CategoriesScreen> createState() => _CategoriesScreenState();
+}
+
+class _CategoriesScreenState extends State<CategoriesScreen> {
+  final CategoryService _service = CategoryService();
+
+  List<FinanceCategory> _all = [];
+  bool _loading = true;
+  bool _busy = false;
+  String? _error;
+  String _kind = 'expense';
+  String _query = '';
+  bool _showHidden = false;
+
+  bool get _canEdit => widget.role != 'viewer';
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void didUpdateWidget(covariant CategoriesScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.householdId != widget.householdId) _load();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = _all.isEmpty;
+      _error = null;
+    });
+    try {
+      var list = await _service.load(widget.householdId);
+      if (list.isEmpty && _canEdit) {
+        await _service.addDefaultsAndImport(widget.householdId);
+        list = await _service.load(widget.householdId);
+      }
+      if (!mounted) return;
+      setState(() {
+        _all = list;
+        _loading = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _error = _service.describeError(error);
+        _loading = false;
+      });
+    }
+  }
+
+  void _message(String text) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  Future<void> _run(Future<void> Function() action, {String? success}) async {
+    setState(() => _busy = true);
+    try {
+      await action();
+      if (success != null) _message(success);
+      await _load();
+    } catch (error) {
+      _message('Could not update categories: ${_service.describeError(error)}');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _add() async {
+    final groups = categoriesOfKind(_all, _kind, includeHidden: true)
+        .map((c) => (c.groupName ?? '').trim())
+        .where((g) => g.isNotEmpty)
+        .toSet()
+        .toList()
+      ..sort();
+    final result = await showDialog<_NewCategory>(
+      context: context,
+      builder: (_) => _AddCategoryDialog(kind: _kind, groups: groups),
+    );
+    if (result == null) return;
+    if (categoryNameExists(_all, result.name, _kind)) {
+      _message('That category already exists. Check the hidden ones too.');
+      return;
+    }
+    await _run(
+      () async {
+        await _service.create(
+          householdId: widget.householdId,
+          name: result.name,
+          kind: _kind,
+          groupName: result.group,
+        );
+      },
+      success: 'Added "${result.name}".',
+    );
+  }
+
+  Future<void> _importAndAddDefaults() async {
+    await _run(() async {
+      final added = await _service.addDefaultsAndImport(widget.householdId);
+      _message(added == 0
+          ? 'Everything is already in the list.'
+          : 'Added $added ${added == 1 ? 'category' : 'categories'}.');
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final visible = searchCategories(
+      categoriesOfKind(_all, _kind, includeHidden: _showHidden),
+      _query,
+    );
+    final groups = groupCategories(visible);
+    final hiddenCount =
+        categoriesOfKind(_all, _kind, includeHidden: true).length -
+            categoriesOfKind(_all, _kind).length;
+
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 900),
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(20, 28, 20, 40),
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Categories',
+                          style: Theme.of(context)
+                              .textTheme
+                              .headlineMedium
+                              ?.copyWith(fontWeight: FontWeight.w800)),
+                      const SizedBox(height: 4),
+                      Text(
+                        'One list used by transactions, budgets and recurring items.',
+                        style: TextStyle(color: Colors.grey.shade700),
+                      ),
+                    ],
+                  ),
+                ),
+                if (_canEdit)
+                  FilledButton.icon(
+                    onPressed: _busy || _loading ? null : _add,
+                    icon: const Icon(Icons.add, size: 18),
+                    label: const Text('Add category'),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 18),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                ChoiceChip(
+                  label: const Text('Expense'),
+                  selected: _kind == 'expense',
+                  onSelected: (_) => setState(() => _kind = 'expense'),
+                ),
+                ChoiceChip(
+                  label: const Text('Income'),
+                  selected: _kind == 'income',
+                  onSelected: (_) => setState(() => _kind = 'income'),
+                ),
+                SizedBox(
+                  width: 260,
+                  child: TextField(
+                    decoration: const InputDecoration(
+                      prefixIcon: Icon(Icons.search),
+                      hintText: 'Search categories',
+                    ),
+                    onChanged: (value) => setState(() => _query = value),
+                  ),
+                ),
+                if (hiddenCount > 0 || _showHidden)
+                  FilterChip(
+                    label: Text('Show hidden ($hiddenCount)'),
+                    selected: _showHidden,
+                    onSelected: (value) => setState(() => _showHidden = value),
+                  ),
+                if (_canEdit)
+                  OutlinedButton.icon(
+                    onPressed: _busy || _loading ? null : _importAndAddDefaults,
+                    icon: const Icon(Icons.playlist_add, size: 18),
+                    label: const Text('Add defaults & import'),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            if (_loading)
+              const Padding(
+                padding: EdgeInsets.all(48),
+                child: Center(child: CircularProgressIndicator()),
+              )
+            else if (_error != null)
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(20),
+                  child: Column(
+                    children: [
+                      const Icon(Icons.cloud_off_outlined, size: 36),
+                      const SizedBox(height: 8),
+                      SelectableText(_error!, textAlign: TextAlign.center),
+                      const SizedBox(height: 12),
+                      FilledButton.icon(
+                        onPressed: _load,
+                        icon: const Icon(Icons.refresh),
+                        label: const Text('Try again'),
+                      ),
+                    ],
+                  ),
+                ),
+              )
+            else if (visible.isEmpty)
+              const Padding(
+                padding: EdgeInsets.all(32),
+                child: Center(child: Text('No categories found.')),
+              )
+            else
+              for (final group in groups) ...[
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(4, 14, 4, 6),
+                  child: Text(
+                    group.key.toUpperCase(),
+                    style: TextStyle(
+                      color: Colors.grey.shade600,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 0.6,
+                    ),
+                  ),
+                ),
+                Card(
+                  child: Column(
+                    children: [
+                      for (final category in group.value)
+                        ListTile(
+                          dense: true,
+                          leading: Icon(categoryIcon(category.icon), size: 20),
+                          title: Text(
+                            category.name,
+                            style: TextStyle(
+                              color: category.isActive
+                                  ? null
+                                  : Colors.grey.shade500,
+                            ),
+                          ),
+                          subtitle: category.isActive ? null : const Text('Hidden'),
+                          trailing: _canEdit
+                              ? Switch(
+                                  value: category.isActive,
+                                  onChanged: _busy
+                                      ? null
+                                      : (value) => _run(() => _service
+                                          .setActive(category.id, value)),
+                                )
+                              : null,
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            const SizedBox(height: 16),
+            Text(
+              'Hidden categories stay on past transactions and budgets but are not offered when adding new ones. '
+              'Categories are never renamed or deleted, so your history stays intact.',
+              style: TextStyle(color: Colors.grey.shade600, fontSize: 11),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _NewCategory {
+  const _NewCategory(this.name, this.group);
+  final String name;
+  final String group;
+}
+
+class _AddCategoryDialog extends StatefulWidget {
+  const _AddCategoryDialog({required this.kind, required this.groups});
+
+  final String kind;
+  final List<String> groups;
+
+  @override
+  State<_AddCategoryDialog> createState() => _AddCategoryDialogState();
+}
+
+class _AddCategoryDialogState extends State<_AddCategoryDialog> {
+  final _name = TextEditingController();
+  final _group = TextEditingController(text: 'My categories');
+  String? _error;
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _group.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final name = _name.text.trim();
+    if (name.isEmpty || name.length > 80) {
+      setState(() => _error = 'Enter a name (up to 80 characters).');
+      return;
+    }
+    final group = _group.text.trim();
+    if (group.length > 60) {
+      setState(() => _error = 'The group name is too long.');
+      return;
+    }
+    Navigator.pop(context, _NewCategory(name, group));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(
+          widget.kind == 'income' ? 'Add income category' : 'Add expense category'),
+      content: SizedBox(
+        width: 380,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            TextField(
+              controller: _name,
+              autofocus: true,
+              maxLength: 80,
+              textCapitalization: TextCapitalization.words,
+              decoration: const InputDecoration(labelText: 'Name'),
+              onChanged: (_) => setState(() => _error = null),
+              onSubmitted: (_) => _submit(),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: _group,
+              decoration: const InputDecoration(labelText: 'Group'),
+            ),
+            if (widget.groups.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final group in widget.groups)
+                    ActionChip(
+                      label: Text(group),
+                      onPressed: () => setState(() => _group.text = group),
+                    ),
+                ],
+              ),
+            ],
+            if (_error != null) ...[
+              const SizedBox(height: 10),
+              Text(_error!,
+                  style: TextStyle(
+                      color: Theme.of(context).colorScheme.error, fontSize: 12)),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(onPressed: _submit, child: const Text('Add')),
+      ],
+    );
+  }
+}
