@@ -110,20 +110,17 @@ class RecurringTransaction {
   /// "Every month on the 5th", "Every 2 weeks", "Every year on 5 March".
   String get scheduleLabel {
     final every = intervalCount <= 1 ? 'Every' : 'Every $intervalCount';
-    switch (frequency) {
-      case 'weekly':
-        return intervalCount <= 1 ? 'Every week' : '$every weeks';
-      case 'yearly':
-        final on = '${startDate.day} ${_monthNames[startDate.month - 1]}';
-        return intervalCount <= 1
-            ? 'Every year on $on'
-            : '$every years on $on';
-      default:
-        final on = 'on the ${ordinal(startDate.day)}';
-        return intervalCount <= 1
-            ? 'Every month $on'
-            : '$every months $on';
+    if (frequency == 'weekly') {
+      return intervalCount <= 1 ? 'Every week' : '$every weeks';
     }
+    if (frequency == 'yearly') {
+      final yearOn = '${startDate.day} ${_monthNames[startDate.month - 1]}';
+      return intervalCount <= 1
+          ? 'Every year on $yearOn'
+          : '$every years on $yearOn';
+    }
+    final monthOn = 'on the ${ordinal(startDate.day)}';
+    return intervalCount <= 1 ? 'Every month $monthOn' : '$every months $monthOn';
   }
 
   /// "Due today", "Due tomorrow", "Due in 5 days", "Overdue by 3 days".
