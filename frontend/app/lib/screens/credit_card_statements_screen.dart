@@ -2,6 +2,7 @@ import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../models/credit_card_statement.dart';
+import '../models/statement_figures.dart';
 import '../services/credit_card_statement_service.dart';
 
 String _formatMoney(int minor, String currency) {
@@ -15,6 +16,11 @@ String _formatMoney(int minor, String currency) {
 }
 
 String _formatDate(DateTime date) => DateFormat('d MMM yyyy').format(date);
+
+int _openingBalanceOf(Map<String, dynamic> account) {
+  final value = account['opening_balance_minor'];
+  return value is num ? value.toInt() : int.tryParse('$value') ?? 0;
+}
 
 Color _statusColor(StatementStatus status) {
   switch (status) {
@@ -119,6 +125,8 @@ class _CreditCardStatementsScreenState
 
   List<CreditCardStatement> _statements = [];
   List<UnallocatedPayment> _unallocated = [];
+  StatementFigures? _cycle;
+  DateTime? _cycleStart;
   bool _loading = true;
   String? _error;
   StatementStatus? _filter;
@@ -141,10 +149,32 @@ class _CreditCardStatementsScreenState
     try {
       final statements = await _service.loadStatements(_accountId);
       final unallocated = await _service.loadUnallocatedPayments(_accountId);
+
+      // "Since your last statement" summary. A failure here must not hide
+      // the statements themselves.
+      StatementFigures? cycle;
+      DateTime? cycleStart;
+      if (statements.isNotEmpty) {
+        final last = statements.first.statementDate; // newest first
+        cycleStart = DateTime(last.year, last.month, last.day + 1);
+        try {
+          final today = DateTime.now();
+          cycle = await _service.figuresFor(
+            accountId: _accountId,
+            openingBalanceMinor: _openingBalanceOf(widget.account),
+            periodStart: cycleStart,
+            periodEnd: DateTime(today.year, today.month, today.day),
+          );
+        } catch (_) {
+          cycle = null;
+        }
+      }
       if (!mounted) return;
       setState(() {
         _statements = statements;
         _unallocated = unallocated;
+        _cycle = cycle;
+        _cycleStart = cycleStart;
         _loading = false;
       });
     } catch (error) {
@@ -197,6 +227,12 @@ class _CreditCardStatementsScreenState
       builder: (_) => StatementFormDialog(
         currency: _currency,
         suggestion: suggestion,
+        loadFigures: (start, end) => _service.figuresFor(
+          accountId: _accountId,
+          openingBalanceMinor: _openingBalanceOf(widget.account),
+          periodStart: start,
+          periodEnd: end,
+        ),
       ),
     );
     if (result == null) return;
@@ -299,6 +335,7 @@ class _CreditCardStatementsScreenState
             padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
             children: [
               _buildNextDueCard(),
+              _buildCycleCard(),
               _buildUnallocatedCard(),
               Wrap(
                 spacing: 8,
@@ -373,6 +410,27 @@ class _CreditCardStatementsScreenState
           '${next.minimumPaid ? ' · minimum paid' : ''}',
         ),
         onTap: () => _openStatement(next),
+      ),
+    );
+  }
+
+  Widget _buildCycleCard() {
+    final cycle = _cycle;
+    final start = _cycleStart;
+    if (cycle == null || start == null) return const SizedBox.shrink();
+    if (cycle.entryCount == 0) return const SizedBox.shrink();
+    return Card(
+      child: ListTile(
+        leading: const Icon(Icons.timelapse_outlined),
+        title: Text(
+          'Since your last statement (${_formatDate(start)})',
+          style: const TextStyle(fontWeight: FontWeight.w800),
+        ),
+        subtitle: Text(
+          '${_formatMoney(cycle.purchasesMinor, _currency)} spent · '
+          '${_formatMoney(cycle.paymentsMinor, _currency)} paid · '
+          '${_formatMoney(cycle.totalDueMinor, _currency)} owed now',
+        ),
       ),
     );
   }
@@ -566,6 +624,12 @@ class _StatementDetailScreenState extends State<StatementDetailScreen> {
       builder: (_) => StatementFormDialog(
         currency: statement.currencyCode,
         existing: statement,
+        loadFigures: (start, end) => _service.figuresFor(
+          accountId: _accountId,
+          openingBalanceMinor: _openingBalanceOf(widget.account),
+          periodStart: start,
+          periodEnd: end,
+        ),
       ),
     );
     if (result == null) return;
@@ -974,11 +1038,16 @@ class StatementFormDialog extends StatefulWidget {
     required this.currency,
     this.existing,
     this.suggestion,
+    this.loadFigures,
   });
 
   final String currency;
   final CreditCardStatement? existing;
   final SuggestedStatementDates? suggestion;
+
+  /// Works out figures from recorded transactions for a period.
+  final Future<StatementFigures> Function(DateTime start, DateTime end)?
+      loadFigures;
 
   @override
   State<StatementFormDialog> createState() => _StatementFormDialogState();
@@ -993,6 +1062,8 @@ class _StatementFormDialogState extends State<StatementFormDialog> {
   late final TextEditingController _minimum;
   late final TextEditingController _notes;
   String? _error;
+  StatementFigures? _figures;
+  bool _calculating = false;
 
   @override
   void initState() {
@@ -1059,6 +1130,76 @@ class _StatementFormDialogState extends State<StatementFormDialog> {
           suffixIcon: const Icon(Icons.calendar_today_outlined, size: 18),
         ),
         child: Text(_formatDate(value)),
+      ),
+    );
+  }
+
+  Future<void> _fillFromTransactions() async {
+    final loader = widget.loadFigures;
+    if (loader == null) return;
+    if (_periodEnd.isBefore(_periodStart)) {
+      setState(() => _error = 'The period end cannot be before the period start.');
+      return;
+    }
+    setState(() {
+      _calculating = true;
+      _error = null;
+    });
+    try {
+      final figures = await loader(_periodStart, _periodEnd);
+      if (!mounted) return;
+      setState(() {
+        _figures = figures;
+        _total.text = minorToInputText(figures.totalDueMinor);
+        _minimum.text =
+            minorToInputText(estimateMinimumDueMinor(figures.totalDueMinor));
+        _calculating = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _calculating = false;
+        _error = 'Could not calculate from transactions: $error';
+      });
+    }
+  }
+
+  Widget _figuresPanel(StatementFigures figures) {
+    String money(int minor) => _formatMoney(minor, widget.currency);
+    final lines = <String>[
+      if (figures.previousOwedMinor > 0)
+        'Owed before this period: ${money(figures.previousOwedMinor)}',
+      'Purchases and charges: ${money(figures.purchasesMinor)}',
+      if (figures.transfersOutMinor > 0)
+        'Transfers out of the card: ${money(figures.transfersOutMinor)}',
+      'Refunds and credits: ${money(figures.creditsMinor)}',
+      'Payments received: ${money(figures.paymentsMinor)}',
+      'Total due at period end: ${money(figures.totalDueMinor)}',
+    ];
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(top: 8),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: const Color(0xFFEFF3F9),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (final line in lines)
+            Text(line, style: const TextStyle(fontSize: 12)),
+          const SizedBox(height: 6),
+          Text(
+            figures.entryCount == 0
+                ? 'No transactions were found in this period. Check the dates, '
+                    'or type the bank\'s figures yourself.'
+                : 'Calculated from ${figures.entryCount} recorded transactions. '
+                    'The minimum due is an estimate (5%). If your bank shows '
+                    'different figures, type the bank\'s numbers.',
+            style: TextStyle(fontSize: 11, color: Colors.grey.shade700),
+          ),
+        ],
       ),
     );
   }
@@ -1132,6 +1273,24 @@ class _StatementFormDialogState extends State<StatementFormDialog> {
                 _dueDate = d;
               }),
               const SizedBox(height: 10),
+              if (widget.loadFigures != null) ...[
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    onPressed: _calculating ? null : _fillFromTransactions,
+                    icon: _calculating
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.auto_fix_high_outlined, size: 18),
+                    label: const Text('Fill from my transactions'),
+                  ),
+                ),
+                if (_figures != null) _figuresPanel(_figures!),
+                const SizedBox(height: 10),
+              ],
               TextField(
                 controller: _total,
                 keyboardType:
