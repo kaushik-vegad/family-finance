@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'transactions_screen.dart';
+import 'credit_card_statements_screen.dart';
 import '../widgets/finance_sidebar.dart';
 import 'cash_flow_screen.dart';
 import 'budget_screen.dart';
@@ -787,6 +788,30 @@ class _DashboardScreenState extends State<DashboardScreen> {
     } catch (error) {
       _show('Could not manage Family Workspace members: $error');
     }
+  }
+
+  Future<void> _openCreditCardStatements(Map<String, dynamic> account) async {
+    final household = _household;
+    if (household == null) return;
+
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => CreditCardStatementsScreen(
+          account: Map<String, dynamic>.from(account),
+          householdId: household['id'] as String,
+          role: _role ?? 'viewer',
+          canManageStatements: _canManageCreditCardDetails,
+          accountNamesById: {
+            for (final item in _accounts)
+              item['id'].toString(): item['name']?.toString() ?? 'Account',
+          },
+          onAddTransaction: _addTransaction,
+        ),
+      ),
+    );
+
+    // Balances may have changed if a transfer was recorded from the statement.
+    if (mounted) await _refresh();
   }
 
   Future<void> _openTransactions() async {
@@ -1857,14 +1882,25 @@ if (isCreditCard) {
                   const Spacer(),
                   Align(
                     alignment: Alignment.centerRight,
-                    child: TextButton.icon(
-                      onPressed: canManageCard
-                          ? () => _manageCreditCardDetails(account)
-                          : null,
-                      icon: const Icon(Icons.tune, size: 16),
-                      label: Text(cardDetails == null
-                          ? 'Configure card'
-                          : 'Manage card'),
+                    child: Wrap(
+                      alignment: WrapAlignment.end,
+                      children: [
+                        TextButton.icon(
+                          onPressed: () => _openCreditCardStatements(account),
+                          icon: const Icon(Icons.receipt_long_outlined,
+                              size: 16),
+                          label: const Text('Statements'),
+                        ),
+                        TextButton.icon(
+                          onPressed: canManageCard
+                              ? () => _manageCreditCardDetails(account)
+                              : null,
+                          icon: const Icon(Icons.tune, size: 16),
+                          label: Text(cardDetails == null
+                              ? 'Configure card'
+                              : 'Manage card'),
+                        ),
+                      ],
                     ),
                   ),
                 ] else ...[
