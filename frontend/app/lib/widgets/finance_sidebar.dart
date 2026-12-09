@@ -4,6 +4,7 @@ enum FinanceSection {
   dashboard,
   accounts,
   transactions,
+  recurring,
   budget,
   cashFlow,
   balanceSheet,
@@ -19,6 +20,7 @@ extension FinanceSectionDetails on FinanceSection {
         FinanceSection.dashboard => 'Dashboard',
         FinanceSection.accounts => 'Accounts',
         FinanceSection.transactions => 'Transactions',
+        FinanceSection.recurring => 'Recurring',
         FinanceSection.budget => 'Budget',
         FinanceSection.cashFlow => 'Cash Flow',
         FinanceSection.balanceSheet => 'Balance Sheet',
@@ -36,6 +38,8 @@ extension FinanceSectionDetails on FinanceSection {
           'Manage personal and shared household accounts.',
         FinanceSection.transactions =>
           'Search, filter and review household transactions.',
+        FinanceSection.recurring =>
+          'Rent, EMIs, subscriptions, salary and bills that repeat.',
         FinanceSection.budget => 'Plan monthly spending limits by category.',
         FinanceSection.cashFlow =>
           'Understand money coming in and going out over time.',
@@ -57,6 +61,7 @@ extension FinanceSectionDetails on FinanceSection {
         FinanceSection.dashboard => Icons.dashboard_outlined,
         FinanceSection.accounts => Icons.account_balance_wallet_outlined,
         FinanceSection.transactions => Icons.swap_horiz_rounded,
+        FinanceSection.recurring => Icons.event_repeat_outlined,
         FinanceSection.budget => Icons.pie_chart_outline_rounded,
         FinanceSection.cashFlow => Icons.show_chart_rounded,
         FinanceSection.balanceSheet => Icons.account_balance_outlined,
@@ -71,6 +76,7 @@ extension FinanceSectionDetails on FinanceSection {
       this == FinanceSection.dashboard ||
       this == FinanceSection.accounts ||
       this == FinanceSection.transactions ||
+      this == FinanceSection.recurring ||
       this == FinanceSection.budget ||
       this == FinanceSection.balanceSheet ||
       this == FinanceSection.reports ||
@@ -98,6 +104,7 @@ class FinanceSidebar extends StatelessWidget {
     FinanceSection.dashboard,
     FinanceSection.accounts,
     FinanceSection.transactions,
+    FinanceSection.recurring,
     FinanceSection.budget,
     FinanceSection.cashFlow,
     FinanceSection.balanceSheet,
