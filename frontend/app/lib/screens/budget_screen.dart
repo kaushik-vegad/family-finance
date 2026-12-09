@@ -3,6 +3,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../models/budget_insights.dart';
+import '../models/finance_category.dart';
+import '../services/category_service.dart';
+import '../widgets/category_field.dart';
 
 /// Monthly category budgets for one household.
 ///
@@ -50,6 +53,7 @@ class _BudgetScreenState extends State<BudgetScreen> {
   List<Map<String, dynamic>> _expenseTransactions = [];
   Set<String> _reversedTransactionIds = <String>{};
   List<Map<String, dynamic>> _historyTransactions = [];
+  List<FinanceCategory> _categories = [];
   bool _copying = false;
 
   bool get _canEdit => widget.role != 'viewer';
@@ -73,6 +77,13 @@ class _BudgetScreenState extends State<BudgetScreen> {
         ? widget.initialCurrency
         : currencies.first;
     _loadBudgetData();
+    _loadCategories();
+  }
+
+  Future<void> _loadCategories() async {
+    final list = await CategoryService()
+        .loadOrSeed(widget.householdId, canWrite: _canEdit);
+    if (mounted) setState(() => _categories = list);
   }
 
   @override
@@ -87,6 +98,7 @@ class _BudgetScreenState extends State<BudgetScreen> {
         oldWidget.personalWorkspaceId != widget.personalWorkspaceId) {
       _planScope = widget.workspaceType == 'personal' ? 'personal' : 'family';
       _loadBudgetData();
+      _loadCategories();
     }
   }
 
@@ -323,6 +335,8 @@ class _BudgetScreenState extends State<BudgetScreen> {
         initialCategory: existing?['category_name']?.toString() ?? '',
         initialAmountMinor: (existing?['limit_minor'] as num?)?.toInt(),
         suggestedCategories: _suggestedCategories,
+        householdId: widget.householdId,
+        categories: _categories,
         canChoosePlanScope:
             widget.workspaceType == 'family' && existing == null,
         initialPlanScope: existing?['plan_scope']?.toString() ?? _planScope,
@@ -1091,6 +1105,8 @@ class _BudgetDialog extends StatefulWidget {
     required this.initialCategory,
     required this.initialAmountMinor,
     required this.suggestedCategories,
+    required this.householdId,
+    required this.categories,
     required this.canChoosePlanScope,
     required this.initialPlanScope,
   });
@@ -1098,6 +1114,8 @@ class _BudgetDialog extends StatefulWidget {
   final String initialCategory;
   final int? initialAmountMinor;
   final List<String> suggestedCategories;
+  final String householdId;
+  final List<FinanceCategory> categories;
   final bool canChoosePlanScope;
   final String initialPlanScope;
 
@@ -1183,17 +1201,26 @@ class _BudgetDialogState extends State<_BudgetDialog> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              TextField(
-                controller: _categoryController,
-                maxLength: 80,
-                textCapitalization: TextCapitalization.words,
-                decoration: const InputDecoration(
-                  labelText: 'Category',
-                  hintText: 'e.g. Groceries, Rent, Transport',
+              if (widget.categories.isNotEmpty)
+                CategoryField(
+                  controller: _categoryController,
+                  householdId: widget.householdId,
+                  categories: widget.categories,
+                  kind: 'expense',
+                  onChanged: () => setState(() => _validationError = null),
+                )
+              else
+                TextField(
+                  controller: _categoryController,
+                  maxLength: 80,
+                  textCapitalization: TextCapitalization.words,
+                  decoration: const InputDecoration(
+                    labelText: 'Category',
+                    hintText: 'e.g. Groceries, Rent, Transport',
+                  ),
+                  onChanged: (_) => setState(() => _validationError = null),
                 ),
-                onChanged: (_) => setState(() => _validationError = null),
-              ),
-              if (suggestions.isNotEmpty) ...[
+              if (widget.categories.isEmpty && suggestions.isNotEmpty) ...[
                 const SizedBox(height: 4),
                 Text('Use an existing expense category',
                     style:

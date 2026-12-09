@@ -5,6 +5,10 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'transactions_screen.dart';
 import 'credit_card_statements_screen.dart';
 import 'recurring_screen.dart';
+import 'categories_screen.dart';
+import '../models/finance_category.dart';
+import '../services/category_service.dart';
+import '../widgets/category_field.dart';
 import '../models/credit_card_math.dart';
 import '../services/recurring_transaction_service.dart';
 import '../widgets/finance_sidebar.dart';
@@ -469,9 +473,17 @@ class _DashboardScreenState extends State<DashboardScreen> {
       _show('Create an account before adding a transaction.');
       return;
     }
+    final householdId = _household!['id'].toString();
+    final categories = await CategoryService()
+        .loadOrSeed(householdId, canWrite: _role != 'viewer');
+    if (!mounted) return;
     final result = await showDialog<_TransactionInput>(
       context: context,
-      builder: (_) => _TransactionDialog(accounts: _accounts),
+      builder: (_) => _TransactionDialog(
+        accounts: _accounts,
+        householdId: householdId,
+        categories: categories,
+      ),
     );
     if (result == null) return;
     try {
@@ -890,6 +902,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
         accounts: List<Map<String, dynamic>>.from(_accounts),
         role: _role ?? 'viewer',
         onChanged: _refresh,
+      );
+    }
+
+    if (_activeSection == FinanceSection.categories) {
+      final household = _household;
+      if (household == null) return const SizedBox.shrink();
+
+      return CategoriesScreen(
+        householdId: household['id'] as String,
+        role: _role ?? 'viewer',
       );
     }
 
@@ -2794,8 +2816,14 @@ class _TransactionInput {
 }
 
 class _TransactionDialog extends StatefulWidget {
-  const _TransactionDialog({required this.accounts});
+  const _TransactionDialog({
+    required this.accounts,
+    required this.householdId,
+    this.categories = const [],
+  });
   final List<Map<String, dynamic>> accounts;
+  final String householdId;
+  final List<FinanceCategory> categories;
   @override
   State<_TransactionDialog> createState() => _TransactionDialogState();
 }
@@ -2923,11 +2951,12 @@ class _TransactionDialogState extends State<_TransactionDialog> {
                         child: Text(DateFormat('d MMM yyyy').format(_date)))),
                 if (!transfer) ...[
                   const SizedBox(height: 12),
-                  TextField(
+                  CategoryField(
                       controller: _category,
-                      decoration: const InputDecoration(
-                          labelText: 'Category',
-                          hintText: 'e.g. Groceries, Salary, Rent')),
+                      householdId: widget.householdId,
+                      categories: widget.categories,
+                      kind: _type == 'income' ? 'income' : 'expense',
+                      hint: 'e.g. Groceries, Salary, Rent'),
                 ],
                 const SizedBox(height: 12),
                 TextField(

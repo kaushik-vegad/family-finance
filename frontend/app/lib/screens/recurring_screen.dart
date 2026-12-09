@@ -3,7 +3,10 @@ import 'package:material_ui/material_ui.dart';
 
 import '../models/credit_card_statement.dart'
     show minorToInputText, parseMinorUnits;
+import '../models/finance_category.dart';
 import '../models/recurring_transaction.dart';
+import '../services/category_service.dart';
+import '../widgets/category_field.dart';
 import '../services/recurring_transaction_service.dart';
 
 String _money(int minor, String currency) {
@@ -44,6 +47,8 @@ class RecurringScreen extends StatefulWidget {
 class _RecurringScreenState extends State<RecurringScreen> {
   final RecurringTransactionService _service = RecurringTransactionService();
 
+  final CategoryService _categoryService = CategoryService();
+  List<FinanceCategory> _categories = [];
   List<RecurringTransaction> _items = [];
   bool _loading = true;
   bool _busy = false;
@@ -65,12 +70,22 @@ class _RecurringScreenState extends State<RecurringScreen> {
   void initState() {
     super.initState();
     _load();
+    _loadCategories();
+  }
+
+  Future<void> _loadCategories() async {
+    final list = await _categoryService.loadOrSeed(widget.householdId,
+        canWrite: _canEdit);
+    if (mounted) setState(() => _categories = list);
   }
 
   @override
   void didUpdateWidget(covariant RecurringScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.householdId != widget.householdId) _load();
+    if (oldWidget.householdId != widget.householdId) {
+      _load();
+      _loadCategories();
+    }
   }
 
   Future<void> _load() async {
@@ -139,7 +154,12 @@ class _RecurringScreenState extends State<RecurringScreen> {
   Future<void> _add() async {
     final result = await showDialog<RecurringFormResult>(
       context: context,
-      builder: (_) => RecurringFormDialog(accounts: widget.accounts),
+      builder: (_) => RecurringFormDialog(
+        accounts: widget.accounts,
+        householdId: widget.householdId,
+        categories: _categories,
+        canCreate: _canEdit,
+      ),
     );
     if (result == null) return;
     await _run(
@@ -177,6 +197,9 @@ class _RecurringScreenState extends State<RecurringScreen> {
       context: context,
       builder: (_) => RecurringFormDialog(
         accounts: widget.accounts,
+        householdId: widget.householdId,
+        categories: _categories,
+        canCreate: _canEdit,
         existing: item,
       ),
     );
@@ -577,10 +600,16 @@ class RecurringFormDialog extends StatefulWidget {
   const RecurringFormDialog({
     super.key,
     required this.accounts,
+    required this.householdId,
+    this.categories = const [],
+    this.canCreate = true,
     this.existing,
   });
 
   final List<Map<String, dynamic>> accounts;
+  final String householdId;
+  final List<FinanceCategory> categories;
+  final bool canCreate;
 
   /// When set, the dialog edits this schedule. Its accounts, type and start
   /// date are fixed.
@@ -840,12 +869,13 @@ class _RecurringFormDialogState extends State<RecurringFormDialog> {
               ),
               if (!transfer) ...[
                 const SizedBox(height: 12),
-                TextField(
+                CategoryField(
                   controller: _category,
-                  decoration: const InputDecoration(
-                    labelText: 'Category',
-                    hintText: 'e.g. Rent, Salary, Netflix, SIP',
-                  ),
+                  householdId: widget.householdId,
+                  categories: widget.categories,
+                  kind: _type == 'income' ? 'income' : 'expense',
+                  canCreate: widget.canCreate,
+                  hint: 'e.g. Rent, Salary, Netflix, SIP',
                 ),
               ],
               const SizedBox(height: 12),
