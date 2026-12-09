@@ -77,4 +77,7 @@ run_checks verify_credit_card_statements.sql "statement checks" "ALL CREDIT CARD
 if [ -f "$ROOT/verify_recurring_transactions.sql" ]; then
   run_checks verify_recurring_transactions.sql "recurring transaction checks" "ALL RECURRING TRANSACTION CHECKS PASSED"
 fi
+if [ -f "$ROOT/verify_categories.sql" ]; then
+  run_checks verify_categories.sql "category checks" "ALL CATEGORY CHECKS PASSED"
+fi
 echo "OK: all checks passed (throwaway database removed)."
