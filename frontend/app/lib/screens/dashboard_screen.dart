@@ -3,6 +3,8 @@ import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'transactions_screen.dart';
+import 'credit_card_statements_screen.dart';
+import '../models/credit_card_math.dart';
 import '../widgets/finance_sidebar.dart';
 import 'cash_flow_screen.dart';
 import 'budget_screen.dart';
@@ -462,7 +464,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         'currency_code': result.currency,
         'category_name': result.category,
         'description': result.description.isEmpty ? null : result.description,
-        'transaction_date': DateFormat('yyyy-MM-dd').format(DateTime.now()),
+        'transaction_date': DateFormat('yyyy-MM-dd').format(result.date),
         'created_by': _client.auth.currentUser!.id,
       });
       await _refresh();
@@ -787,6 +789,30 @@ class _DashboardScreenState extends State<DashboardScreen> {
     } catch (error) {
       _show('Could not manage Family Workspace members: $error');
     }
+  }
+
+  Future<void> _openCreditCardStatements(Map<String, dynamic> account) async {
+    final household = _household;
+    if (household == null) return;
+
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => CreditCardStatementsScreen(
+          account: Map<String, dynamic>.from(account),
+          householdId: household['id'] as String,
+          role: _role ?? 'viewer',
+          canManageStatements: _canManageCreditCardDetails,
+          accountNamesById: {
+            for (final item in _accounts)
+              item['id'].toString(): item['name']?.toString() ?? 'Account',
+          },
+          onAddTransaction: _addTransaction,
+        ),
+      ),
+    );
+
+    // Balances may have changed if a transfer was recorded from the statement.
+    if (mounted) await _refresh();
   }
 
   Future<void> _openTransactions() async {
@@ -1665,9 +1691,7 @@ final outstandingMinor =
     isCreditCard && balanceMinor < 0 ? -balanceMinor : 0;
 
 final availableMinor = isCreditCard && creditLimitMinor != null
-    ? (creditLimitMinor + balanceMinor > 0
-        ? creditLimitMinor + balanceMinor
-        : 0)
+    ? creditCardAvailableMinor(creditLimitMinor, balanceMinor)
     : null;
 
 final utilization = creditLimitMinor != null && creditLimitMinor > 0
@@ -1802,6 +1826,12 @@ if (isCreditCard) {
                       'Available credit',
                       _money(availableMinor!, currency),
                     ),
+                    if (creditCardCreditBalanceMinor(balanceMinor) > 0)
+                      _creditCardMetricRow(
+                        'Credit balance (overpaid)',
+                        _money(creditCardCreditBalanceMinor(balanceMinor),
+                            currency),
+                      ),
                     _creditCardMetricRow(
                       'Credit limit',
                       _money(creditLimitMinor, currency),
@@ -1857,14 +1887,25 @@ if (isCreditCard) {
                   const Spacer(),
                   Align(
                     alignment: Alignment.centerRight,
-                    child: TextButton.icon(
-                      onPressed: canManageCard
-                          ? () => _manageCreditCardDetails(account)
-                          : null,
-                      icon: const Icon(Icons.tune, size: 16),
-                      label: Text(cardDetails == null
-                          ? 'Configure card'
-                          : 'Manage card'),
+                    child: Wrap(
+                      alignment: WrapAlignment.end,
+                      children: [
+                        TextButton.icon(
+                          onPressed: () => _openCreditCardStatements(account),
+                          icon: const Icon(Icons.receipt_long_outlined,
+                              size: 16),
+                          label: const Text('Statements'),
+                        ),
+                        TextButton.icon(
+                          onPressed: canManageCard
+                              ? () => _manageCreditCardDetails(account)
+                              : null,
+                          icon: const Icon(Icons.tune, size: 16),
+                          label: Text(cardDetails == null
+                              ? 'Configure card'
+                              : 'Manage card'),
+                        ),
+                      ],
                     ),
                   ),
                 ] else ...[
@@ -2712,10 +2753,12 @@ class _TransactionInput {
       required this.amountMinor,
       required this.currency,
       required this.category,
-      required this.description});
+      required this.description,
+      required this.date});
   final String type, accountId, currency, category, description;
   final String? transferAccountId;
   final int amountMinor;
+  final DateTime date;
 }
 
 class _TransactionDialog extends StatefulWidget {
@@ -2732,9 +2775,13 @@ class _TransactionDialogState extends State<_TransactionDialog> {
   String _type = 'expense';
   String? _accountId;
   String? _targetId;
+  late DateTime _date;
+  String? _error;
   @override
   void initState() {
     super.initState();
+    final now = DateTime.now();
+    _date = DateTime(now.year, now.month, now.day);
     _accountId = widget.accounts.first['id'] as String;
     _syncTarget();
   }
@@ -2825,6 +2872,23 @@ class _TransactionDialogState extends State<_TransactionDialog> {
                     decoration: InputDecoration(
                         labelText:
                             'Amount (${source?['currency_code'] ?? ''})')),
+                const SizedBox(height: 12),
+                InkWell(
+                    onTap: () async {
+                      final now = DateTime.now();
+                      final picked = await showDatePicker(
+                          context: context,
+                          initialDate: _date,
+                          firstDate: DateTime(2000),
+                          lastDate: DateTime(now.year, now.month, now.day));
+                      if (picked != null) setState(() => _date = picked);
+                    },
+                    child: InputDecorator(
+                        decoration: const InputDecoration(
+                            labelText: 'Date',
+                            suffixIcon:
+                                Icon(Icons.calendar_today_outlined, size: 18)),
+                        child: Text(DateFormat('d MMM yyyy').format(_date)))),
                 if (!transfer) ...[
                   const SizedBox(height: 12),
                   TextField(
@@ -2838,6 +2902,12 @@ class _TransactionDialogState extends State<_TransactionDialog> {
                     controller: _description,
                     decoration: const InputDecoration(
                         labelText: 'Description (optional)')),
+                if (_error != null) ...[
+                  const SizedBox(height: 12),
+                  Text(_error!,
+                      style:
+                          TextStyle(color: Theme.of(context).colorScheme.error)),
+                ],
               ]))),
       actions: [
         TextButton(
@@ -2846,11 +2916,21 @@ class _TransactionDialogState extends State<_TransactionDialog> {
         FilledButton(
             onPressed: () {
               final amount = double.tryParse(_amount.text.trim());
-              if (source == null ||
-                  amount == null ||
-                  amount <= 0 ||
-                  (transfer && _targetId == null) ||
-                  (!transfer && _category.text.trim().isEmpty)) return;
+              String? problem;
+              if (source == null) {
+                problem = 'Choose an account.';
+              } else if (amount == null || amount <= 0) {
+                problem = 'Enter an amount greater than zero.';
+              } else if (transfer && _targetId == null) {
+                problem = 'Choose the account to transfer to.';
+              } else if (!transfer && _category.text.trim().isEmpty) {
+                problem = 'Enter a category, for example Groceries.';
+              }
+              if (problem != null) {
+                setState(() => _error = problem);
+                return;
+              }
+              if (source == null || amount == null) return;
               Navigator.pop(
                   context,
                   _TransactionInput(
@@ -2860,7 +2940,8 @@ class _TransactionDialogState extends State<_TransactionDialog> {
                       amountMinor: (amount * 100).round(),
                       currency: source['currency_code'] as String,
                       category: transfer ? 'Transfer' : _category.text.trim(),
-                      description: _description.text.trim()));
+                      description: _description.text.trim(),
+                      date: _date));
             },
             child: const Text('Save transaction'))
       ],
