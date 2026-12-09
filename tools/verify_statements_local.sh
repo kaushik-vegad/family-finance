@@ -2,7 +2,8 @@
 # Verifies the credit-card statements migrations on a THROWAWAY local PostgreSQL.
 # No Docker, no Supabase, no hosted project: it starts a temporary database in
 # a temp folder, applies every migration in supabase/migrations, runs
-# verify_credit_card_statements.sql, then deletes everything.
+# verify_credit_card_statements.sql and verify_recurring_transactions.sql,
+# then deletes everything.
 #
 # Usage (from the repository root, as a normal user, not root):
 #   bash tools/verify_statements_local.sh
@@ -61,12 +62,19 @@ for f in $(ls "$ROOT"/supabase/migrations/*.sql | sort); do
   run -d ff -f "$f" >/dev/null
 done
 
-echo "Running statement checks..."
-OUT="$(run -d ff -f "$ROOT/verify_credit_card_statements.sql" 2>&1)" || {
-  echo "$OUT" | grep -E "NOTICE|ERROR|FAIL|CONTEXT" | sed 's/^psql:[^ ]* //' | cut -c1-200
-  echo "VERIFICATION FAILED" >&2
-  exit 1
+run_checks() {  # file, label, final marker
+  echo "Running $2..."
+  OUT="$(run -d ff -f "$ROOT/$1" 2>&1)" || {
+    echo "$OUT" | grep -E "NOTICE|ERROR|FAIL|CONTEXT" | sed 's/^psql:[^ ]* //' | cut -c1-200
+    echo "VERIFICATION FAILED ($1)" >&2
+    exit 1
+  }
+  echo "$OUT" | grep -E "PASS|PASSED" | sed 's/^psql:[^ ]* //' | cut -c1-120
+  echo "$OUT" | grep -q "$3" || { echo "VERIFICATION INCOMPLETE ($1)" >&2; exit 1; }
 }
-echo "$OUT" | grep -E "PASS|PASSED" | sed 's/^psql:[^ ]* //' | cut -c1-120
-echo "$OUT" | grep -q "ALL CREDIT CARD STATEMENT CHECKS PASSED" || { echo "VERIFICATION INCOMPLETE" >&2; exit 1; }
+
+run_checks verify_credit_card_statements.sql "statement checks" "ALL CREDIT CARD STATEMENT CHECKS PASSED"
+if [ -f "$ROOT/verify_recurring_transactions.sql" ]; then
+  run_checks verify_recurring_transactions.sql "recurring transaction checks" "ALL RECURRING TRANSACTION CHECKS PASSED"
+fi
 echo "OK: all checks passed (throwaway database removed)."
