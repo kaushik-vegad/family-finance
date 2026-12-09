@@ -97,7 +97,7 @@ class CreditCardStatementService {
       final rows = await _client
           .from('transactions')
           .select(
-              'id, transaction_type, account_id, transfer_account_id, amount_minor, transaction_date')
+              'id, transaction_type, account_id, transfer_account_id, amount_minor, transaction_date, category_name, description')
           .or('account_id.eq.$accountId,transfer_account_id.eq.$accountId')
           .order('transaction_date', ascending: true)
           .order('id', ascending: true)
@@ -126,6 +126,40 @@ class CreditCardStatementService {
       periodStart: periodStart,
       periodEnd: periodEnd,
     );
+  }
+
+  /// Brings an unpaid statement's total in line with the recorded
+  /// transactions. Returns the new total when it changed, otherwise null.
+  /// Fully paid statements are left alone, and a total is never set below what
+  /// has already been paid (the database would refuse it).
+  Future<int?> syncStatementFromTransactions({
+    required CreditCardStatement statement,
+    required List<CardLedgerEntry> ledger,
+    required int openingBalanceMinor,
+  }) async {
+    if (statement.status == StatementStatus.paid) return null;
+    final figures = computeStatementFigures(
+      openingBalanceMinor: openingBalanceMinor,
+      entries: ledger,
+      cardAccountId: statement.accountId,
+      periodStart: statement.periodStart,
+      periodEnd: statement.periodEnd,
+    );
+    final newTotal = figures.totalDueMinor;
+    if (newTotal == statement.totalMinor) return null;
+    if (newTotal < statement.paidMinor) return null;
+
+    var minimum = statement.minimumDueMinor;
+    if (minimum == estimateMinimumDueMinor(statement.totalMinor)) {
+      minimum = estimateMinimumDueMinor(newTotal);
+    }
+    if (minimum > newTotal) minimum = newTotal;
+
+    await _client.from('credit_card_statements').update({
+      'total_amount_minor': newTotal,
+      'minimum_due_minor': minimum,
+    }).eq('id', statement.id);
+    return newTotal;
   }
 
   Future<void> createStatement({

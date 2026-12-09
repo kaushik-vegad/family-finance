@@ -22,6 +22,8 @@ class CardLedgerEntry {
     required this.transferAccountId,
     required this.amountMinor,
     required this.date,
+    this.category,
+    this.description,
   });
 
   factory CardLedgerEntry.fromJson(Map<String, dynamic> json) {
@@ -34,6 +36,8 @@ class CardLedgerEntry {
       amountMinor: amount is num ? amount.toInt() : 0,
       date: _dateOnly(DateTime.parse(
           dateText.length >= 10 ? dateText.substring(0, 10) : dateText)),
+      category: json['category_name']?.toString(),
+      description: json['description']?.toString(),
     );
   }
 
