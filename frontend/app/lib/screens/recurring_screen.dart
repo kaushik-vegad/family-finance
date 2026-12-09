@@ -879,6 +879,9 @@ class _RecurringFormDialogState extends State<RecurringFormDialog> {
                     child: TextField(
                       controller: _interval,
                       keyboardType: TextInputType.number,
+                      onTap: () => _interval.selection = TextSelection(
+                          baseOffset: 0, extentOffset: _interval.text.length),
+                      onChanged: (_) => setState(() {}),
                       decoration: const InputDecoration(labelText: 'Every'),
                     ),
                   ),
@@ -912,6 +915,15 @@ class _RecurringFormDialogState extends State<RecurringFormDialog> {
                   ),
                   child: Text(_end == null ? 'No end date' : _date(_end!)),
                 ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                '${scheduleDescription(frequency: _frequency, intervalCount: int.tryParse(_interval.text.trim()) ?? 1, startDate: _start)}'
+                '${_editing ? '' : ', starting ${_date(_start)}'}',
+                style: TextStyle(
+                    color: Colors.grey.shade800,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700),
               ),
               const SizedBox(height: 8),
               SwitchListTile(

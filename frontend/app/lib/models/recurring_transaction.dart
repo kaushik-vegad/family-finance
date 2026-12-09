@@ -32,6 +32,26 @@ const _monthNames = [
   'July', 'August', 'September', 'October', 'November', 'December',
 ];
 
+/// "Every month on the 5th", "Every 2 weeks", "Every year on 5 March".
+String scheduleDescription({
+  required String frequency,
+  required int intervalCount,
+  required DateTime startDate,
+}) {
+  final every = intervalCount <= 1 ? 'Every' : 'Every $intervalCount';
+  if (frequency == 'weekly') {
+    return intervalCount <= 1 ? 'Every week' : '$every weeks';
+  }
+  if (frequency == 'yearly') {
+    final yearOn = '${startDate.day} ${_monthNames[startDate.month - 1]}';
+    return intervalCount <= 1
+        ? 'Every year on $yearOn'
+        : '$every years on $yearOn';
+  }
+  final monthOn = 'on the ${ordinal(startDate.day)}';
+  return intervalCount <= 1 ? 'Every month $monthOn' : '$every months $monthOn';
+}
+
 class RecurringTransaction {
   const RecurringTransaction({
     required this.id,
@@ -107,21 +127,11 @@ class RecurringTransaction {
   int daysUntilDue(DateTime today) =>
       nextDueDate.difference(_dateOnly(today)).inDays;
 
-  /// "Every month on the 5th", "Every 2 weeks", "Every year on 5 March".
-  String get scheduleLabel {
-    final every = intervalCount <= 1 ? 'Every' : 'Every $intervalCount';
-    if (frequency == 'weekly') {
-      return intervalCount <= 1 ? 'Every week' : '$every weeks';
-    }
-    if (frequency == 'yearly') {
-      final yearOn = '${startDate.day} ${_monthNames[startDate.month - 1]}';
-      return intervalCount <= 1
-          ? 'Every year on $yearOn'
-          : '$every years on $yearOn';
-    }
-    final monthOn = 'on the ${ordinal(startDate.day)}';
-    return intervalCount <= 1 ? 'Every month $monthOn' : '$every months $monthOn';
-  }
+  String get scheduleLabel => scheduleDescription(
+        frequency: frequency,
+        intervalCount: intervalCount,
+        startDate: startDate,
+      );
 
   /// "Due today", "Due tomorrow", "Due in 5 days", "Overdue by 3 days".
   String dueLabel(DateTime today) {
