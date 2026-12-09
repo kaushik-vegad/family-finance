@@ -142,4 +142,47 @@ void main() {
     expect(e.date, DateTime(2026, 12, 9));
     expect(e.amountMinor, 300000);
   });
+
+  group('statementEntries', () {
+    test('lists only card entries inside the period, newest first', () {
+      final result = statementEntries(
+        entries: ledger,
+        cardAccountId: card,
+        periodStart: DateTime(2026, 11, 1),
+        periodEnd: DateTime(2026, 11, 30),
+      );
+      expect(result.length, 4); // 5000, 3000, refund 500, payment 2000
+      expect(result.first.date, DateTime(2026, 11, 28));
+      expect(result.last.date, DateTime(2026, 11, 5));
+      expect(result.any((e) => e.accountId == bank && e.type == 'expense'),
+          isFalse);
+    });
+
+    test('includes both period bounds', () {
+      final result = statementEntries(
+        entries: [
+          entry('expense', card, null, 100, DateTime(2026, 11, 1)),
+          entry('expense', card, null, 200, DateTime(2026, 11, 30)),
+          entry('expense', card, null, 300, DateTime(2026, 12, 1)),
+        ],
+        cardAccountId: card,
+        periodStart: DateTime(2026, 11, 1),
+        periodEnd: DateTime(2026, 11, 30),
+      );
+      expect(result.map((e) => e.amountMinor), [200, 100]);
+    });
+
+    test('deltaFor signs purchases, credits and payments', () {
+      expect(entry('expense', card, null, 700, DateTime(2026, 11, 2))
+          .deltaFor(card), -700);
+      expect(entry('income', card, null, 700, DateTime(2026, 11, 2))
+          .deltaFor(card), 700);
+      expect(entry('transfer', bank, card, 700, DateTime(2026, 11, 2))
+          .deltaFor(card), 700);
+      expect(entry('transfer', card, bank, 700, DateTime(2026, 11, 2))
+          .deltaFor(card), -700);
+      expect(entry('expense', bank, null, 700, DateTime(2026, 11, 2))
+          .deltaFor(card), 0);
+    });
+  });
 }

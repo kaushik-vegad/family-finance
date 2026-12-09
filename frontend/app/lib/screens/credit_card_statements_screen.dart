@@ -147,27 +147,41 @@ class _CreditCardStatementsScreenState
       _error = null;
     });
     try {
-      final statements = await _service.loadStatements(_accountId);
+      var statements = await _service.loadStatements(_accountId);
       final unallocated = await _service.loadUnallocatedPayments(_accountId);
 
-      // "Since your last statement" summary. A failure here must not hide
-      // the statements themselves.
+      // The ledger is used to keep statements in step with the transactions
+      // and for the "since your last statement" summary. A failure here must
+      // not hide the statements themselves.
+      List<CardLedgerEntry>? ledger;
+      try {
+        ledger = await _service.loadCardLedger(_accountId);
+      } catch (_) {
+        ledger = null;
+      }
+
+      String? notice;
+      if (ledger != null && widget.canManageStatements) {
+        final result = await _keepStatementsCurrent(statements, ledger);
+        if (result.changed) {
+          statements = await _service.loadStatements(_accountId);
+        }
+        notice = result.notice;
+      }
+
       StatementFigures? cycle;
       DateTime? cycleStart;
-      if (statements.isNotEmpty) {
+      if (statements.isNotEmpty && ledger != null) {
         final last = statements.first.statementDate; // newest first
         cycleStart = DateTime(last.year, last.month, last.day + 1);
-        try {
-          final today = DateTime.now();
-          cycle = await _service.figuresFor(
-            accountId: _accountId,
-            openingBalanceMinor: _openingBalanceOf(widget.account),
-            periodStart: cycleStart,
-            periodEnd: DateTime(today.year, today.month, today.day),
-          );
-        } catch (_) {
-          cycle = null;
-        }
+        final today = DateTime.now();
+        cycle = computeStatementFigures(
+          openingBalanceMinor: _openingBalanceOf(widget.account),
+          entries: ledger,
+          cardAccountId: _accountId,
+          periodStart: cycleStart,
+          periodEnd: DateTime(today.year, today.month, today.day),
+        );
       }
       if (!mounted) return;
       setState(() {
@@ -177,6 +191,7 @@ class _CreditCardStatementsScreenState
         _cycleStart = cycleStart;
         _loading = false;
       });
+      if (notice != null) _toast(notice);
     } catch (error) {
       if (!mounted) return;
       setState(() {
@@ -184,6 +199,78 @@ class _CreditCardStatementsScreenState
         _loading = false;
       });
     }
+  }
+
+  /// Updates unpaid statements from the transactions, and creates the
+  /// statement for the most recently closed billing cycle when the card has a
+  /// closing day set and no statement covers that cycle yet. Never throws:
+  /// a problem here must not stop the screen from loading.
+  Future<({bool changed, String? notice})> _keepStatementsCurrent(
+    List<CreditCardStatement> statements,
+    List<CardLedgerEntry> ledger,
+  ) async {
+    var changed = false;
+    String? notice;
+    final opening = _openingBalanceOf(widget.account);
+
+    for (final statement in statements) {
+      try {
+        final updated = await _service.syncStatementFromTransactions(
+          statement: statement,
+          ledger: ledger,
+          openingBalanceMinor: opening,
+        );
+        if (updated != null) changed = true;
+      } catch (_) {
+        // Leave this statement as it is.
+      }
+    }
+
+    try {
+      final details = widget.account['credit_card_details'];
+      int? closingDay;
+      int? dueDay;
+      if (details is Map) {
+        closingDay = (details['statement_closing_day'] as num?)?.toInt();
+        dueDay = (details['payment_due_day'] as num?)?.toInt();
+      }
+      if (closingDay != null && dueDay != null) {
+        final suggestion =
+            suggestStatementDates(DateTime.now(), closingDay, dueDay);
+        final covered = statements.any((s) =>
+            !s.periodEnd.isBefore(suggestion.periodEnd) ||
+            !s.statementDate.isBefore(suggestion.statementDate));
+        if (!covered) {
+          final figures = computeStatementFigures(
+            openingBalanceMinor: opening,
+            entries: ledger,
+            cardAccountId: _accountId,
+            periodStart: suggestion.periodStart,
+            periodEnd: suggestion.periodEnd,
+          );
+          if (figures.entryCount > 0 || figures.totalDueMinor > 0) {
+            await _service.createStatement(
+              accountId: _accountId,
+              householdId: widget.householdId,
+              periodStart: suggestion.periodStart,
+              periodEnd: suggestion.periodEnd,
+              statementDate: suggestion.statementDate,
+              dueDate: suggestion.dueDate,
+              totalMinor: figures.totalDueMinor,
+              minimumDueMinor: estimateMinimumDueMinor(figures.totalDueMinor),
+              notes: null,
+            );
+            changed = true;
+            notice = 'Statement for ${_formatDate(suggestion.periodStart)} – '
+                '${_formatDate(suggestion.periodEnd)} was created from your '
+                'transactions.';
+          }
+        }
+      }
+    } catch (_) {
+      // Another statement may already exist for that date; ignore.
+    }
+    return (changed: changed, notice: notice);
   }
 
   void _toast(String message) {
@@ -552,6 +639,9 @@ class _StatementDetailScreenState extends State<StatementDetailScreen> {
 
   CreditCardStatement? _statement;
   List<StatementPayment> _payments = [];
+  List<CardLedgerEntry> _entries = [];
+  StatementFigures? _figures;
+  String? _syncNotice;
   bool _loading = true;
   bool _busy = false;
   String? _error;
@@ -571,16 +661,66 @@ class _StatementDetailScreenState extends State<StatementDetailScreen> {
       _error = null;
     });
     try {
-      final statements = await _service.loadStatements(_accountId);
-      final match = statements.where((s) => s.id == widget.statementId);
+      var statements = await _service.loadStatements(_accountId);
+      var match = statements.where((s) => s.id == widget.statementId);
       if (match.isEmpty) {
         throw StateError('This statement no longer exists.');
       }
+
+      // Transactions for this statement's period. If they cannot be loaded
+      // the statement is still shown as stored.
+      List<CardLedgerEntry> ledger = const [];
+      try {
+        ledger = await _service.loadCardLedger(_accountId);
+      } catch (_) {
+        ledger = const [];
+      }
+
+      String? notice;
+      if (ledger.isNotEmpty && widget.canManageStatements) {
+        final before = match.first.totalMinor;
+        try {
+          final updated = await _service.syncStatementFromTransactions(
+            statement: match.first,
+            ledger: ledger,
+            openingBalanceMinor: _openingBalanceOf(widget.account),
+          );
+          if (updated != null) {
+            statements = await _service.loadStatements(_accountId);
+            match = statements.where((s) => s.id == widget.statementId);
+            notice = 'Total updated from your transactions: '
+                '${_formatMoney(before, match.first.currencyCode)} → '
+                '${_formatMoney(updated, match.first.currencyCode)}.';
+          }
+        } catch (_) {
+          // Keep the stored total.
+        }
+      }
+
+      final statement = match.first;
       final payments = await _service.loadPayments(widget.statementId);
+      final entries = statementEntries(
+        entries: ledger,
+        cardAccountId: _accountId,
+        periodStart: statement.periodStart,
+        periodEnd: statement.periodEnd,
+      );
+      final figures = ledger.isEmpty
+          ? null
+          : computeStatementFigures(
+              openingBalanceMinor: _openingBalanceOf(widget.account),
+              entries: ledger,
+              cardAccountId: _accountId,
+              periodStart: statement.periodStart,
+              periodEnd: statement.periodEnd,
+            );
       if (!mounted) return;
       setState(() {
-        _statement = match.first;
+        _statement = statement;
         _payments = payments;
+        _entries = entries;
+        _figures = figures;
+        _syncNotice = notice;
         _loading = false;
       });
     } catch (error) {
@@ -929,6 +1069,16 @@ class _StatementDetailScreenState extends State<StatementDetailScreen> {
                 ),
               ),
             ),
+            if (_syncNotice != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Text(_syncNotice!,
+                    style: TextStyle(
+                        color: Colors.blueGrey.shade700,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600)),
+              ),
+            _buildTransactionsCard(statement, currency),
             const SizedBox(height: 8),
             Row(
               children: [
@@ -962,6 +1112,104 @@ class _StatementDetailScreenState extends State<StatementDetailScreen> {
               for (final payment in _payments) _buildPaymentTile(payment, currency),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _buildTransactionsCard(CreditCardStatement statement, String currency) {
+    final figures = _figures;
+    final cardId = _accountId;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('Transactions in this statement',
+                style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+            const SizedBox(height: 4),
+            Text(
+              'Taken from your recorded transactions. The total updates by '
+              'itself when you add or change them.',
+              style: TextStyle(color: Colors.grey.shade700, fontSize: 12),
+            ),
+            if (figures != null) ...[
+              const SizedBox(height: 10),
+              _MetricRow('Previous balance',
+                  _formatMoney(figures.previousOwedMinor < 0 ? 0 : figures.previousOwedMinor, currency)),
+              _MetricRow('Purchases', _formatMoney(figures.purchasesMinor, currency)),
+              _MetricRow('Refunds and credits',
+                  _formatMoney(figures.creditsMinor, currency)),
+              _MetricRow('Payments received',
+                  _formatMoney(figures.paymentsMinor, currency)),
+            ],
+            const Divider(height: 20),
+            if (_entries.isEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Text(
+                  'No transactions on this card between '
+                  '${_formatDate(statement.periodStart)} and '
+                  '${_formatDate(statement.periodEnd)}.',
+                  style: TextStyle(color: Colors.grey.shade700),
+                ),
+              )
+            else
+              for (final entry in _entries)
+                _buildEntryRow(entry, cardId, currency),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildEntryRow(CardLedgerEntry entry, String cardId, String currency) {
+    final delta = entry.deltaFor(cardId);
+    final isCharge = delta < 0;
+    final isTransfer = entry.type == 'transfer';
+    final title = isTransfer
+        ? (delta > 0 ? 'Payment received' : 'Transfer out')
+        : ((entry.category != null && entry.category!.isNotEmpty)
+            ? entry.category!
+            : (isCharge ? 'Purchase' : 'Refund / credit'));
+    final detail = <String>[
+      _formatDate(entry.date),
+      if (entry.description != null && entry.description!.isNotEmpty)
+        entry.description!,
+    ].join(' · ');
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Row(
+        children: [
+          Icon(
+            isTransfer
+                ? Icons.swap_horiz_rounded
+                : (isCharge
+                    ? Icons.shopping_bag_outlined
+                    : Icons.south_west_rounded),
+            size: 20,
+            color: isCharge ? Colors.red.shade400 : const Color(0xFF159C67),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title, style: const TextStyle(fontWeight: FontWeight.w700)),
+                Text(detail,
+                    style:
+                        TextStyle(color: Colors.grey.shade700, fontSize: 12)),
+              ],
+            ),
+          ),
+          Text(
+            '${isCharge ? '' : '−'}${_formatMoney(delta.abs(), currency)}',
+            style: TextStyle(
+              fontWeight: FontWeight.w700,
+              color: isCharge ? Colors.red.shade400 : const Color(0xFF159C67),
+            ),
+          ),
+        ],
       ),
     );
   }
