@@ -1,7 +1,7 @@
-/// Credit-card figures derived from the account balance (minor units).
-///
-/// The balance is negative while money is owed and positive when the card is
-/// overpaid (a credit balance). Plain comparisons only: no bit shifts.
+// Credit-card figures derived from the account balance (minor units).
+//
+// The balance is negative while money is owed and positive when the card is
+// overpaid (a credit balance). Plain comparisons only: no bit shifts.
 
 /// What is currently owed: max(0, -balance).
 int creditCardOutstandingMinor(int balanceMinor) {
