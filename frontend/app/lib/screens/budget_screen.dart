@@ -2,6 +2,8 @@ import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../models/budget_insights.dart';
+
 /// Monthly category budgets for one household.
 ///
 /// Actual spending is calculated from expense transactions visible to the
@@ -47,6 +49,8 @@ class _BudgetScreenState extends State<BudgetScreen> {
   List<Map<String, dynamic>> _budgets = [];
   List<Map<String, dynamic>> _expenseTransactions = [];
   Set<String> _reversedTransactionIds = <String>{};
+  List<Map<String, dynamic>> _historyTransactions = [];
+  bool _copying = false;
 
   bool get _canEdit => widget.role != 'viewer';
   bool get _canDeleteFamilyPlans =>
@@ -153,10 +157,27 @@ class _BudgetScreenState extends State<BudgetScreen> {
           .whereType<String>()
           .toSet();
 
+      // The three months before the selected one, for per-category averages.
+      final historyStart = DateFormat('yyyy-MM-dd')
+          .format(DateTime(_month.year, _month.month - 3));
+      final historyEnd =
+          DateFormat('yyyy-MM-dd').format(DateTime(_month.year, _month.month, 0));
+      final historyRows = await _client
+          .from('transactions')
+          .select(
+            'id, amount_minor, currency_code, category_name, '
+            'transaction_date, reversal_of_id',
+          )
+          .eq('household_id', transactionWorkspaceId)
+          .eq('transaction_type', 'expense')
+          .gte('transaction_date', historyStart)
+          .lte('transaction_date', historyEnd);
+
       if (!mounted) return;
       setState(() {
         _budgets = List<Map<String, dynamic>>.from(budgetRows);
         _expenseTransactions = List<Map<String, dynamic>>.from(expenseRows);
+        _historyTransactions = List<Map<String, dynamic>>.from(historyRows);
         _reversedTransactionIds = reversedIds;
         _loading = false;
       });
@@ -205,6 +226,27 @@ class _BudgetScreenState extends State<BudgetScreen> {
     }
 
     return totals;
+  }
+
+  /// Average monthly spend per category over the previous three months.
+  Map<String, int> get _averages {
+    final rows = <BudgetSpendRow>[];
+    for (final row in _historyTransactions) {
+      if (row['currency_code']?.toString() != _currency ||
+          row['reversal_of_id'] != null ||
+          _reversedTransactionIds.contains(row['id']?.toString())) {
+        continue;
+      }
+      final date = row['transaction_date']?.toString() ?? '';
+      if (date.length < 7) continue;
+      final raw = row['category_name']?.toString().trim() ?? '';
+      rows.add(BudgetSpendRow(
+        category: raw.isEmpty ? 'Uncategorised' : raw,
+        amountMinor: (row['amount_minor'] as num?)?.toInt() ?? 0,
+        monthKey: date.substring(0, 7),
+      ));
+    }
+    return averageMonthlySpend(rows);
   }
 
   int get _totalBudgeted => _currencyBudgets.fold<int>(
@@ -336,6 +378,72 @@ class _BudgetScreenState extends State<BudgetScreen> {
       }
     } catch (error) {
       _showMessage('Could not save budget: $error');
+    }
+  }
+
+  /// Copies last month's budgets (same plan scope and currency) into the
+  /// selected month. Categories that already have a budget are left alone.
+  Future<void> _copyLastMonth() async {
+    if (!_canEdit || _copying) return;
+    final userId = _client.auth.currentUser?.id;
+    if (userId == null) return;
+
+    setState(() => _copying = true);
+    try {
+      final previous = DateFormat('yyyy-MM-dd')
+          .format(DateTime(_month.year, _month.month - 1));
+      final rows = await _client
+          .from('budgets')
+          .select(
+              'category_name, currency_code, limit_minor, plan_scope, owner_user_id')
+          .eq('household_id', widget.householdId)
+          .eq('month_start', previous);
+
+      final existing = _currencyBudgets
+          .map((row) => _normaliseCategory(row['category_name'].toString()))
+          .toSet();
+
+      final toInsert = <Map<String, dynamic>>[];
+      for (final row in rows) {
+        final scope = row['plan_scope']?.toString() ?? 'family';
+        if (row['currency_code']?.toString() != _currency ||
+            scope != _planScope) {
+          continue;
+        }
+        // Only copy personal plans that belong to the signed-in user.
+        if (scope == 'personal' && row['owner_user_id']?.toString() != userId) {
+          continue;
+        }
+        final category = row['category_name'].toString();
+        if (existing.contains(_normaliseCategory(category))) continue;
+        toInsert.add({
+          'household_id': widget.householdId,
+          'category_name': category,
+          'currency_code': _currency,
+          'limit_minor': row['limit_minor'],
+          'month_start': _monthStart,
+          'created_by': userId,
+          'plan_scope': scope,
+          'owner_user_id': scope == 'personal' ? userId : null,
+        });
+      }
+
+      if (toInsert.isEmpty) {
+        _showMessage(rows.isEmpty
+            ? 'Last month has no budgets to copy.'
+            : 'Nothing new to copy. All of last month\'s categories already have budgets.');
+      } else {
+        await _client.from('budgets').insert(toInsert);
+        await _loadBudgetData();
+        _showMessage(
+            'Copied ${toInsert.length} ${toInsert.length == 1 ? 'budget' : 'budgets'} from last month.');
+      }
+    } on PostgrestException catch (error) {
+      _showMessage('Could not copy budgets: ${error.message}');
+    } catch (error) {
+      _showMessage('Could not copy budgets: $error');
+    } finally {
+      if (mounted) setState(() => _copying = false);
     }
   }
 
@@ -474,8 +582,16 @@ class _BudgetScreenState extends State<BudgetScreen> {
     final spent = _spentFor(category);
     final ratio = limit <= 0 ? 0.0 : spent / limit;
     final percentage = ratio * 100;
-    final isOver = ratio >= 1;
-    final isNear = ratio >= 0.8 && !isOver;
+    final level = budgetAlertLevel(spent: spent, limit: limit);
+    final isOver = level == BudgetAlertLevel.over;
+    final isNear = level == BudgetAlertLevel.near;
+    final pace = budgetPace(
+      month: _month,
+      today: DateTime.now(),
+      spent: spent,
+      limit: limit,
+    );
+    final average = _averages[_normaliseCategory(category)];
     final color = isOver
         ? _expenseColor
         : isNear
@@ -566,6 +682,34 @@ class _BudgetScreenState extends State<BudgetScreen> {
               '${percentage.toStringAsFixed(1)}% used',
               style: TextStyle(color: Colors.grey.shade600, fontSize: 11),
             ),
+            if (pace != null && !isOver) ...[
+              const SizedBox(height: 6),
+              Text(
+                '${pace.daysLeft} ${pace.daysLeft == 1 ? 'day' : 'days'} left · '
+                'you can spend ${_money(pace.dailyAllowance)} a day',
+                style: TextStyle(color: Colors.grey.shade700, fontSize: 11),
+              ),
+              if (pace.willOverspend)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text(
+                    'At this pace you will spend about ${_money(pace.projected)} '
+                    'this month, ${_money(pace.projected - limit)} over the limit.',
+                    style: TextStyle(
+                        color: _warningColor,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700),
+                  ),
+                ),
+            ],
+            if (average != null && average > 0) ...[
+              const SizedBox(height: 4),
+              Text(
+                'Last 3 months average: ${_money(average)}'
+                '${limit < average ? ' (your limit is lower)' : ''}',
+                style: TextStyle(color: Colors.grey.shade600, fontSize: 11),
+              ),
+            ],
           ],
         ),
       ),
@@ -614,41 +758,65 @@ class _BudgetScreenState extends State<BudgetScreen> {
   }
 
   Widget _alertSummary() {
-    final over = _currencyBudgets.where((row) {
+    final over = <String>[];
+    final near = <String>[];
+    final pacing = <String>[];
+    final today = DateTime.now();
+
+    for (final row in _currencyBudgets) {
+      final category = row['category_name'].toString();
       final limit = (row['limit_minor'] as num?)?.toInt() ?? 0;
-      return limit > 0 && _spentFor(row['category_name'].toString()) >= limit;
-    }).length;
-    final near = _currencyBudgets.where((row) {
-      final limit = (row['limit_minor'] as num?)?.toInt() ?? 0;
-      final spent = _spentFor(row['category_name'].toString());
-      return limit > 0 && spent >= limit * 0.8 && spent < limit;
-    }).length;
+      final spent = _spentFor(category);
+      switch (budgetAlertLevel(spent: spent, limit: limit)) {
+        case BudgetAlertLevel.over:
+          over.add(category);
+        case BudgetAlertLevel.near:
+          near.add(category);
+        case BudgetAlertLevel.onTrack:
+          final pace = budgetPace(
+              month: _month, today: today, spent: spent, limit: limit);
+          if (pace != null && pace.willOverspend) pacing.add(category);
+      }
+    }
 
-    if (over == 0 && near == 0) return const SizedBox.shrink();
+    if (over.isEmpty && near.isEmpty && pacing.isEmpty) {
+      return const SizedBox.shrink();
+    }
 
-    final isOver = over > 0;
-    final color = isOver ? _expenseColor : _warningColor;
-    final message = [
-      if (over > 0)
-        '$over ${over == 1 ? 'category is' : 'categories are'} over budget',
-      if (near > 0)
-        '$near ${near == 1 ? 'category is nearing its limit' : 'categories are nearing their limits'}',
-    ].join(' · ');
+    final color = over.isNotEmpty ? _expenseColor : _warningColor;
+    final lines = <String>[
+      if (over.isNotEmpty) 'Over budget: ${over.join(', ')}',
+      if (near.isNotEmpty) 'Above 80% of the limit: ${near.join(', ')}',
+      if (pacing.isNotEmpty) 'On pace to go over: ${pacing.join(', ')}',
+    ];
 
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Row(
-          children: [
-            Icon(Icons.notifications_active_outlined, color: color),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text(
-                message,
-                style: TextStyle(color: color, fontWeight: FontWeight.w700),
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 14),
+      child: Card(
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(Icons.notifications_active_outlined, color: color),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: lines
+                      .map((line) => Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 1),
+                            child: Text(
+                              line,
+                              style: TextStyle(
+                                  color: color, fontWeight: FontWeight.w700),
+                            ),
+                          ))
+                      .toList(),
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -690,10 +858,24 @@ class _BudgetScreenState extends State<BudgetScreen> {
                     ),
                   ),
                   if (_canEdit)
-                    FilledButton.icon(
-                      onPressed: _loading ? null : () => _showBudgetDialog(),
-                      icon: const Icon(Icons.add, size: 18),
-                      label: const Text('Add budget'),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        OutlinedButton.icon(
+                          onPressed:
+                              _loading || _copying ? null : _copyLastMonth,
+                          icon: const Icon(Icons.content_copy_outlined,
+                              size: 18),
+                          label: const Text('Copy last month'),
+                        ),
+                        FilledButton.icon(
+                          onPressed:
+                              _loading ? null : () => _showBudgetDialog(),
+                          icon: const Icon(Icons.add, size: 18),
+                          label: const Text('Add budget'),
+                        ),
+                      ],
                     ),
                 ],
               ),
