@@ -147,6 +147,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
               'id, household_id, name, account_type, visibility, owner_user_id, currency_code, opening_balance_minor, current_balance_minor, institution_name, last_four')
           .eq('household_id', household['id'])
           .order('name');
+      final creditCardRows = await _client
+          .from('credit_card_details')
+          .select(
+              'id, account_id, household_id, credit_limit_minor, statement_closing_day, payment_due_day, created_at, updated_at')
+          .eq('household_id', household['id']);
+      final creditCardDetailsByAccount = <String, Map<String, dynamic>>{
+        for (final row in creditCardRows)
+          row['account_id'].toString(): Map<String, dynamic>.from(row),
+      };
       final transactionRows = await _client
           .from('transactions')
           .select(
@@ -176,7 +185,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
       if (!mounted) return;
       setState(() {
         _role = membership['role'] as String?;
-        _accounts = List<Map<String, dynamic>>.from(accountRows);
+        _accounts = List<Map<String, dynamic>>.from(accountRows).map((account) {
+          return {
+            ...account,
+            'credit_card_details':
+                creditCardDetailsByAccount[account['id'].toString()],
+          };
+        }).toList();
         _transactions = List<Map<String, dynamic>>.from(transactionRows);
         _monthlyTransactions = List<Map<String, dynamic>>.from(monthlyRows);
         _reversedTransactionIds
@@ -289,22 +304,137 @@ class _DashboardScreenState extends State<DashboardScreen> {
     if (result == null) return;
     try {
       final user = _client.auth.currentUser!;
-      await _client.from('accounts').insert({
-        'household_id': _household!['id'],
-        'name': result.name,
-        'institution_name': result.institutionName,
-        'last_four': result.lastFour,
-        'account_type': result.type,
-        'visibility': result.visibility,
-        'owner_user_id': result.visibility == 'personal' ? user.id : null,
-        'currency_code': result.currency,
-        'opening_balance_minor': result.openingBalanceMinor,
-      });
+      final createdAccount = await _client
+          .from('accounts')
+          .insert({
+            'household_id': _household!['id'],
+            'name': result.name,
+            'institution_name': result.institutionName,
+            'last_four': result.lastFour,
+            'account_type': result.type,
+            'visibility': result.visibility,
+            'owner_user_id': result.visibility == 'personal' ? user.id : null,
+            'currency_code': result.currency,
+            'opening_balance_minor': result.openingBalanceMinor,
+          })
+          .select('id')
+          .single();
+
+      if (result.type == 'credit_card') {
+        try {
+          await _client.from('credit_card_details').insert({
+            'account_id': createdAccount['id'],
+            'household_id': _household!['id'],
+            'credit_limit_minor': result.creditLimitMinor!,
+            'statement_closing_day': result.statementClosingDay!,
+            'payment_due_day': result.paymentDueDay!,
+          });
+        } catch (error) {
+          await _refresh();
+          _show(
+            'Credit card account created, but its settings could not be saved. '
+            'Use Configure card on the account to finish setup. $error',
+          );
+          return;
+        }
+      }
       await _refresh();
     } on PostgrestException catch (error) {
       _show(error.message);
     } catch (error) {
       _show('Could not add account: $error');
+    }
+  }
+
+  bool get _canManageCreditCardDetails {
+    final isPersonalWorkspace = _household?['workspace_type'] == 'personal';
+    return isPersonalWorkspace
+        ? _role == 'owner'
+        : (_role == 'owner' || _role == 'admin');
+  }
+
+  bool _canEditAccount(Map<String, dynamic> account) {
+    final isPersonalWorkspace = _household?['workspace_type'] == 'personal';
+    if (isPersonalWorkspace) {
+      return _role == 'owner' && account['visibility'] == 'personal';
+    }
+    return (_role == 'owner' || _role == 'admin') &&
+        account['visibility'] == 'shared';
+  }
+
+  Future<void> _editAccount(Map<String, dynamic> account) async {
+    if (!_canEditAccount(account)) {
+      _show('You do not have permission to edit this account.');
+      return;
+    }
+
+    final result = await showDialog<_EditAccountInput>(
+      context: context,
+      builder: (_) => _EditAccountDialog(account: account),
+    );
+    if (result == null) return;
+
+    try {
+      await _client.rpc('update_account_details', params: {
+        'p_account_id': account['id'],
+        'p_name': result.name,
+        'p_institution_name': result.institutionName,
+        'p_last_four': result.lastFour,
+        'p_opening_balance_minor': result.openingBalanceMinor,
+      });
+      await _refresh();
+      _show('Account updated. The change was recorded in the audit history.');
+    } on PostgrestException catch (error) {
+      _show('Could not update account: ${error.message}');
+    } catch (error) {
+      _show('Could not update account: $error');
+    }
+  }
+
+  Future<void> _manageCreditCardDetails(Map<String, dynamic> account) async {
+    if (!_canManageCreditCardDetails) {
+      _show(
+          'Only the Personal Workspace owner or Family Workspace owners/admins can manage credit-card settings.');
+      return;
+    }
+
+    final existing = account['credit_card_details'] is Map
+        ? Map<String, dynamic>.from(account['credit_card_details'] as Map)
+        : null;
+    final result = await showDialog<_CreditCardSettingsInput>(
+      context: context,
+      builder: (_) => _CreditCardSettingsDialog(existing: existing),
+    );
+    if (result == null) return;
+
+    try {
+      final accountId = account['id'].toString();
+      final householdId = _household!['id'].toString();
+      final values = {
+        'credit_limit_minor': result.creditLimitMinor,
+        'statement_closing_day': result.statementClosingDay,
+        'payment_due_day': result.paymentDueDay,
+      };
+
+      if (existing == null) {
+        await _client.from('credit_card_details').insert({
+          'account_id': accountId,
+          'household_id': householdId,
+          ...values,
+        });
+      } else {
+        await _client
+            .from('credit_card_details')
+            .update(values)
+            .eq('account_id', accountId)
+            .eq('household_id', householdId);
+      }
+      await _refresh();
+      _show('Credit-card settings saved.');
+    } on PostgrestException catch (error) {
+      _show('Could not save credit-card settings: ${error.message}');
+    } catch (error) {
+      _show('Could not save credit-card settings: $error');
     }
   }
 
@@ -1504,7 +1634,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       physics: const NeverScrollableScrollPhysics(),
       mainAxisSpacing: 12,
       crossAxisSpacing: 12,
-      childAspectRatio: isWide ? 2.15 : 1.9,
+      childAspectRatio: isWide ? 1.30 : 1.15,
       children: visibleAccounts.map((account) {
         final currency = account['currency_code'] as String;
         final isShared = account['visibility'] == 'shared';
@@ -1518,6 +1648,54 @@ class _DashboardScreenState extends State<DashboardScreen> {
         final tint =
             isShared ? const Color(0xFF7B61A8) : const Color(0xFF246BFD);
 
+        final balanceValue = account['current_balance_minor'];
+        final balanceMinor = balanceValue is num
+            ? balanceValue.toInt()
+            : int.tryParse(balanceValue?.toString() ?? '') ?? 0;
+        final cardDetails = account['credit_card_details'] is Map
+            ? Map<String, dynamic>.from(account['credit_card_details'] as Map)
+            : null;
+        final creditLimitValue = cardDetails?['credit_limit_minor'];
+        final creditLimitMinor = creditLimitValue is num
+            ? creditLimitValue.toInt()
+            : int.tryParse(creditLimitValue?.toString() ?? '');
+        final isCreditCard = type == 'credit_card';
+        
+final outstandingMinor =
+    isCreditCard && balanceMinor < 0 ? -balanceMinor : 0;
+
+final availableMinor = isCreditCard && creditLimitMinor != null
+    ? (creditLimitMinor + balanceMinor > 0
+        ? creditLimitMinor + balanceMinor
+        : 0)
+    : null;
+
+final utilization = creditLimitMinor != null && creditLimitMinor > 0
+    ? outstandingMinor / creditLimitMinor
+    : null;
+
+ debugPrint('--- CLAMP TEST ---');
+debugPrint('Negative balance: ${-balanceMinor}');
+debugPrint('Shift upper limit: ${1 << 62}');
+debugPrint('Outstanding without clamp: ${balanceMinor < 0 ? -balanceMinor : 0}');
+debugPrint(
+  'Available without clamp: '
+  '${creditLimitMinor != null && creditLimitMinor + balanceMinor > 0 ? creditLimitMinor + balanceMinor : 0}',
+);    
+if (isCreditCard) {
+  debugPrint('--- CREDIT CARD DEBUG ---');
+  debugPrint('Account: ${account['name']}');
+  debugPrint('Account type: $type');
+  debugPrint('Balance minor: $balanceMinor');
+  debugPrint('Credit limit minor: $creditLimitMinor');
+  debugPrint('Outstanding minor: $outstandingMinor');
+  debugPrint('Available minor: $availableMinor');
+  debugPrint('Utilization: $utilization');
+  debugPrint('Card details: $cardDetails');
+}
+
+        final canManageCard = isCreditCard && _canManageCreditCardDetails;
+
         return Card(
           clipBehavior: Clip.antiAlias,
           shape: RoundedRectangleBorder(
@@ -1525,10 +1703,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
             side: const BorderSide(color: Color(0xFFE8ECF3)),
           ),
           child: Padding(
-            padding: const EdgeInsets.all(17),
+            padding: const EdgeInsets.all(16),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Row(
                   children: [
@@ -1570,35 +1747,36 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         ),
                       ),
                     ),
+                    if (_canEditAccount(account))
+                      IconButton(
+                        tooltip: 'Edit account',
+                        visualDensity: VisualDensity.compact,
+                        constraints: const BoxConstraints.tightFor(
+                          width: 32,
+                          height: 32,
+                        ),
+                        padding: EdgeInsets.zero,
+                        icon: const Icon(Icons.edit_outlined, size: 17),
+                        onPressed: () => _editAccount(account),
+                      ),
                   ],
                 ),
+                const SizedBox(height: 8),
                 if (accountDetails.isNotEmpty)
-                  Row(
-                    children: [
-                      Icon(Icons.account_balance_outlined,
-                          size: 15, color: Colors.grey.shade600),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: Text(
-                          accountDetails,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                              color: Colors.grey.shade600, fontSize: 12),
-                        ),
-                      ),
-                    ],
+                  Text(
+                    accountDetails,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: Colors.grey.shade600, fontSize: 12),
                   )
                 else
                   Text(
                     _accountTypeLabel(type),
                     style: TextStyle(color: Colors.grey.shade600, fontSize: 12),
                   ),
+                const SizedBox(height: 8),
                 Text(
-                  _money(
-                    (account['current_balance_minor'] as num?)?.toInt() ?? 0,
-                    currency,
-                  ),
+                  _money(balanceMinor, currency),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
@@ -1607,29 +1785,131 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     letterSpacing: -0.3,
                   ),
                 ),
-                Row(
-                  children: [
+                if (isCreditCard) ...[
+                  const SizedBox(height: 7),
+                  if (cardDetails == null || creditLimitMinor == null) ...[
                     Text(
-                      _accountTypeLabel(type),
+                      'Credit-card settings not configured',
+                      style: TextStyle(
+                          color: Colors.orange.shade800, fontSize: 11),
+                    ),
+                  ] else ...[
+                    _creditCardMetricRow(
+                      'Outstanding',
+                      _money(outstandingMinor, currency),
+                    ),
+                    _creditCardMetricRow(
+                      'Available credit',
+                      _money(availableMinor!, currency),
+                    ),
+                    _creditCardMetricRow(
+                      'Credit limit',
+                      _money(creditLimitMinor, currency),
+                    ),
+                    const SizedBox(height: 5),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(8),
+                            child: LinearProgressIndicator(
+                              value: utilization!.clamp(0.0, 1.0).toDouble(),
+                              minHeight: 7,
+                              backgroundColor: const Color(0xFFE9EDF3),
+                              color: utilization > 1
+                                  ? Colors.red
+                                  : utilization >= 0.8
+                                      ? Colors.orange
+                                      : const Color(0xFF159C67),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          '${(utilization * 100).toStringAsFixed(1)}%',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                            color: utilization > 1
+                                ? Colors.red
+                                : Colors.grey.shade700,
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (utilization > 1)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 3),
+                        child: Text(
+                          'Over credit limit',
+                          style: TextStyle(
+                              color: Colors.red.shade700,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                    Text(
+                      'Statement day ${cardDetails['statement_closing_day']} · Due day ${cardDetails['payment_due_day']}',
                       style:
                           TextStyle(color: Colors.grey.shade600, fontSize: 11),
                     ),
-                    const Spacer(),
-                    Text(
-                      currency,
-                      style: TextStyle(
-                        color: Colors.grey.shade600,
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
                   ],
-                ),
+                  const Spacer(),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: TextButton.icon(
+                      onPressed: canManageCard
+                          ? () => _manageCreditCardDetails(account)
+                          : null,
+                      icon: const Icon(Icons.tune, size: 16),
+                      label: Text(cardDetails == null
+                          ? 'Configure card'
+                          : 'Manage card'),
+                    ),
+                  ),
+                ] else ...[
+                  const Spacer(),
+                  Row(
+                    children: [
+                      Text(
+                        _accountTypeLabel(type),
+                        style: TextStyle(
+                            color: Colors.grey.shade600, fontSize: 11),
+                      ),
+                      const Spacer(),
+                      Text(
+                        currency,
+                        style: TextStyle(
+                          color: Colors.grey.shade600,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
               ],
             ),
           ),
         );
       }).toList(),
+    );
+  }
+
+  Widget _creditCardMetricRow(String label, String value) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 2),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(label,
+                style: TextStyle(color: Colors.grey.shade600, fontSize: 11)),
+          ),
+          Text(value,
+              style:
+                  const TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+        ],
+      ),
     );
   }
 
@@ -1812,11 +2092,15 @@ class _AccountInput {
     required this.openingBalanceMinor,
     required this.institutionName,
     required this.lastFour,
+    required this.creditLimitMinor,
+    required this.statementClosingDay,
+    required this.paymentDueDay,
   });
 
   final String name, type, visibility, currency;
   final int openingBalanceMinor;
   final String? institutionName, lastFour;
+  final int? creditLimitMinor, statementClosingDay, paymentDueDay;
 }
 
 class _AccountDialog extends StatefulWidget {
@@ -1833,8 +2117,11 @@ class _AccountDialogState extends State<_AccountDialog> {
   final _institution = TextEditingController();
   final _lastFour = TextEditingController();
   final _balance = TextEditingController(text: '0');
+  final _creditLimit = TextEditingController();
 
   String _type = 'bank';
+  int _statementClosingDay = 1;
+  int _paymentDueDay = 15;
   String _visibility = 'personal';
   String _currency = 'INR';
   String? _validationError;
@@ -1851,6 +2138,7 @@ class _AccountDialogState extends State<_AccountDialog> {
     _institution.dispose();
     _lastFour.dispose();
     _balance.dispose();
+    _creditLimit.dispose();
     super.dispose();
   }
 
@@ -1859,10 +2147,18 @@ class _AccountDialogState extends State<_AccountDialog> {
     final institution = _institution.text.trim();
     final lastFour = _lastFour.text.trim();
     final amount = double.tryParse(_balance.text.trim());
+    final creditLimit = double.tryParse(_creditLimit.text.trim());
 
     if (name.isEmpty || amount == null) {
       setState(() {
         _validationError = 'Enter an account name and valid opening balance.';
+      });
+      return;
+    }
+
+    if (_type == 'credit_card' && (creditLimit == null || creditLimit <= 0)) {
+      setState(() {
+        _validationError = 'Enter a valid credit limit greater than zero.';
       });
       return;
     }
@@ -1884,6 +2180,11 @@ class _AccountDialogState extends State<_AccountDialog> {
         openingBalanceMinor: (amount * 100).round(),
         institutionName: institution.isEmpty ? null : institution,
         lastFour: lastFour.isEmpty ? null : lastFour,
+        creditLimitMinor:
+            _type == 'credit_card' ? (creditLimit! * 100).round() : null,
+        statementClosingDay:
+            _type == 'credit_card' ? _statementClosingDay : null,
+        paymentDueDay: _type == 'credit_card' ? _paymentDueDay : null,
       ),
     );
   }
@@ -1954,6 +2255,60 @@ class _AccountDialogState extends State<_AccountDialog> {
                     setState(() => _type = value ?? 'bank');
                   },
                 ),
+                if (_type == 'credit_card') ...[
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: _creditLimit,
+                    keyboardType:
+                        const TextInputType.numberWithOptions(decimal: true),
+                    decoration: const InputDecoration(
+                      labelText: 'Credit limit',
+                      helperText: 'Enter the total approved card limit.',
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: DropdownButtonFormField<int>(
+                          value: _statementClosingDay,
+                          decoration: const InputDecoration(
+                            labelText: 'Statement closing day',
+                          ),
+                          items: List.generate(
+                            31,
+                            (index) => DropdownMenuItem(
+                              value: index + 1,
+                              child: Text('${index + 1}'),
+                            ),
+                          ),
+                          onChanged: (value) => setState(
+                            () => _statementClosingDay = value ?? 1,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: DropdownButtonFormField<int>(
+                          value: _paymentDueDay,
+                          decoration: const InputDecoration(
+                            labelText: 'Payment due day',
+                          ),
+                          items: List.generate(
+                            31,
+                            (index) => DropdownMenuItem(
+                              value: index + 1,
+                              child: Text('${index + 1}'),
+                            ),
+                          ),
+                          onChanged: (value) => setState(
+                            () => _paymentDueDay = value ?? 15,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
                 const SizedBox(height: 12),
                 DropdownButtonFormField<String>(
                   initialValue: _visibility,
@@ -2023,6 +2378,327 @@ class _AccountDialogState extends State<_AccountDialog> {
           FilledButton(
             onPressed: _saveAccount,
             child: const Text('Save account'),
+          ),
+        ],
+      );
+}
+
+class _EditAccountInput {
+  const _EditAccountInput({
+    required this.name,
+    required this.institutionName,
+    required this.lastFour,
+    required this.openingBalanceMinor,
+  });
+
+  final String name;
+  final String? institutionName;
+  final String? lastFour;
+  final int openingBalanceMinor;
+}
+
+class _EditAccountDialog extends StatefulWidget {
+  const _EditAccountDialog({required this.account});
+
+  final Map<String, dynamic> account;
+
+  @override
+  State<_EditAccountDialog> createState() => _EditAccountDialogState();
+}
+
+class _EditAccountDialogState extends State<_EditAccountDialog> {
+  late final TextEditingController _name;
+  late final TextEditingController _institution;
+  late final TextEditingController _lastFour;
+  late final TextEditingController _openingBalance;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    final account = widget.account;
+    final openingBalance =
+        (account['opening_balance_minor'] as num?)?.toInt() ?? 0;
+    _name = TextEditingController(text: account['name']?.toString() ?? '');
+    _institution = TextEditingController(
+      text: account['institution_name']?.toString() ?? '',
+    );
+    _lastFour = TextEditingController(
+      text: account['last_four']?.toString() ?? '',
+    );
+    _openingBalance = TextEditingController(
+      text: (openingBalance / 100).toStringAsFixed(2),
+    );
+  }
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _institution.dispose();
+    _lastFour.dispose();
+    _openingBalance.dispose();
+    super.dispose();
+  }
+
+  void _save() {
+    final name = _name.text.trim();
+    final institution = _institution.text.trim();
+    final lastFour = _lastFour.text.trim();
+    final openingBalance = double.tryParse(_openingBalance.text.trim());
+
+    if (name.isEmpty || name.length > 80 || openingBalance == null) {
+      setState(() => _error =
+          'Enter an account name (1–80 characters) and a valid opening balance.');
+      return;
+    }
+    if (institution.length > 100) {
+      setState(
+          () => _error = 'Institution name must be 100 characters or fewer.');
+      return;
+    }
+    if (lastFour.isNotEmpty && !RegExp(r'^[0-9]{4}$').hasMatch(lastFour)) {
+      setState(
+          () => _error = 'Last four digits must contain exactly 4 numbers.');
+      return;
+    }
+
+    Navigator.pop(
+      context,
+      _EditAccountInput(
+        name: name,
+        institutionName: institution.isEmpty ? null : institution,
+        lastFour: lastFour.isEmpty ? null : lastFour,
+        openingBalanceMinor: (openingBalance * 100).round(),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final account = widget.account;
+    final currency = account['currency_code']?.toString() ?? '';
+    final type = account['account_type']?.toString() ?? 'other';
+    return AlertDialog(
+      title: const Text('Edit account'),
+      content: SizedBox(
+        width: 440,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: _name,
+                maxLength: 80,
+                textCapitalization: TextCapitalization.words,
+                decoration:
+                    const InputDecoration(labelText: 'Account nickname'),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: _institution,
+                maxLength: 100,
+                textCapitalization: TextCapitalization.words,
+                decoration:
+                    const InputDecoration(labelText: 'Bank / institution name'),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: _lastFour,
+                keyboardType: TextInputType.number,
+                maxLength: 4,
+                decoration: const InputDecoration(
+                  labelText: 'Last 4 digits',
+                  helperText: 'Never enter the full account number.',
+                ),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: _openingBalance,
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                  signed: true,
+                ),
+                decoration: InputDecoration(
+                  labelText: 'Opening balance ($currency)',
+                  helperText: type == 'credit_card'
+                      ? 'Use a negative amount for an outstanding card balance.'
+                      : 'Changing this changes the calculated balance; transactions remain unchanged.',
+                ),
+              ),
+              const SizedBox(height: 8),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  'Account type: ${_accountTypeLabelForDialog(type)} · Currency: $currency',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ),
+              if (_error != null) ...[
+                const SizedBox(height: 12),
+                Text(_error!,
+                    style:
+                        TextStyle(color: Theme.of(context).colorScheme.error)),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel')),
+        FilledButton(onPressed: _save, child: const Text('Save changes')),
+      ],
+    );
+  }
+}
+
+String _accountTypeLabelForDialog(String type) => switch (type) {
+      'bank' => 'Bank account',
+      'cash' => 'Cash',
+      'wallet' => 'Digital wallet',
+      'credit_card' => 'Credit card',
+      'investment' => 'Investment',
+      _ => 'Other account',
+    };
+
+class _CreditCardSettingsInput {
+  const _CreditCardSettingsInput({
+    required this.creditLimitMinor,
+    required this.statementClosingDay,
+    required this.paymentDueDay,
+  });
+
+  final int creditLimitMinor;
+  final int statementClosingDay;
+  final int paymentDueDay;
+}
+
+class _CreditCardSettingsDialog extends StatefulWidget {
+  const _CreditCardSettingsDialog({required this.existing});
+
+  final Map<String, dynamic>? existing;
+
+  @override
+  State<_CreditCardSettingsDialog> createState() =>
+      _CreditCardSettingsDialogState();
+}
+
+class _CreditCardSettingsDialogState extends State<_CreditCardSettingsDialog> {
+  late final TextEditingController _creditLimit;
+  late int _statementClosingDay;
+  late int _paymentDueDay;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    final existingLimit =
+        (widget.existing?['credit_limit_minor'] as num?)?.toInt();
+    _creditLimit = TextEditingController(
+      text:
+          existingLimit == null ? '' : (existingLimit / 100).toStringAsFixed(2),
+    );
+    _statementClosingDay =
+        (widget.existing?['statement_closing_day'] as num?)?.toInt() ?? 1;
+    _paymentDueDay =
+        (widget.existing?['payment_due_day'] as num?)?.toInt() ?? 15;
+  }
+
+  @override
+  void dispose() {
+    _creditLimit.dispose();
+    super.dispose();
+  }
+
+  void _save() {
+    final limit = double.tryParse(_creditLimit.text.trim());
+    if (limit == null || limit <= 0) {
+      setState(() => _error = 'Enter a valid credit limit greater than zero.');
+      return;
+    }
+    Navigator.pop(
+      context,
+      _CreditCardSettingsInput(
+        creditLimitMinor: (limit * 100).round(),
+        statementClosingDay: _statementClosingDay,
+        paymentDueDay: _paymentDueDay,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+        title: const Text('Credit-card settings'),
+        content: SizedBox(
+          width: 440,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: _creditLimit,
+                  keyboardType:
+                      const TextInputType.numberWithOptions(decimal: true),
+                  decoration: const InputDecoration(
+                    labelText: 'Credit limit',
+                  ),
+                ),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<int>(
+                  value: _statementClosingDay,
+                  decoration: const InputDecoration(
+                    labelText: 'Statement closing day',
+                  ),
+                  items: List.generate(
+                    31,
+                    (index) => DropdownMenuItem(
+                      value: index + 1,
+                      child: Text('${index + 1}'),
+                    ),
+                  ),
+                  onChanged: (value) => setState(
+                    () => _statementClosingDay = value ?? 1,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<int>(
+                  value: _paymentDueDay,
+                  decoration: const InputDecoration(
+                    labelText: 'Payment due day',
+                  ),
+                  items: List.generate(
+                    31,
+                    (index) => DropdownMenuItem(
+                      value: index + 1,
+                      child: Text('${index + 1}'),
+                    ),
+                  ),
+                  onChanged: (value) => setState(
+                    () => _paymentDueDay = value ?? 15,
+                  ),
+                ),
+                if (_error != null) ...[
+                  const SizedBox(height: 12),
+                  Text(
+                    _error!,
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.error,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: _save,
+            child: const Text('Save settings'),
           ),
         ],
       );
