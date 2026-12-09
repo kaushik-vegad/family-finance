@@ -80,4 +80,7 @@ fi
 if [ -f "$ROOT/verify_categories.sql" ]; then
   run_checks verify_categories.sql "category checks" "ALL CATEGORY CHECKS PASSED"
 fi
+if [ -f "$ROOT/verify_budget_rollover_income.sql" ]; then
+  run_checks verify_budget_rollover_income.sql "rollover and income plan checks" "ALL ROLLOVER AND INCOME PLAN CHECKS PASSED"
+fi
 echo "OK: all checks passed (throwaway database removed)."

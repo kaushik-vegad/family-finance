@@ -100,3 +100,43 @@ Map<String, int> averageMonthlySpend(List<BudgetSpendRow> rows) {
   }
   return totals.map((key, total) => MapEntry(key, (total / divisor).round()));
 }
+
+/// "2026-12" for the month containing [date].
+String budgetMonthKey(DateTime date) =>
+    '${date.year.toString().padLeft(4, '0')}-${date.month.toString().padLeft(2, '0')}';
+
+/// One category's budget in one month.
+class BudgetMonthRecord {
+  const BudgetMonthRecord({required this.limit, required this.rollover});
+
+  final int limit;
+
+  /// When true, what is left of this month (or the overspend) flows into the
+  /// next month.
+  final bool rollover;
+}
+
+/// The amount carried INTO [month] for one category.
+///
+/// Walks forward from up to [maxMonths] months back. A month with no budget, or
+/// with rollover switched off, passes nothing on. Otherwise it passes on
+/// `limit + carried_in - spent`, which is negative after an overspend.
+/// [records] and [spent] are keyed by [budgetMonthKey].
+int rolloverCarry({
+  required DateTime month,
+  required Map<String, BudgetMonthRecord> records,
+  required Map<String, int> spent,
+  int maxMonths = 12,
+}) {
+  var carry = 0;
+  for (var back = maxMonths; back >= 1; back--) {
+    final key = budgetMonthKey(DateTime(month.year, month.month - back));
+    final record = records[key];
+    if (record == null || !record.rollover) {
+      carry = 0;
+    } else {
+      carry = record.limit + carry - (spent[key] ?? 0);
+    }
+  }
+  return carry;
+}

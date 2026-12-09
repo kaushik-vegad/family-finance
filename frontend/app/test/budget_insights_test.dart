@@ -105,4 +105,79 @@ void main() {
       expect(averageMonthlySpend(const []), isEmpty);
     });
   });
+
+  group('rolloverCarry', () {
+    final dec = DateTime(2026, 12);
+
+    test('nothing without a previous budget', () {
+      expect(rolloverCarry(month: dec, records: {}, spent: {}), 0);
+    });
+
+    test('unspent amount carries to the next month', () {
+      expect(
+        rolloverCarry(
+          month: dec,
+          records: {'2026-11': const BudgetMonthRecord(limit: 10000, rollover: true)},
+          spent: {'2026-11': 7000},
+        ),
+        3000,
+      );
+    });
+
+    test('overspend is deducted', () {
+      expect(
+        rolloverCarry(
+          month: dec,
+          records: {'2026-11': const BudgetMonthRecord(limit: 10000, rollover: true)},
+          spent: {'2026-11': 12500},
+        ),
+        -2500,
+      );
+    });
+
+    test('rollover off passes nothing on', () {
+      expect(
+        rolloverCarry(
+          month: dec,
+          records: {'2026-11': const BudgetMonthRecord(limit: 10000, rollover: false)},
+          spent: {'2026-11': 1000},
+        ),
+        0,
+      );
+    });
+
+    test('chains across months and crosses the year end', () {
+      expect(
+        rolloverCarry(
+          month: DateTime(2027, 1),
+          records: {
+            '2026-11': const BudgetMonthRecord(limit: 10000, rollover: true),
+            '2026-12': const BudgetMonthRecord(limit: 10000, rollover: true),
+          },
+          spent: {'2026-11': 9000, '2026-12': 4000},
+        ),
+        // Nov leaves 1000, Dec has 11000 available and spends 4000.
+        7000,
+      );
+    });
+
+    test('a gap month or a switched-off month resets the chain', () {
+      expect(
+        rolloverCarry(
+          month: DateTime(2027, 1),
+          records: {
+            '2026-10': const BudgetMonthRecord(limit: 10000, rollover: true),
+            // no budget in November
+            '2026-12': const BudgetMonthRecord(limit: 10000, rollover: true),
+          },
+          spent: {'2026-10': 0, '2026-12': 6000},
+        ),
+        4000,
+      );
+    });
+
+    test('budgetMonthKey pads', () {
+      expect(budgetMonthKey(DateTime(2026, 3, 9)), '2026-03');
+    });
+  });
 }
