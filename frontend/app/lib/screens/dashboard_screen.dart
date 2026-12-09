@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'transactions_screen.dart';
 import 'credit_card_statements_screen.dart';
+import '../models/credit_card_math.dart';
 import '../widgets/finance_sidebar.dart';
 import 'cash_flow_screen.dart';
 import 'budget_screen.dart';
@@ -1690,9 +1691,7 @@ final outstandingMinor =
     isCreditCard && balanceMinor < 0 ? -balanceMinor : 0;
 
 final availableMinor = isCreditCard && creditLimitMinor != null
-    ? (creditLimitMinor + balanceMinor > 0
-        ? creditLimitMinor + balanceMinor
-        : 0)
+    ? creditCardAvailableMinor(creditLimitMinor, balanceMinor)
     : null;
 
 final utilization = creditLimitMinor != null && creditLimitMinor > 0
@@ -1827,6 +1826,12 @@ if (isCreditCard) {
                       'Available credit',
                       _money(availableMinor!, currency),
                     ),
+                    if (creditCardCreditBalanceMinor(balanceMinor) > 0)
+                      _creditCardMetricRow(
+                        'Credit balance (overpaid)',
+                        _money(creditCardCreditBalanceMinor(balanceMinor),
+                            currency),
+                      ),
                     _creditCardMetricRow(
                       'Credit limit',
                       _money(creditLimitMinor, currency),
