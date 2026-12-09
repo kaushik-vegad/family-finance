@@ -251,3 +251,91 @@ SuggestedStatementDates suggestStatementDates(
     dueDate: due,
   );
 }
+
+// ---------------------------------------------------------------------------
+// Statement periods for the statements page
+// ---------------------------------------------------------------------------
+
+const _monthNames = [
+  'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+  'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+];
+
+/// A named date range (both ends inclusive).
+class StatementPeriod {
+  const StatementPeriod({
+    required this.label,
+    required this.start,
+    required this.end,
+  });
+
+  final String label;
+  final DateTime start;
+  final DateTime end;
+}
+
+/// Monthly periods, newest first: index 0 is the current one, 1 the previous
+/// one, and so on. With a [closingDay] a period runs from the day after one
+/// closing to the next closing (the card's billing cycle); without one it is
+/// the calendar month. [today] should be a date without a time.
+List<StatementPeriod> buildMonthlyPeriods(
+  DateTime today,
+  int? closingDay, {
+  int count = 24,
+}) {
+  final result = <StatementPeriod>[];
+  if (closingDay == null) {
+    for (var i = 0; i < count; i++) {
+      final first = DateTime(today.year, today.month - i, 1);
+      final end = DateTime(first.year, first.month + 1, 0);
+      result.add(StatementPeriod(
+        label: '${_monthNames[end.month - 1]} ${end.year}',
+        start: first,
+        end: end,
+      ));
+    }
+    return result;
+  }
+
+  var end = _clampedDay(today.year, today.month, closingDay);
+  if (today.isAfter(end)) {
+    end = _clampedDay(today.year, today.month + 1, closingDay);
+  }
+  for (var i = 0; i < count; i++) {
+    final previousEnd = _clampedDay(end.year, end.month - 1, closingDay);
+    final start =
+        DateTime(previousEnd.year, previousEnd.month, previousEnd.day + 1);
+    result.add(StatementPeriod(
+      label: '${_monthNames[end.month - 1]} ${end.year}',
+      start: start,
+      end: end,
+    ));
+    end = previousEnd;
+  }
+  return result;
+}
+
+/// Annual periods, newest first: Indian financial years (1 Apr – 31 Mar)
+/// followed by calendar years.
+List<StatementPeriod> buildAnnualPeriods(DateTime today, {int count = 4}) {
+  final result = <StatementPeriod>[];
+  final fyStartYear = today.month >= 4 ? today.year : today.year - 1;
+  for (var i = 0; i < count; i++) {
+    final y = fyStartYear - i;
+    final endShort = ((y + 1) % 100).toString().padLeft(2, '0');
+    result.add(StatementPeriod(
+      label: 'Financial year $y-$endShort',
+      start: DateTime(y, 4, 1),
+      end: DateTime(y + 1, 3, 31),
+    ));
+  }
+  for (var i = 0; i < count; i++) {
+    final y = today.year - i;
+    result.add(StatementPeriod(
+      label: 'Calendar year $y',
+      start: DateTime(y, 1, 1),
+      end: DateTime(y, 12, 31),
+    ));
+  }
+  return result;
+}

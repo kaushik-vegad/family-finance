@@ -1,6 +1,7 @@
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../models/credit_card_math.dart';
 import '../models/credit_card_statement.dart';
 import '../models/statement_figures.dart';
 import '../services/credit_card_statement_service.dart';
@@ -119,13 +120,12 @@ class CreditCardStatementsScreen extends StatefulWidget {
       _CreditCardStatementsScreenState();
 }
 
-/// One page for the card: the statement summary, filters and the card's
-/// transactions. Statements and payments follow the transactions on their own.
+/// One page for the card: an overview, recent transactions and statements for
+/// this month, last month, earlier months, a year or any dates. Everything
+/// follows the recorded transactions; payments are matched automatically.
 class _CreditCardStatementsScreenState
     extends State<CreditCardStatementsScreen> {
-  static const _pageSize = 10;
-  static const _latest = 'latest';
-  static const _custom = 'custom';
+  static const _step = 10;
 
   final CreditCardStatementService _service = CreditCardStatementService();
 
@@ -135,14 +135,29 @@ class _CreditCardStatementsScreenState
   bool _busy = false;
   String? _error;
 
-  String _selected = _latest;
+  String _mode = 'current'; // current | last | past | annual | custom
+  int _pastIndex = 0;
+  int _annualIndex = 0;
   DateTime? _from;
   DateTime? _to;
-  int _visibleCount = _pageSize;
+  int _recentCount = _step;
+  int _periodCount = _step;
 
   String get _accountId => widget.account['id'].toString();
   String get _currency => widget.account['currency_code']?.toString() ?? 'INR';
   String get _accountName => widget.account['name']?.toString() ?? 'Credit card';
+
+  Map? get _details {
+    final details = widget.account['credit_card_details'];
+    return details is Map ? details : null;
+  }
+
+  int? get _closingDay => (_details?['statement_closing_day'] as num?)?.toInt();
+
+  int? get _limitMinor {
+    final value = _details?['credit_limit_minor'];
+    return value is num ? value.toInt() : int.tryParse('${value ?? ''}');
+  }
 
   @override
   void initState() {
@@ -180,11 +195,6 @@ class _CreditCardStatementsScreenState
       setState(() {
         _statements = statements;
         _ledger = ledger;
-        if (_selected != _latest &&
-            _selected != _custom &&
-            _statementById(_selected) == null) {
-          _selected = _latest;
-        }
         _loading = false;
       });
       if (notice != null) _toast(notice);
@@ -340,11 +350,11 @@ class _CreditCardStatementsScreenState
     }
   }
 
-  CreditCardStatement? _statementById(String id) {
-    for (final statement in _statements) {
-      if (statement.id == id) return statement;
-    }
-    return null;
+  // -- Derived values --------------------------------------------------------
+
+  DateTime get _today {
+    final now = DateTime.now();
+    return DateTime(now.year, now.month, now.day);
   }
 
   CreditCardStatement? get _nextDue {
@@ -355,30 +365,56 @@ class _CreditCardStatementsScreenState
     return open.isEmpty ? null : open.first;
   }
 
-  DateTime get _today {
-    final now = DateTime.now();
-    return DateTime(now.year, now.month, now.day);
-  }
-
-  /// The dates being shown, or null for "latest transactions".
-  ({DateTime start, DateTime end})? get _range {
-    if (_selected == _latest) return null;
-    if (_selected == _custom) {
-      return (start: _from ?? DateTime(2000), end: _to ?? _today);
+  /// Current balance from every recorded transaction (negative when owed).
+  int get _balanceMinor {
+    var balance = _openingBalanceOf(widget.account);
+    for (final entry in _ledger) {
+      balance += entry.deltaFor(_accountId);
     }
-    final statement = _statementById(_selected);
-    if (statement == null) return null;
-    return (start: statement.periodStart, end: statement.periodEnd);
+    return balance;
   }
 
-  List<CardLedgerEntry> get _entries {
-    final range = _range;
-    return statementEntries(
-      entries: _ledger,
-      cardAccountId: _accountId,
-      periodStart: range?.start ?? DateTime(2000),
-      periodEnd: range?.end ?? DateTime(2200),
-    );
+  List<StatementPeriod> get _monthly =>
+      buildMonthlyPeriods(_today, _closingDay, count: 24);
+
+  List<StatementPeriod> get _annual => buildAnnualPeriods(_today);
+
+  /// The dates being viewed in the statements section.
+  StatementPeriod? get _period {
+    final monthly = _monthly;
+    switch (_mode) {
+      case 'current':
+        return monthly[0];
+      case 'last':
+        return monthly[1];
+      case 'past':
+        final index = 2 + _pastIndex;
+        return index < monthly.length ? monthly[index] : null;
+      case 'annual':
+        final annual = _annual;
+        return _annualIndex < annual.length ? annual[_annualIndex] : null;
+      default:
+        return StatementPeriod(
+          label: 'Custom dates',
+          start: _from ?? DateTime(2000),
+          end: _to ?? _today,
+        );
+    }
+  }
+
+  bool _sameDay(DateTime a, DateTime b) =>
+      a.year == b.year && a.month == b.month && a.day == b.day;
+
+  /// The saved statement for a monthly period, if one exists.
+  CreditCardStatement? _storedFor(StatementPeriod period) {
+    if (_mode == 'annual' || _mode == 'custom') return null;
+    for (final statement in _statements) {
+      if (_sameDay(statement.periodEnd, period.end) ||
+          _sameDay(statement.statementDate, period.end)) {
+        return statement;
+      }
+    }
+    return null;
   }
 
   StatementFigures _figuresFor(DateTime start, DateTime end) {
@@ -391,14 +427,19 @@ class _CreditCardStatementsScreenState
     );
   }
 
-  void _chooseSelection(String value) {
+  List<CardLedgerEntry> _entriesBetween(DateTime start, DateTime end) {
+    return statementEntries(
+      entries: _ledger,
+      cardAccountId: _accountId,
+      periodStart: start,
+      periodEnd: end,
+    );
+  }
+
+  void _setMode(String mode) {
     setState(() {
-      _selected = value;
-      if (value != _custom) {
-        _from = null;
-        _to = null;
-      }
-      _visibleCount = _pageSize;
+      _mode = mode;
+      _periodCount = _step;
     });
   }
 
@@ -417,8 +458,8 @@ class _CreditCardStatementsScreenState
       } else {
         _to = picked;
       }
-      _selected = _custom;
-      _visibleCount = _pageSize;
+      _mode = 'custom';
+      _periodCount = _step;
     });
   }
 
@@ -427,81 +468,10 @@ class _CreditCardStatementsScreenState
     if (mounted) await _load();
   }
 
-  Future<void> _editStatement(CreditCardStatement statement) async {
-    final result = await showDialog<StatementFormResult>(
-      context: context,
-      builder: (_) => StatementFormDialog(
-        currency: statement.currencyCode,
-        existing: statement,
-        loadFigures: (start, end) => _service.figuresFor(
-          accountId: _accountId,
-          openingBalanceMinor: _openingBalanceOf(widget.account),
-          periodStart: start,
-          periodEnd: end,
-        ),
-      ),
-    );
-    if (result == null) return;
-    setState(() => _busy = true);
-    try {
-      await _service.updateStatement(
-        statementId: statement.id,
-        periodStart: result.periodStart,
-        periodEnd: result.periodEnd,
-        statementDate: result.statementDate,
-        dueDate: result.dueDate,
-        totalMinor: result.totalMinor,
-        minimumDueMinor: result.minimumDueMinor,
-        notes: result.notes,
-      );
-      _toast('Statement updated.');
-      await _load();
-    } catch (error) {
-      _toast('Could not update statement: '
-          '${CreditCardStatementService.describeError(error)}');
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  Future<void> _deleteStatement(CreditCardStatement statement) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Delete statement?'),
-        content: const Text(
-          'This removes the statement record only. Your transactions are not '
-          'changed. A statement with linked payments cannot be deleted.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('Delete'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true) return;
-    setState(() => _busy = true);
-    try {
-      await _service.deleteStatement(statement.id);
-      _selected = _latest;
-      await _load();
-    } catch (error) {
-      _toast('Could not delete statement: '
-          '${CreditCardStatementService.describeError(error)}');
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
-    final selectedStatement = _statementById(_selected);
+    final period = _loading ? null : _period;
+    final viewed = period == null ? null : _storedFor(period);
     return Scaffold(
       appBar: AppBar(
         title: Text(_accountName),
@@ -512,22 +482,22 @@ class _CreditCardStatementsScreenState
               onSelected: (value) {
                 if (value == 'add') {
                   _addStatement();
-                } else if (value == 'edit' && selectedStatement != null) {
-                  _editStatement(selectedStatement);
-                } else if (value == 'delete' && selectedStatement != null) {
-                  _deleteStatement(selectedStatement);
+                } else if (value == 'edit' && viewed != null) {
+                  _editStatement(viewed);
+                } else if (value == 'delete' && viewed != null) {
+                  _deleteStatement(viewed);
                 }
               },
               itemBuilder: (_) => [
                 const PopupMenuItem(
                     value: 'add', child: Text('Add a statement manually')),
-                if (selectedStatement != null)
+                if (viewed != null)
                   const PopupMenuItem(
-                      value: 'edit', child: Text('Edit this statement')),
-                if (selectedStatement != null &&
-                    selectedStatement.paidMinor == 0)
+                      value: 'edit', child: Text('Edit the statement shown')),
+                if (viewed != null && viewed.paidMinor == 0)
                   const PopupMenuItem(
-                      value: 'delete', child: Text('Delete this statement')),
+                      value: 'delete',
+                      child: Text('Delete the statement shown')),
               ],
             ),
         ],
@@ -559,8 +529,6 @@ class _CreditCardStatementsScreenState
       );
     }
 
-    final entries = _entries;
-    final shown = entries.take(_visibleCount).toList();
     return Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 900),
@@ -569,11 +537,18 @@ class _CreditCardStatementsScreenState
           child: ListView(
             padding: const EdgeInsets.all(16),
             children: [
-              _buildSummary(),
+              _buildOverview(),
               const SizedBox(height: 12),
-              _buildFilters(),
-              const SizedBox(height: 12),
-              _buildTransactions(entries, shown),
+              _buildEntryList(
+                title: 'Recent transactions',
+                all: _entriesBetween(DateTime(2000), DateTime(2200)),
+                count: _recentCount,
+                onMore: () => setState(() => _recentCount += _step),
+                onAll: (total) => setState(() => _recentCount = total),
+                showAdd: true,
+              ),
+              const SizedBox(height: 16),
+              ..._buildStatementsSection(),
             ],
           ),
         ),
@@ -581,63 +556,332 @@ class _CreditCardStatementsScreenState
     );
   }
 
-  // -- Summary ---------------------------------------------------------------
+  // -- Overview ----------------------------------------------------------------
 
-  Widget _buildSummary() {
-    if (_selected == _custom) {
-      final range = _range;
-      if (range == null) return const SizedBox.shrink();
-      return _buildFiguresCard(
-        'Selected dates',
-        '${_formatDate(range.start)} – ${_formatDate(range.end)}',
-        _figuresFor(range.start, range.end),
-      );
-    }
-
-    final statement = _statementById(_selected) ??
-        _nextDue ??
-        (_statements.isEmpty ? null : _statements.first);
-    if (statement == null) {
-      return Card(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Text(
-            'No statement yet. Once the card has a statement day set (see '
-            '"Manage card" on the dashboard), a statement is created from your '
-            'transactions when the billing cycle closes. Your latest '
-            'transactions are below.',
-            style: TextStyle(color: Colors.grey.shade800),
-          ),
-        ),
-      );
-    }
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _buildStatementCard(statement),
-        if (_selected == _latest) _buildCycleLine(),
-      ],
-    );
-  }
-
-  Widget _buildCycleLine() {
-    if (_statements.isEmpty) return const SizedBox.shrink();
-    final last = _statements.first.statementDate; // newest first
-    final start = DateTime(last.year, last.month, last.day + 1);
-    if (start.isAfter(_today)) return const SizedBox.shrink();
-    final figures = _figuresFor(start, _today);
-    return Padding(
-      padding: const EdgeInsets.only(top: 8, left: 4),
-      child: Text(
-        'Since ${_formatDate(last)}: '
-        '${_formatMoney(figures.purchasesMinor, _currency)} spent · '
-        '${_formatMoney(figures.paymentsMinor, _currency)} paid · '
-        '${_formatMoney(figures.totalDueMinor, _currency)} owed now',
-        style: TextStyle(color: Colors.grey.shade700, fontSize: 12),
+  Widget _stat(String label, String value, {Color? color}) {
+    return SizedBox(
+      width: 160,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label,
+              style: TextStyle(color: Colors.grey.shade700, fontSize: 12)),
+          const SizedBox(height: 2),
+          Text(value,
+              style: TextStyle(
+                  fontWeight: FontWeight.w800, fontSize: 17, color: color)),
+        ],
       ),
     );
   }
+
+  Widget _buildOverview() {
+    final due = _nextDue;
+    final limit = _limitMinor;
+    final balance = _balanceMinor;
+    final used = creditCardOutstandingMinor(balance);
+    final available =
+        limit == null ? null : creditCardAvailableMinor(limit, balance);
+    final overpaid = creditCardCreditBalanceMinor(balance);
+    final utilization = (limit != null && limit > 0) ? used / limit : null;
+    final overdue = due?.status == StatementStatus.overdue;
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('Overview',
+                style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 16,
+              runSpacing: 14,
+              children: [
+                _stat(
+                  'Amount due',
+                  due == null
+                      ? _formatMoney(0, _currency)
+                      : _formatMoney(due.remainingMinor, due.currencyCode),
+                  color: overdue ? Colors.red.shade700 : null,
+                ),
+                _stat(
+                  'Due date',
+                  due == null ? '—' : _formatDate(due.dueDate),
+                  color: overdue ? Colors.red.shade700 : null,
+                ),
+                _stat('Total limit',
+                    limit == null ? 'Not set' : _formatMoney(limit, _currency)),
+                _stat('Limit used', _formatMoney(used, _currency)),
+                _stat('Available limit',
+                    available == null ? '—' : _formatMoney(available, _currency)),
+              ],
+            ),
+            if (utilization != null) ...[
+              const SizedBox(height: 14),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(8),
+                child: LinearProgressIndicator(
+                  value: utilization > 1 ? 1 : utilization,
+                  minHeight: 8,
+                  backgroundColor: const Color(0xFFE9EDF3),
+                  color: utilization > 1
+                      ? Colors.red.shade700
+                      : const Color(0xFF3F5E8C),
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                '${(utilization * 100).toStringAsFixed(0)}% of the limit used'
+                '${utilization > 1 ? ' — over the limit' : ''}',
+                style: TextStyle(
+                    color: utilization > 1
+                        ? Colors.red.shade700
+                        : Colors.grey.shade700,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600),
+              ),
+            ],
+            if (overpaid > 0)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(
+                  'Credit balance (overpaid): '
+                  '${_formatMoney(overpaid, _currency)}',
+                  style: TextStyle(color: Colors.grey.shade700, fontSize: 12),
+                ),
+              ),
+            if (due == null)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(
+                  'No payment is due right now.',
+                  style: TextStyle(color: Colors.grey.shade700, fontSize: 12),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // -- Statements section --------------------------------------------------------
+
+  List<Widget> _buildStatementsSection() {
+    final period = _period;
+    final widgets = <Widget>[
+      const Padding(
+        padding: EdgeInsets.only(left: 4, bottom: 8),
+        child: Text('Statements',
+            style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+      ),
+      _buildSelector(),
+      const SizedBox(height: 12),
+    ];
+    if (period == null) {
+      widgets.add(Card(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Text('No earlier statements.',
+              style: TextStyle(color: Colors.grey.shade700)),
+        ),
+      ));
+      return widgets;
+    }
+
+    widgets.add(Padding(
+      padding: const EdgeInsets.only(left: 4, bottom: 8),
+      child: Text(
+        'Statement period: ${_formatDate(period.start)} – '
+        '${_formatDate(period.end)}',
+        style: TextStyle(
+            color: Colors.grey.shade800,
+            fontWeight: FontWeight.w700,
+            fontSize: 13),
+      ),
+    ));
+
+    final stored = _storedFor(period);
+    final end = period.end.isAfter(_today) ? _today : period.end;
+    if (stored != null) {
+      widgets.add(_buildStatementCard(stored));
+    } else {
+      final inProgress = period.end.isAfter(_today);
+      widgets.add(_buildFiguresCard(
+        _mode == 'annual'
+            ? period.label
+            : (inProgress ? 'In progress' : 'Statement summary'),
+        inProgress
+            ? 'Open until ${_formatDate(period.end)}. Figures are up to today.'
+            : (_mode == 'custom' || _mode == 'annual'
+                ? 'Worked out from your transactions.'
+                : 'Worked out from your transactions. No saved statement for '
+                    'these dates.'),
+        _figuresFor(period.start, end),
+      ));
+    }
+
+    if (_mode == 'annual') widgets.add(_buildAnnualBreakdown(period));
+
+    widgets.add(const SizedBox(height: 12));
+    widgets.add(_buildEntryList(
+      title: 'Transactions in this period',
+      all: _entriesBetween(period.start, period.end),
+      count: _periodCount,
+      onMore: () => setState(() => _periodCount += _step),
+      onAll: (total) => setState(() => _periodCount = total),
+    ));
+    return widgets;
+  }
+
+  Widget _buildSelector() {
+    Widget chip(String label, String mode) => ChoiceChip(
+          label: Text(label),
+          selected: _mode == mode,
+          onSelected: (_) => _setMode(mode),
+        );
+
+    final monthly = _monthly;
+    final past = monthly.length > 2 ? monthly.sublist(2) : <StatementPeriod>[];
+    final annual = _annual;
+
+    Widget? extra;
+    if (_mode == 'past') {
+      extra = SizedBox(
+        width: 320,
+        child: InputDecorator(
+          decoration: const InputDecoration(
+            labelText: 'Month',
+            border: OutlineInputBorder(),
+            contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+          ),
+          child: DropdownButtonHideUnderline(
+            child: DropdownButton<int>(
+              isExpanded: true,
+              value: _pastIndex < past.length ? _pastIndex : 0,
+              items: [
+                for (var i = 0; i < past.length; i++)
+                  DropdownMenuItem(
+                    value: i,
+                    child: Text('${past[i].label}  '
+                        '(${_formatDate(past[i].start)} – '
+                        '${_formatDate(past[i].end)})'),
+                  ),
+              ],
+              onChanged: (value) => setState(() {
+                _pastIndex = value ?? 0;
+                _periodCount = _step;
+              }),
+            ),
+          ),
+        ),
+      );
+    } else if (_mode == 'annual') {
+      extra = SizedBox(
+        width: 320,
+        child: InputDecorator(
+          decoration: const InputDecoration(
+            labelText: 'Year',
+            border: OutlineInputBorder(),
+            contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+          ),
+          child: DropdownButtonHideUnderline(
+            child: DropdownButton<int>(
+              isExpanded: true,
+              value: _annualIndex < annual.length ? _annualIndex : 0,
+              items: [
+                for (var i = 0; i < annual.length; i++)
+                  DropdownMenuItem(value: i, child: Text(annual[i].label)),
+              ],
+              onChanged: (value) => setState(() {
+                _annualIndex = value ?? 0;
+                _periodCount = _step;
+              }),
+            ),
+          ),
+        ),
+      );
+    } else if (_mode == 'custom') {
+      extra = Wrap(
+        spacing: 12,
+        runSpacing: 8,
+        children: [
+          OutlinedButton.icon(
+            onPressed: () => _pickDate(from: true),
+            icon: const Icon(Icons.calendar_today_outlined, size: 16),
+            label: Text(_from == null ? 'From date' : _formatDate(_from!)),
+          ),
+          OutlinedButton.icon(
+            onPressed: () => _pickDate(from: false),
+            icon: const Icon(Icons.calendar_today_outlined, size: 16),
+            label: Text(_to == null ? 'To date' : _formatDate(_to!)),
+          ),
+        ],
+      );
+    }
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                chip('This month', 'current'),
+                chip('Last month', 'last'),
+                chip('Past months', 'past'),
+                chip('Annual', 'annual'),
+                chip('Custom', 'custom'),
+              ],
+            ),
+            if (extra != null) ...[
+              const SizedBox(height: 10),
+              extra,
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildAnnualBreakdown(StatementPeriod period) {
+    final rows = <Widget>[];
+    var month = DateTime(period.start.year, period.start.month, 1);
+    while (!month.isAfter(period.end) && !month.isAfter(_today)) {
+      final monthEnd = DateTime(month.year, month.month + 1, 0);
+      final figures = _figuresFor(month, monthEnd);
+      rows.add(_MetricRow(
+        DateFormat('MMM yyyy').format(month),
+        'Spent ${_formatMoney(figures.purchasesMinor, _currency)} · '
+            'Paid ${_formatMoney(figures.paymentsMinor, _currency)}',
+      ));
+      month = DateTime(month.year, month.month + 1, 1);
+    }
+    if (rows.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: Card(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('Month by month',
+                  style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+              const SizedBox(height: 8),
+              ...rows,
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  // -- Cards ---------------------------------------------------------------------
 
   Widget _buildStatementCard(CreditCardStatement statement) {
     final currency = statement.currencyCode;
@@ -645,7 +889,7 @@ class _CreditCardStatementsScreenState
     final minimumOnly = statement.minimumPaid &&
         statement.remainingMinor > 0 &&
         statement.status != StatementStatus.paid;
-    final isNext = _selected == _latest && statement.id == _nextDue?.id;
+    final isNext = statement.id == _nextDue?.id;
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(16),
@@ -781,77 +1025,15 @@ class _CreditCardStatementsScreenState
     );
   }
 
-  // -- Filters ---------------------------------------------------------------
-
-  Widget _buildFilters() {
-    final items = <DropdownMenuItem<String>>[
-      const DropdownMenuItem(value: _latest, child: Text('Latest transactions')),
-      for (final statement in _statements)
-        DropdownMenuItem(
-          value: statement.id,
-          child: Text('Cycle ${_formatDate(statement.periodStart)} – '
-              '${_formatDate(statement.periodEnd)}'),
-        ),
-      if (_selected == _custom)
-        const DropdownMenuItem(value: _custom, child: Text('Custom dates')),
-    ];
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Wrap(
-          spacing: 12,
-          runSpacing: 8,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            SizedBox(
-              width: 300,
-              child: InputDecorator(
-                decoration: const InputDecoration(
-                  labelText: 'Billing cycle',
-                  border: OutlineInputBorder(),
-                  contentPadding:
-                      EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                ),
-                child: DropdownButtonHideUnderline(
-                  child: DropdownButton<String>(
-                    isExpanded: true,
-                    value: _selected,
-                    items: items,
-                    onChanged: (value) {
-                      if (value != null) _chooseSelection(value);
-                    },
-                  ),
-                ),
-              ),
-            ),
-            OutlinedButton.icon(
-              onPressed: () => _pickDate(from: true),
-              icon: const Icon(Icons.calendar_today_outlined, size: 16),
-              label: Text(_from == null ? 'From date' : _formatDate(_from!)),
-            ),
-            OutlinedButton.icon(
-              onPressed: () => _pickDate(from: false),
-              icon: const Icon(Icons.calendar_today_outlined, size: 16),
-              label: Text(_to == null ? 'To date' : _formatDate(_to!)),
-            ),
-            if (_selected != _latest)
-              TextButton(
-                onPressed: () => _chooseSelection(_latest),
-                child: const Text('Clear filters'),
-              ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  // -- Transactions ----------------------------------------------------------
-
-  Widget _buildTransactions(
-      List<CardLedgerEntry> all, List<CardLedgerEntry> shown) {
-    final title = _selected == _latest
-        ? 'Latest transactions'
-        : 'Transactions in this selection';
+  Widget _buildEntryList({
+    required String title,
+    required List<CardLedgerEntry> all,
+    required int count,
+    required VoidCallback onMore,
+    required void Function(int total) onAll,
+    bool showAdd = false,
+  }) {
+    final shown = all.take(count).toList();
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(16),
@@ -865,7 +1047,7 @@ class _CreditCardStatementsScreenState
                       style: const TextStyle(
                           fontWeight: FontWeight.w800, fontSize: 15)),
                 ),
-                if (widget.role != 'viewer')
+                if (showAdd && widget.role != 'viewer')
                   TextButton.icon(
                     onPressed: _busy ? null : _addTransaction,
                     icon: const Icon(Icons.add, size: 18),
@@ -888,13 +1070,11 @@ class _CreditCardStatementsScreenState
                   spacing: 8,
                   children: [
                     OutlinedButton(
-                      onPressed: () =>
-                          setState(() => _visibleCount += _pageSize),
+                      onPressed: onMore,
                       child: const Text('Show 10 more'),
                     ),
                     TextButton(
-                      onPressed: () =>
-                          setState(() => _visibleCount = all.length),
+                      onPressed: () => onAll(all.length),
                       child: const Text('Show all'),
                     ),
                   ],
