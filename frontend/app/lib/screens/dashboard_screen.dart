@@ -2776,6 +2776,7 @@ class _TransactionDialogState extends State<_TransactionDialog> {
   String? _accountId;
   String? _targetId;
   late DateTime _date;
+  String? _error;
   @override
   void initState() {
     super.initState();
@@ -2901,6 +2902,12 @@ class _TransactionDialogState extends State<_TransactionDialog> {
                     controller: _description,
                     decoration: const InputDecoration(
                         labelText: 'Description (optional)')),
+                if (_error != null) ...[
+                  const SizedBox(height: 12),
+                  Text(_error!,
+                      style:
+                          TextStyle(color: Theme.of(context).colorScheme.error)),
+                ],
               ]))),
       actions: [
         TextButton(
@@ -2909,11 +2916,21 @@ class _TransactionDialogState extends State<_TransactionDialog> {
         FilledButton(
             onPressed: () {
               final amount = double.tryParse(_amount.text.trim());
-              if (source == null ||
-                  amount == null ||
-                  amount <= 0 ||
-                  (transfer && _targetId == null) ||
-                  (!transfer && _category.text.trim().isEmpty)) return;
+              String? problem;
+              if (source == null) {
+                problem = 'Choose an account.';
+              } else if (amount == null || amount <= 0) {
+                problem = 'Enter an amount greater than zero.';
+              } else if (transfer && _targetId == null) {
+                problem = 'Choose the account to transfer to.';
+              } else if (!transfer && _category.text.trim().isEmpty) {
+                problem = 'Enter a category, for example Groceries.';
+              }
+              if (problem != null) {
+                setState(() => _error = problem);
+                return;
+              }
+              if (source == null || amount == null) return;
               Navigator.pop(
                   context,
                   _TransactionInput(
