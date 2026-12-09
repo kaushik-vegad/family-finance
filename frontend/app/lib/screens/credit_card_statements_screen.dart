@@ -468,6 +468,77 @@ class _CreditCardStatementsScreenState
     if (mounted) await _load();
   }
 
+  Future<void> _editStatement(CreditCardStatement statement) async {
+    final result = await showDialog<StatementFormResult>(
+      context: context,
+      builder: (_) => StatementFormDialog(
+        currency: statement.currencyCode,
+        existing: statement,
+        loadFigures: (start, end) => _service.figuresFor(
+          accountId: _accountId,
+          openingBalanceMinor: _openingBalanceOf(widget.account),
+          periodStart: start,
+          periodEnd: end,
+        ),
+      ),
+    );
+    if (result == null) return;
+    setState(() => _busy = true);
+    try {
+      await _service.updateStatement(
+        statementId: statement.id,
+        periodStart: result.periodStart,
+        periodEnd: result.periodEnd,
+        statementDate: result.statementDate,
+        dueDate: result.dueDate,
+        totalMinor: result.totalMinor,
+        minimumDueMinor: result.minimumDueMinor,
+        notes: result.notes,
+      );
+      _toast('Statement updated.');
+      await _load();
+    } catch (error) {
+      _toast('Could not update statement: '
+          '${CreditCardStatementService.describeError(error)}');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _deleteStatement(CreditCardStatement statement) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Delete statement?'),
+        content: const Text(
+          'This removes the statement record only. Your transactions are not '
+          'changed. A statement with linked payments cannot be deleted.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    setState(() => _busy = true);
+    try {
+      await _service.deleteStatement(statement.id);
+      await _load();
+    } catch (error) {
+      _toast('Could not delete statement: '
+          '${CreditCardStatementService.describeError(error)}');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final period = _loading ? null : _period;
