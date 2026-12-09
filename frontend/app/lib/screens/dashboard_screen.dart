@@ -464,7 +464,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         'currency_code': result.currency,
         'category_name': result.category,
         'description': result.description.isEmpty ? null : result.description,
-        'transaction_date': DateFormat('yyyy-MM-dd').format(DateTime.now()),
+        'transaction_date': DateFormat('yyyy-MM-dd').format(result.date),
         'created_by': _client.auth.currentUser!.id,
       });
       await _refresh();
@@ -2753,10 +2753,12 @@ class _TransactionInput {
       required this.amountMinor,
       required this.currency,
       required this.category,
-      required this.description});
+      required this.description,
+      required this.date});
   final String type, accountId, currency, category, description;
   final String? transferAccountId;
   final int amountMinor;
+  final DateTime date;
 }
 
 class _TransactionDialog extends StatefulWidget {
@@ -2773,9 +2775,12 @@ class _TransactionDialogState extends State<_TransactionDialog> {
   String _type = 'expense';
   String? _accountId;
   String? _targetId;
+  late DateTime _date;
   @override
   void initState() {
     super.initState();
+    final now = DateTime.now();
+    _date = DateTime(now.year, now.month, now.day);
     _accountId = widget.accounts.first['id'] as String;
     _syncTarget();
   }
@@ -2866,6 +2871,23 @@ class _TransactionDialogState extends State<_TransactionDialog> {
                     decoration: InputDecoration(
                         labelText:
                             'Amount (${source?['currency_code'] ?? ''})')),
+                const SizedBox(height: 12),
+                InkWell(
+                    onTap: () async {
+                      final now = DateTime.now();
+                      final picked = await showDatePicker(
+                          context: context,
+                          initialDate: _date,
+                          firstDate: DateTime(2000),
+                          lastDate: DateTime(now.year, now.month, now.day));
+                      if (picked != null) setState(() => _date = picked);
+                    },
+                    child: InputDecorator(
+                        decoration: const InputDecoration(
+                            labelText: 'Date',
+                            suffixIcon:
+                                Icon(Icons.calendar_today_outlined, size: 18)),
+                        child: Text(DateFormat('d MMM yyyy').format(_date)))),
                 if (!transfer) ...[
                   const SizedBox(height: 12),
                   TextField(
@@ -2901,7 +2923,8 @@ class _TransactionDialogState extends State<_TransactionDialog> {
                       amountMinor: (amount * 100).round(),
                       currency: source['currency_code'] as String,
                       category: transfer ? 'Transfer' : _category.text.trim(),
-                      description: _description.text.trim()));
+                      description: _description.text.trim(),
+                      date: _date));
             },
             child: const Text('Save transaction'))
       ],

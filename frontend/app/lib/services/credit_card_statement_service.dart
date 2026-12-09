@@ -1,6 +1,7 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../models/credit_card_statement.dart';
+import '../models/statement_figures.dart';
 
 /// Data access for credit-card statements. Security is enforced by the
 /// database (RLS and the allocation RPCs); this class only shapes requests.
@@ -84,6 +85,47 @@ class CreditCardStatementService {
         reversed: reversedIds.contains(transactionId),
       );
     }).toList();
+  }
+
+  /// Every transaction that touches the card, oldest first (paged, because
+  /// the API returns at most 1000 rows per request).
+  Future<List<CardLedgerEntry>> loadCardLedger(String accountId) async {
+    const pageSize = 1000;
+    final entries = <CardLedgerEntry>[];
+    var from = 0;
+    while (true) {
+      final rows = await _client
+          .from('transactions')
+          .select(
+              'id, transaction_type, account_id, transfer_account_id, amount_minor, transaction_date')
+          .or('account_id.eq.$accountId,transfer_account_id.eq.$accountId')
+          .order('transaction_date', ascending: true)
+          .order('id', ascending: true)
+          .range(from, from + pageSize - 1);
+      for (final row in rows) {
+        entries.add(CardLedgerEntry.fromJson(Map<String, dynamic>.from(row)));
+      }
+      if (rows.length < pageSize) break;
+      from += pageSize;
+    }
+    return entries;
+  }
+
+  /// Statement figures worked out from recorded transactions.
+  Future<StatementFigures> figuresFor({
+    required String accountId,
+    required int openingBalanceMinor,
+    required DateTime periodStart,
+    required DateTime periodEnd,
+  }) async {
+    final ledger = await loadCardLedger(accountId);
+    return computeStatementFigures(
+      openingBalanceMinor: openingBalanceMinor,
+      entries: ledger,
+      cardAccountId: accountId,
+      periodStart: periodStart,
+      periodEnd: periodEnd,
+    );
   }
 
   Future<void> createStatement({
