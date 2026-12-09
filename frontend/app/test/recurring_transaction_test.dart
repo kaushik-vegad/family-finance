@@ -131,4 +131,17 @@ void main() {
     expect(item.autoPost, isFalse);
     expect(item.endDate, isNull);
   });
+
+  test('scheduleDescription matches the label on a schedule', () {
+    expect(
+      scheduleDescription(
+          frequency: 'monthly', intervalCount: 1, startDate: DateTime(2027, 1, 10)),
+      'Every month on the 10th',
+    );
+    expect(
+      scheduleDescription(
+          frequency: 'monthly', intervalCount: 11, startDate: DateTime(2026, 12, 10)),
+      'Every 11 months on the 10th',
+    );
+  });
 }
