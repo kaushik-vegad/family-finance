@@ -4,7 +4,9 @@ import 'package:intl/intl.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'transactions_screen.dart';
 import 'credit_card_statements_screen.dart';
+import 'recurring_screen.dart';
 import '../models/credit_card_math.dart';
+import '../services/recurring_transaction_service.dart';
 import '../widgets/finance_sidebar.dart';
 import 'cash_flow_screen.dart';
 import 'budget_screen.dart';
@@ -42,6 +44,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
   String _accountSearch = '';
 
   SupabaseClient get _client => Supabase.instance.client;
+  final RecurringTransactionService _recurringService =
+      RecurringTransactionService();
   Map<String, dynamic>? get _household {
     for (final household in _households) {
       if (household['id'] == _selectedHouseholdId) return household;
@@ -136,6 +140,22 @@ class _DashboardScreenState extends State<DashboardScreen> {
       _loading = true;
       _error = null;
     });
+
+    // Post recurring items that have become due, for this workspace and for
+    // the personal one. This never fails the refresh: if the feature is not
+    // installed on the database yet, nothing is posted.
+    var postedRecurring = 0;
+    final dueWorkspaceIds = <String>{household['id'] as String};
+    final personalId = _personalWorkspaceId;
+    if (personalId != null) dueWorkspaceIds.add(personalId);
+    for (final id in dueWorkspaceIds) {
+      postedRecurring += await _recurringService.postDue(id);
+    }
+    if (postedRecurring > 0) {
+      _show('Posted $postedRecurring recurring '
+          'transaction${postedRecurring == 1 ? '' : 's'}.');
+    }
+
     try {
       final membership = await _client
           .from('household_members')
@@ -859,6 +879,18 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
     if (_activeSection == FinanceSection.accounts) {
       return _accountsContent(isWide: isWide);
+    }
+
+    if (_activeSection == FinanceSection.recurring) {
+      final household = _household;
+      if (household == null) return const SizedBox.shrink();
+
+      return RecurringScreen(
+        householdId: household['id'] as String,
+        accounts: List<Map<String, dynamic>>.from(_accounts),
+        role: _role ?? 'viewer',
+        onChanged: _refresh,
+      );
     }
 
     if (_activeSection == FinanceSection.budget) {
