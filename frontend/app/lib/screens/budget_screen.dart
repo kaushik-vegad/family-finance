@@ -55,6 +55,15 @@ class _BudgetScreenState extends State<BudgetScreen> {
   List<Map<String, dynamic>> _historyTransactions = [];
   List<FinanceCategory> _categories = [];
   bool _copying = false;
+  bool _rolloverAvailable = true;
+  List<Map<String, dynamic>> _historyBudgets = [];
+  bool _incomeAvailable = false;
+  String? _incomePlanId;
+  int? _incomePlanned;
+  int _incomeReceived = 0;
+  int _loadVersion = 0;
+  String? _carryKey;
+  Map<String, int> _carryMemo = {};
 
   bool get _canEdit => widget.role != 'viewer';
   bool get _canDeleteFamilyPlans =>
@@ -122,6 +131,21 @@ class _BudgetScreenState extends State<BudgetScreen> {
 
   String _normaliseCategory(String value) => value.trim().toLowerCase();
 
+  /// Reads every page of a query (PostgREST returns at most 1000 rows).
+  Future<List<Map<String, dynamic>>> _fetchAll(
+    Future<List<Map<String, dynamic>>> Function(int from, int to) page,
+  ) async {
+    final all = <Map<String, dynamic>>[];
+    var from = 0;
+    while (true) {
+      final rows = await page(from, from + 999);
+      all.addAll(rows);
+      if (rows.length < 1000) break;
+      from += 1000;
+    }
+    return all;
+  }
+
   Future<void> _loadBudgetData() async {
     if (!mounted) return;
     setState(() {
@@ -130,13 +154,29 @@ class _BudgetScreenState extends State<BudgetScreen> {
     });
 
     try {
-      final budgetRows = await _client
-          .from('budgets')
-          .select(
-              'id, category_name, currency_code, limit_minor, month_start, plan_scope, owner_user_id')
-          .eq('household_id', widget.householdId)
-          .eq('month_start', _monthStart)
-          .order('category_name');
+      // rollover_enabled exists once the rollover migration is applied. Until
+      // then the screen works as before, without rollover and income plans.
+      var rolloverAvailable = true;
+      List<Map<String, dynamic>> budgetRows;
+      try {
+        budgetRows = List<Map<String, dynamic>>.from(await _client
+            .from('budgets')
+            .select('id, category_name, currency_code, limit_minor, '
+                'month_start, plan_scope, owner_user_id, rollover_enabled')
+            .eq('household_id', widget.householdId)
+            .eq('month_start', _monthStart)
+            .order('category_name'));
+      } on PostgrestException catch (error) {
+        if (!error.message.contains('rollover_enabled')) rethrow;
+        rolloverAvailable = false;
+        budgetRows = List<Map<String, dynamic>>.from(await _client
+            .from('budgets')
+            .select('id, category_name, currency_code, limit_minor, '
+                'month_start, plan_scope, owner_user_id')
+            .eq('household_id', widget.householdId)
+            .eq('month_start', _monthStart)
+            .order('category_name'));
+      }
 
       // Personal budgets use the user's private Personal Workspace activity,
       // even when the plan itself was created from a Family Workspace.
@@ -158,39 +198,120 @@ class _BudgetScreenState extends State<BudgetScreen> {
 
       // Load all reversal links so an original expense is excluded even when
       // its reversal was recorded in a different month.
-      final reversalRows = await _client
-          .from('transactions')
-          .select('reversal_of_id')
-          .eq('household_id', transactionWorkspaceId)
-          .not('reversal_of_id', 'is', null);
+      final reversalRows = await _fetchAll((from, to) async =>
+          List<Map<String, dynamic>>.from(await _client
+              .from('transactions')
+              .select('id, reversal_of_id')
+              .eq('household_id', transactionWorkspaceId)
+              .not('reversal_of_id', 'is', null)
+              .order('id')
+              .range(from, to)));
 
       final reversedIds = reversalRows
           .map((row) => row['reversal_of_id']?.toString())
           .whereType<String>()
           .toSet();
 
-      // The three months before the selected one, for per-category averages.
+      // The twelve months before the selected one: averages use the last
+      // three, rollover uses all of them.
       final historyStart = DateFormat('yyyy-MM-dd')
-          .format(DateTime(_month.year, _month.month - 3));
+          .format(DateTime(_month.year, _month.month - 12));
       final historyEnd =
           DateFormat('yyyy-MM-dd').format(DateTime(_month.year, _month.month, 0));
-      final historyRows = await _client
-          .from('transactions')
-          .select(
-            'id, amount_minor, currency_code, category_name, '
-            'transaction_date, reversal_of_id',
-          )
-          .eq('household_id', transactionWorkspaceId)
-          .eq('transaction_type', 'expense')
-          .gte('transaction_date', historyStart)
-          .lte('transaction_date', historyEnd);
+      final historyRows = await _fetchAll((from, to) async =>
+          List<Map<String, dynamic>>.from(await _client
+              .from('transactions')
+              .select(
+                'id, amount_minor, currency_code, category_name, '
+                'transaction_date, reversal_of_id',
+              )
+              .eq('household_id', transactionWorkspaceId)
+              .eq('transaction_type', 'expense')
+              .gte('transaction_date', historyStart)
+              .lte('transaction_date', historyEnd)
+              .order('transaction_date')
+              .order('id')
+              .range(from, to)));
+
+      var historyBudgets = <Map<String, dynamic>>[];
+      if (rolloverAvailable) {
+        historyBudgets = await _fetchAll((from, to) async =>
+            List<Map<String, dynamic>>.from(await _client
+                .from('budgets')
+                .select('category_name, currency_code, limit_minor, '
+                    'month_start, plan_scope, rollover_enabled')
+                .eq('household_id', widget.householdId)
+                .gte('month_start', historyStart)
+                .lt('month_start', _monthStart)
+                .order('month_start')
+                .order('id')
+                .range(from, to)));
+      }
+
+      // Income plan for the month, and income actually received. Optional: if
+      // the migration is not applied yet this section is simply not shown.
+      var incomeAvailable = false;
+      String? incomePlanId;
+      int? incomePlanned;
+      var incomeReceived = 0;
+      if (rolloverAvailable) {
+        try {
+          final incomeHousehold = _planScope == 'personal'
+              ? widget.personalWorkspaceId
+              : widget.householdId;
+          var planQuery = _client
+              .from('income_plans')
+              .select('id, planned_minor')
+              .eq('household_id', incomeHousehold)
+              .eq('month_start', _monthStart)
+              .eq('currency_code', _currency)
+              .eq('plan_scope', _planScope);
+          final userId = _client.auth.currentUser?.id;
+          if (_planScope == 'personal' && userId != null) {
+            planQuery = planQuery.eq('owner_user_id', userId);
+          }
+          final planRows = await planQuery.limit(1);
+          if (planRows.isNotEmpty) {
+            incomePlanId = planRows.first['id']?.toString();
+            incomePlanned = (planRows.first['planned_minor'] as num?)?.toInt();
+          }
+          final incomeRows = await _fetchAll((from, to) async =>
+              List<Map<String, dynamic>>.from(await _client
+                  .from('transactions')
+                  .select('id, amount_minor, currency_code, reversal_of_id')
+                  .eq('household_id', transactionWorkspaceId)
+                  .eq('transaction_type', 'income')
+                  .gte('transaction_date', _monthStart)
+                  .lte('transaction_date', _monthEnd)
+                  .order('id')
+                  .range(from, to)));
+          for (final row in incomeRows) {
+            if (row['currency_code']?.toString() != _currency ||
+                row['reversal_of_id'] != null ||
+                reversedIds.contains(row['id']?.toString())) {
+              continue;
+            }
+            incomeReceived += (row['amount_minor'] as num?)?.toInt() ?? 0;
+          }
+          incomeAvailable = true;
+        } catch (_) {
+          incomeAvailable = false;
+        }
+      }
 
       if (!mounted) return;
       setState(() {
-        _budgets = List<Map<String, dynamic>>.from(budgetRows);
+        _budgets = budgetRows;
         _expenseTransactions = List<Map<String, dynamic>>.from(expenseRows);
-        _historyTransactions = List<Map<String, dynamic>>.from(historyRows);
+        _historyTransactions = historyRows;
+        _historyBudgets = historyBudgets;
         _reversedTransactionIds = reversedIds;
+        _rolloverAvailable = rolloverAvailable;
+        _incomeAvailable = incomeAvailable;
+        _incomePlanId = incomePlanId;
+        _incomePlanned = incomePlanned;
+        _incomeReceived = incomeReceived;
+        _loadVersion++;
         _loading = false;
       });
     } on PostgrestException catch (error) {
@@ -243,6 +364,8 @@ class _BudgetScreenState extends State<BudgetScreen> {
   /// Average monthly spend per category over the previous three months.
   Map<String, int> get _averages {
     final rows = <BudgetSpendRow>[];
+    final threeMonthsAgo = DateFormat('yyyy-MM-dd')
+        .format(DateTime(_month.year, _month.month - 3));
     for (final row in _historyTransactions) {
       if (row['currency_code']?.toString() != _currency ||
           row['reversal_of_id'] != null ||
@@ -250,7 +373,7 @@ class _BudgetScreenState extends State<BudgetScreen> {
         continue;
       }
       final date = row['transaction_date']?.toString() ?? '';
-      if (date.length < 7) continue;
+      if (date.length < 7 || date.compareTo(threeMonthsAgo) < 0) continue;
       final raw = row['category_name']?.toString().trim() ?? '';
       rows.add(BudgetSpendRow(
         category: raw.isEmpty ? 'Uncategorised' : raw,
@@ -261,9 +384,76 @@ class _BudgetScreenState extends State<BudgetScreen> {
     return averageMonthlySpend(rows);
   }
 
-  int get _totalBudgeted => _currencyBudgets.fold<int>(
+  /// What was carried INTO this month, per normalised category.
+  Map<String, int> get _carryByCategory {
+    if (!_rolloverAvailable) return const {};
+    final key = '$_loadVersion|$_currency|$_planScope|$_monthStart';
+    if (_carryKey == key) return _carryMemo;
+
+    final spent = <String, Map<String, int>>{};
+    for (final row in _historyTransactions) {
+      if (row['currency_code']?.toString() != _currency ||
+          row['reversal_of_id'] != null ||
+          _reversedTransactionIds.contains(row['id']?.toString())) {
+        continue;
+      }
+      final date = row['transaction_date']?.toString() ?? '';
+      if (date.length < 7) continue;
+      final raw = row['category_name']?.toString().trim() ?? '';
+      final category = _normaliseCategory(raw.isEmpty ? 'Uncategorised' : raw);
+      final months = spent.putIfAbsent(category, () => {});
+      final month = date.substring(0, 7);
+      months[month] =
+          (months[month] ?? 0) + ((row['amount_minor'] as num?)?.toInt() ?? 0);
+    }
+
+    final records = <String, Map<String, BudgetMonthRecord>>{};
+    for (final row in _historyBudgets) {
+      if (row['currency_code']?.toString() != _currency ||
+          (row['plan_scope']?.toString() ?? 'family') != _planScope) {
+        continue;
+      }
+      final date = row['month_start']?.toString() ?? '';
+      if (date.length < 7) continue;
+      final category = _normaliseCategory(row['category_name'].toString());
+      records.putIfAbsent(category, () => {})[date.substring(0, 7)] =
+          BudgetMonthRecord(
+        limit: (row['limit_minor'] as num?)?.toInt() ?? 0,
+        rollover: row['rollover_enabled'] == true,
+      );
+    }
+
+    final result = <String, int>{};
+    for (final entry in records.entries) {
+      final carry = rolloverCarry(
+        month: _month,
+        records: entry.value,
+        spent: spent[entry.key] ?? const {},
+      );
+      if (carry != 0) result[entry.key] = carry;
+    }
+    _carryKey = key;
+    _carryMemo = result;
+    return result;
+  }
+
+  int _carryFor(String category) =>
+      _carryByCategory[_normaliseCategory(category)] ?? 0;
+
+  int _availableFor(Map<String, dynamic> row) =>
+      ((row['limit_minor'] as num?)?.toInt() ?? 0) +
+      _carryFor(row['category_name']?.toString() ?? '');
+
+  /// New money allocated this month (limits only, without carry-over).
+  int get _totalLimits => _currencyBudgets.fold<int>(
         0,
         (sum, row) => sum + ((row['limit_minor'] as num?)?.toInt() ?? 0),
+      );
+
+  /// Limits plus whatever was carried in.
+  int get _totalBudgeted => _currencyBudgets.fold<int>(
+        0,
+        (sum, row) => sum + _availableFor(row),
       );
 
   int get _totalSpent => _spendingByCategory.values.fold<int>(
@@ -335,6 +525,8 @@ class _BudgetScreenState extends State<BudgetScreen> {
         initialCategory: existing?['category_name']?.toString() ?? '',
         initialAmountMinor: (existing?['limit_minor'] as num?)?.toInt(),
         suggestedCategories: _suggestedCategories,
+        rolloverAvailable: _rolloverAvailable,
+        initialRollover: existing?['rollover_enabled'] == true,
         householdId: widget.householdId,
         categories: _categories,
         canChoosePlanScope:
@@ -364,6 +556,7 @@ class _BudgetScreenState extends State<BudgetScreen> {
         await _client.from('budgets').update({
           'category_name': category,
           'limit_minor': result.limitMinor,
+          if (_rolloverAvailable) 'rollover_enabled': result.rollover,
         }).eq('id', existingId);
       } else {
         await _client.from('budgets').insert({
@@ -371,6 +564,7 @@ class _BudgetScreenState extends State<BudgetScreen> {
           'category_name': category,
           'currency_code': _currency,
           'limit_minor': result.limitMinor,
+          if (_rolloverAvailable) 'rollover_enabled': result.rollover,
           'month_start': _monthStart,
           'created_by': _client.auth.currentUser!.id,
           'plan_scope': result.planScope,
@@ -408,8 +602,8 @@ class _BudgetScreenState extends State<BudgetScreen> {
           .format(DateTime(_month.year, _month.month - 1));
       final rows = await _client
           .from('budgets')
-          .select(
-              'category_name, currency_code, limit_minor, plan_scope, owner_user_id')
+          .select('category_name, currency_code, limit_minor, plan_scope, '
+              'owner_user_id${_rolloverAvailable ? ', rollover_enabled' : ''}')
           .eq('household_id', widget.householdId)
           .eq('month_start', previous);
 
@@ -435,6 +629,8 @@ class _BudgetScreenState extends State<BudgetScreen> {
           'category_name': category,
           'currency_code': _currency,
           'limit_minor': row['limit_minor'],
+          if (_rolloverAvailable)
+            'rollover_enabled': row['rollover_enabled'] == true,
           'month_start': _monthStart,
           'created_by': userId,
           'plan_scope': scope,
@@ -593,17 +789,21 @@ class _BudgetScreenState extends State<BudgetScreen> {
   Widget _budgetCard(Map<String, dynamic> row) {
     final category = row['category_name']?.toString() ?? 'Category';
     final limit = (row['limit_minor'] as num?)?.toInt() ?? 0;
+    final carry = _carryFor(category);
+    final available = limit + carry;
     final spent = _spentFor(category);
-    final ratio = limit <= 0 ? 0.0 : spent / limit;
+    final ratio = available <= 0 ? 1.0 : spent / available;
     final percentage = ratio * 100;
-    final level = budgetAlertLevel(spent: spent, limit: limit);
+    final level = available <= 0
+        ? BudgetAlertLevel.over
+        : budgetAlertLevel(spent: spent, limit: available);
     final isOver = level == BudgetAlertLevel.over;
     final isNear = level == BudgetAlertLevel.near;
     final pace = budgetPace(
       month: _month,
       today: DateTime.now(),
       spent: spent,
-      limit: limit,
+      limit: available,
     );
     final average = _averages[_normaliseCategory(category)];
     final color = isOver
@@ -616,7 +816,7 @@ class _BudgetScreenState extends State<BudgetScreen> {
         : isNear
             ? 'Near limit'
             : 'On track';
-    final remaining = limit - spent;
+    final remaining = available - spent;
 
     return Card(
       child: Padding(
@@ -674,6 +874,12 @@ class _BudgetScreenState extends State<BudgetScreen> {
               children: [
                 _amountLabel('Spent', _money(spent)),
                 _amountLabel('Budget', _money(limit)),
+                if (carry != 0)
+                  _amountLabel(
+                    carry > 0 ? 'Carried over' : 'Overspent last month',
+                    _money(carry.abs()),
+                    valueColor: carry > 0 ? _incomeColor : _expenseColor,
+                  ),
                 _amountLabel(
                   remaining >= 0 ? 'Remaining' : 'Over by',
                   _money(remaining.abs()),
@@ -693,7 +899,9 @@ class _BudgetScreenState extends State<BudgetScreen> {
             ),
             const SizedBox(height: 6),
             Text(
-              '${percentage.toStringAsFixed(1)}% used',
+              available <= 0
+                  ? 'No budget left after last month\'s overspend'
+                  : '${percentage.toStringAsFixed(1)}% used',
               style: TextStyle(color: Colors.grey.shade600, fontSize: 11),
             ),
             if (pace != null && !isOver) ...[
@@ -708,13 +916,26 @@ class _BudgetScreenState extends State<BudgetScreen> {
                   padding: const EdgeInsets.only(top: 4),
                   child: Text(
                     'At this pace you will spend about ${_money(pace.projected)} '
-                    'this month, ${_money(pace.projected - limit)} over the limit.',
+                    'this month, ${_money(pace.projected - available)} over the limit.',
                     style: TextStyle(
                         color: _warningColor,
                         fontSize: 11,
                         fontWeight: FontWeight.w700),
                   ),
                 ),
+            ],
+            if (row['rollover_enabled'] == true) ...[
+              const SizedBox(height: 4),
+              Row(
+                children: [
+                  Icon(Icons.autorenew, size: 13, color: Colors.grey.shade600),
+                  const SizedBox(width: 4),
+                  Text(
+                    'What is left (or overspent) carries into next month',
+                    style: TextStyle(color: Colors.grey.shade600, fontSize: 11),
+                  ),
+                ],
+              ),
             ],
             if (average != null && average > 0) ...[
               const SizedBox(height: 4),
@@ -771,6 +992,87 @@ class _BudgetScreenState extends State<BudgetScreen> {
     );
   }
 
+  Future<void> _editIncomePlan() async {
+    if (!_canEdit) return;
+    final amount = await showDialog<int>(
+      context: context,
+      builder: (_) => _IncomePlanDialog(
+        initialMinor: _incomePlanned,
+        monthLabel: DateFormat('MMMM yyyy').format(_month),
+        currency: _currency,
+      ),
+    );
+    if (amount == null || !mounted) return;
+    final userId = _client.auth.currentUser?.id;
+    if (userId == null) return;
+
+    try {
+      final planId = _incomePlanId;
+      if (planId != null) {
+        await _client
+            .from('income_plans')
+            .update({'planned_minor': amount}).eq('id', planId);
+      } else {
+        await _client.from('income_plans').insert({
+          // Personal plans always live in the owner's Personal Workspace.
+          'household_id': _planScope == 'personal'
+              ? widget.personalWorkspaceId
+              : widget.householdId,
+          'month_start': _monthStart,
+          'currency_code': _currency,
+          'planned_minor': amount,
+          'plan_scope': _planScope,
+          'owner_user_id': _planScope == 'personal' ? userId : null,
+          'created_by': userId,
+        });
+      }
+      await _loadBudgetData();
+      _showMessage('Income plan saved.');
+    } on PostgrestException catch (error) {
+      _showMessage('Could not save income plan: ${error.message}');
+    } catch (error) {
+      _showMessage('Could not save income plan: $error');
+    }
+  }
+
+  Widget _incomePlanCard() {
+    final planned = _incomePlanned;
+    final allocated = _totalLimits;
+    final unplanned = (planned ?? 0) - allocated;
+
+    return _sectionCard(
+      title: 'Income plan',
+      icon: Icons.account_balance_wallet_outlined,
+      trailing: _canEdit
+          ? TextButton.icon(
+              onPressed: _editIncomePlan,
+              icon: Icon(planned == null ? Icons.add : Icons.edit_outlined,
+                  size: 16),
+              label: Text(planned == null ? 'Set expected income' : 'Edit'),
+            )
+          : null,
+      child: planned == null
+          ? Text(
+              'Enter the income you expect this month to see how much of it is still unplanned.',
+              style: TextStyle(color: Colors.grey.shade700, fontSize: 13),
+            )
+          : Wrap(
+              spacing: 28,
+              runSpacing: 10,
+              children: [
+                _amountLabel('Expected income', _money(planned)),
+                _amountLabel('Budgeted', _money(allocated)),
+                _amountLabel(
+                  unplanned >= 0 ? 'Still unplanned' : 'Over-planned by',
+                  _money(unplanned.abs()),
+                  valueColor: unplanned >= 0 ? _incomeColor : _expenseColor,
+                ),
+                _amountLabel('Received so far', _money(_incomeReceived)),
+              ],
+            ),
+    );
+  }
+
   Widget _alertSummary() {
     final over = <String>[];
     final near = <String>[];
@@ -779,9 +1081,12 @@ class _BudgetScreenState extends State<BudgetScreen> {
 
     for (final row in _currencyBudgets) {
       final category = row['category_name'].toString();
-      final limit = (row['limit_minor'] as num?)?.toInt() ?? 0;
+      final limit = _availableFor(row);
       final spent = _spentFor(category);
-      switch (budgetAlertLevel(spent: spent, limit: limit)) {
+      final level = limit <= 0
+          ? BudgetAlertLevel.over
+          : budgetAlertLevel(spent: spent, limit: limit);
+      switch (level) {
         case BudgetAlertLevel.over:
           over.add(category);
         case BudgetAlertLevel.near:
@@ -1033,6 +1338,10 @@ class _BudgetScreenState extends State<BudgetScreen> {
                 ),
                 const SizedBox(height: 14),
                 _alertSummary(),
+                if (_incomeAvailable) ...[
+                  _incomePlanCard(),
+                  const SizedBox(height: 14),
+                ],
                 _sectionCard(
                   title: 'Category budgets',
                   icon: Icons.pie_chart_outline_rounded,
@@ -1093,11 +1402,13 @@ class _BudgetInput {
   const _BudgetInput(
       {required this.category,
       required this.limitMinor,
-      required this.planScope});
+      required this.planScope,
+      this.rollover = false});
 
   final String category;
   final int limitMinor;
   final String planScope;
+  final bool rollover;
 }
 
 class _BudgetDialog extends StatefulWidget {
@@ -1105,6 +1416,8 @@ class _BudgetDialog extends StatefulWidget {
     required this.initialCategory,
     required this.initialAmountMinor,
     required this.suggestedCategories,
+    required this.rolloverAvailable,
+    required this.initialRollover,
     required this.householdId,
     required this.categories,
     required this.canChoosePlanScope,
@@ -1114,6 +1427,8 @@ class _BudgetDialog extends StatefulWidget {
   final String initialCategory;
   final int? initialAmountMinor;
   final List<String> suggestedCategories;
+  final bool rolloverAvailable;
+  final bool initialRollover;
   final String householdId;
   final List<FinanceCategory> categories;
   final bool canChoosePlanScope;
@@ -1128,11 +1443,13 @@ class _BudgetDialogState extends State<_BudgetDialog> {
   late final TextEditingController _amountController;
   String? _validationError;
   late String _planScope;
+  late bool _rollover;
 
   @override
   void initState() {
     super.initState();
     _planScope = widget.initialPlanScope;
+    _rollover = widget.initialRollover;
     _categoryController = TextEditingController(text: widget.initialCategory);
     _amountController = TextEditingController(
       text: widget.initialAmountMinor == null
@@ -1178,7 +1495,10 @@ class _BudgetDialogState extends State<_BudgetDialog> {
     Navigator.pop(
       context,
       _BudgetInput(
-          category: category, limitMinor: minor, planScope: _planScope),
+          category: category,
+          limitMinor: minor,
+          planScope: _planScope,
+          rollover: _rollover),
     );
   }
 
@@ -1249,6 +1569,15 @@ class _BudgetDialogState extends State<_BudgetDialog> {
                 onChanged: (_) => setState(() => _validationError = null),
                 onSubmitted: (_) => _submit(),
               ),
+              if (widget.rolloverAvailable)
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Carry over to next month'),
+                  subtitle: const Text(
+                      'What is left, or the overspend, is added to next month\'s budget.'),
+                  value: _rollover,
+                  onChanged: (value) => setState(() => _rollover = value),
+                ),
               if (widget.canChoosePlanScope) ...[
                 const SizedBox(height: 12),
                 DropdownButtonFormField<String>(
@@ -1289,6 +1618,86 @@ class _BudgetDialogState extends State<_BudgetDialog> {
           onPressed: _submit,
           child: const Text('Save budget'),
         ),
+      ],
+    );
+  }
+}
+
+class _IncomePlanDialog extends StatefulWidget {
+  const _IncomePlanDialog({
+    required this.initialMinor,
+    required this.monthLabel,
+    required this.currency,
+  });
+
+  final int? initialMinor;
+  final String monthLabel;
+  final String currency;
+
+  @override
+  State<_IncomePlanDialog> createState() => _IncomePlanDialogState();
+}
+
+class _IncomePlanDialogState extends State<_IncomePlanDialog> {
+  late final TextEditingController _controller = TextEditingController(
+    text: widget.initialMinor == null
+        ? ''
+        : (widget.initialMinor! / 100).toStringAsFixed(2),
+  );
+  String? _error;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final value = double.tryParse(_controller.text.trim());
+    if (value == null || !value.isFinite || value < 0) {
+      setState(() => _error = 'Enter an amount of zero or more.');
+      return;
+    }
+    Navigator.pop(context, (value * 100).round());
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text('Expected income, ${widget.monthLabel}'),
+      content: SizedBox(
+        width: 380,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            TextField(
+              controller: _controller,
+              autofocus: true,
+              keyboardType:
+                  const TextInputType.numberWithOptions(decimal: true),
+              decoration: InputDecoration(
+                labelText: 'Expected income (${widget.currency})',
+                hintText: 'e.g. 85000',
+              ),
+              onChanged: (_) => setState(() => _error = null),
+              onSubmitted: (_) => _submit(),
+            ),
+            if (_error != null) ...[
+              const SizedBox(height: 10),
+              Text(_error!,
+                  style: TextStyle(
+                      color: Theme.of(context).colorScheme.error, fontSize: 12)),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(onPressed: _submit, child: const Text('Save')),
       ],
     );
   }
