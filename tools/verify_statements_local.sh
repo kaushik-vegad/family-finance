@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Verifies the credit-card statements migration on a THROWAWAY local PostgreSQL.
+# Verifies the credit-card statements migrations on a THROWAWAY local PostgreSQL.
 # No Docker, no Supabase, no hosted project: it starts a temporary database in
 # a temp folder, applies every migration in supabase/migrations, runs
 # verify_credit_card_statements.sql, then deletes everything.

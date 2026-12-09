@@ -1,4 +1,5 @@
--- Verification for migration 20261209000100_credit_card_statements.sql
+-- Verification for migrations 20261209000100_credit_card_statements.sql and
+-- 20261209000200_auto_link_card_payments.sql
 --
 -- Run against a LOCAL / scratch database ONLY, never the hosted project:
 --   psql "$LOCAL_DB_URL" -v ON_ERROR_STOP=1 -f verify_credit_card_statements.sql
@@ -69,7 +70,7 @@ SELECT v, lower(k) || '@example.test' FROM ff_test.ids;
 DO $$
 DECLARE
   v_fam uuid; v_pers_a uuid;
-  v_bank uuid; v_card uuid; v_card2 uuid; v_cash uuid;
+  v_bank uuid; v_card uuid; v_card2 uuid; v_card3 uuid; v_cash uuid;
   v_pbank uuid; v_pcard uuid;
   v_t uuid;
 BEGIN
@@ -87,6 +88,8 @@ BEGIN
   INSERT INTO public.accounts (household_id, name, account_type, visibility, currency_code)
   VALUES (v_fam, 'Shared card 2', 'credit_card', 'shared', 'INR') RETURNING id INTO v_card2;
   INSERT INTO public.accounts (household_id, name, account_type, visibility, currency_code)
+  VALUES (v_fam, 'Shared card 3', 'credit_card', 'shared', 'INR') RETURNING id INTO v_card3;
+  INSERT INTO public.accounts (household_id, name, account_type, visibility, currency_code)
   VALUES (v_fam, 'Shared cash', 'cash', 'shared', 'INR') RETURNING id INTO v_cash;
 
   SELECT id INTO v_pers_a FROM public.households
@@ -98,29 +101,31 @@ BEGIN
 
   INSERT INTO ff_test.ids VALUES
     ('fam', v_fam), ('pers_a', v_pers_a), ('bank', v_bank), ('card', v_card),
-    ('card2', v_card2), ('cash', v_cash), ('pbank', v_pbank), ('pcard', v_pcard);
+    ('card2', v_card2), ('card3', v_card3), ('cash', v_cash), ('pbank', v_pbank), ('pcard', v_pcard);
 
+  -- Setup transfers are dated 60 days ago so they pre-date every statement and are
+  -- NOT auto-linked; the manual-linking tests below stay deterministic.
   -- Transfers into the card: T1 30000, T2 70000, T3 80000 (bank), T4 5000 (cash),
   -- T5 9000 into the OTHER card.
   INSERT INTO public.transactions (household_id, transaction_type, account_id, transfer_account_id,
     amount_minor, currency_code, category_name, transaction_date, created_by)
-  VALUES (v_fam,'transfer',v_bank,v_card,30000,'INR','Card payment',current_date,ff_test.id('A'))
+  VALUES (v_fam,'transfer',v_bank,v_card,30000,'INR','Card payment',current_date-60,ff_test.id('A'))
   RETURNING id INTO v_t; INSERT INTO ff_test.ids VALUES ('T1', v_t);
   INSERT INTO public.transactions (household_id, transaction_type, account_id, transfer_account_id,
     amount_minor, currency_code, category_name, transaction_date, created_by)
-  VALUES (v_fam,'transfer',v_bank,v_card,70000,'INR','Card payment',current_date,ff_test.id('A'))
+  VALUES (v_fam,'transfer',v_bank,v_card,70000,'INR','Card payment',current_date-60,ff_test.id('A'))
   RETURNING id INTO v_t; INSERT INTO ff_test.ids VALUES ('T2', v_t);
   INSERT INTO public.transactions (household_id, transaction_type, account_id, transfer_account_id,
     amount_minor, currency_code, category_name, transaction_date, created_by)
-  VALUES (v_fam,'transfer',v_bank,v_card,80000,'INR','Card payment',current_date,ff_test.id('A'))
+  VALUES (v_fam,'transfer',v_bank,v_card,80000,'INR','Card payment',current_date-60,ff_test.id('A'))
   RETURNING id INTO v_t; INSERT INTO ff_test.ids VALUES ('T3', v_t);
   INSERT INTO public.transactions (household_id, transaction_type, account_id, transfer_account_id,
     amount_minor, currency_code, category_name, transaction_date, created_by)
-  VALUES (v_fam,'transfer',v_cash,v_card,5000,'INR','Card payment',current_date,ff_test.id('A'))
+  VALUES (v_fam,'transfer',v_cash,v_card,5000,'INR','Card payment',current_date-60,ff_test.id('A'))
   RETURNING id INTO v_t; INSERT INTO ff_test.ids VALUES ('T4', v_t);
   INSERT INTO public.transactions (household_id, transaction_type, account_id, transfer_account_id,
     amount_minor, currency_code, category_name, transaction_date, created_by)
-  VALUES (v_fam,'transfer',v_bank,v_card2,9000,'INR','Card payment',current_date,ff_test.id('A'))
+  VALUES (v_fam,'transfer',v_bank,v_card2,9000,'INR','Card payment',current_date-60,ff_test.id('A'))
   RETURNING id INTO v_t; INSERT INTO ff_test.ids VALUES ('T5', v_t);
 END $$;
 
@@ -395,6 +400,103 @@ END $$;
 SELECT ff_test.expect_error(
   format('SELECT public.allocate_statement_payment(%L, %L, 1)', ff_test.id('PS1'), ff_test.id('T3')),
   'permission', 'another user cannot allocate to a personal-workspace statement');
+
+
+-- ---------------------------------------------------------------------------
+-- 8. Automatic linking of payments (migration 20261209000200)
+-- ---------------------------------------------------------------------------
+SELECT ff_test.login(ff_test.id('A'));
+DO $$
+DECLARE sa uuid; sb uuid; sc uuid; sd uuid; x1 uuid; x3 uuid; r record; n_before bigint;
+BEGIN
+  -- FIFO: two open statements on card3, then ONE payment that covers both.
+  INSERT INTO public.credit_card_statements (account_id, household_id, statement_period_start,
+    statement_period_end, statement_date, payment_due_date, total_amount_minor, minimum_due_minor)
+  VALUES (ff_test.id('card3'), ff_test.id('fam'), current_date-50, current_date-20,
+          current_date-20, current_date+10, 50000, 2500) RETURNING id INTO sa;
+  INSERT INTO public.credit_card_statements (account_id, household_id, statement_period_start,
+    statement_period_end, statement_date, payment_due_date, total_amount_minor, minimum_due_minor)
+  VALUES (ff_test.id('card3'), ff_test.id('fam'), current_date-19, current_date-10,
+          current_date-10, current_date+15, 30000, 1000) RETURNING id INTO sb;
+
+  INSERT INTO public.transactions (household_id, transaction_type, account_id, transfer_account_id,
+    amount_minor, currency_code, category_name, transaction_date, created_by)
+  VALUES (ff_test.id('fam'), 'transfer', ff_test.id('bank'), ff_test.id('card3'),
+          60000, 'INR', 'Card payment', current_date, ff_test.id('A'));
+
+  SELECT * INTO r FROM public.credit_card_statement_summary WHERE id = sa;
+  PERFORM ff_test.check_(r.paid_minor = 50000 AND r.status = 'paid',
+    'auto-link: a new transfer fills the OLDEST statement first');
+  SELECT * INTO r FROM public.credit_card_statement_summary WHERE id = sb;
+  PERFORM ff_test.check_(r.paid_minor = 10000 AND r.status = 'partially_paid',
+    'auto-link: the rest of the transfer goes to the next statement');
+
+  -- A payment dated BEFORE the statement date is not applied.
+  INSERT INTO public.transactions (household_id, transaction_type, account_id, transfer_account_id,
+    amount_minor, currency_code, category_name, transaction_date, created_by)
+  VALUES (ff_test.id('fam'), 'transfer', ff_test.id('bank'), ff_test.id('card3'),
+          5000, 'INR', 'Card payment', current_date-30, ff_test.id('A'));
+  PERFORM ff_test.check_(
+    (SELECT unallocated_minor FROM public.credit_card_unallocated_payments
+     WHERE card_account_id = ff_test.id('card3') AND transaction_date = current_date-30) = 5000,
+    'auto-link: a payment dated before the statement date stays unlinked');
+
+  -- Leftover payments, then pick-up by a statement added later (card2).
+  INSERT INTO public.credit_card_statements (account_id, household_id, statement_period_start,
+    statement_period_end, statement_date, payment_due_date, total_amount_minor, minimum_due_minor)
+  VALUES (ff_test.id('card2'), ff_test.id('fam'), current_date-35, current_date-5,
+          current_date-5, current_date+10, 100000, 5000) RETURNING id INTO sc;
+  INSERT INTO public.transactions (household_id, transaction_type, account_id, transfer_account_id,
+    amount_minor, currency_code, category_name, transaction_date, created_by)
+  VALUES (ff_test.id('fam'), 'transfer', ff_test.id('bank'), ff_test.id('card2'),
+          30000, 'INR', 'Card payment', current_date, ff_test.id('A')) RETURNING id INTO x1;
+  INSERT INTO public.transactions (household_id, transaction_type, account_id, transfer_account_id,
+    amount_minor, currency_code, category_name, transaction_date, created_by)
+  VALUES (ff_test.id('fam'), 'transfer', ff_test.id('cash'), ff_test.id('card2'),
+          60000, 'INR', 'Card payment', current_date, ff_test.id('A'));
+  INSERT INTO public.transactions (household_id, transaction_type, account_id, transfer_account_id,
+    amount_minor, currency_code, category_name, transaction_date, created_by)
+  VALUES (ff_test.id('fam'), 'transfer', ff_test.id('bank'), ff_test.id('card2'),
+          50000, 'INR', 'Card payment', current_date, ff_test.id('A')) RETURNING id INTO x3;
+
+  SELECT * INTO r FROM public.credit_card_statement_summary WHERE id = sc;
+  PERFORM ff_test.check_(r.paid_minor = 100000 AND r.status = 'paid',
+    'auto-link: several transfers (bank and cash) fill one statement exactly');
+  PERFORM ff_test.check_(
+    (SELECT unallocated_minor FROM public.credit_card_unallocated_payments
+     WHERE transaction_id = x3) = 40000,
+    'auto-link: the part of a payment that exceeds the statement stays unlinked');
+
+  INSERT INTO public.credit_card_statements (account_id, household_id, statement_period_start,
+    statement_period_end, statement_date, payment_due_date, total_amount_minor, minimum_due_minor)
+  VALUES (ff_test.id('card2'), ff_test.id('fam'), current_date-4, current_date-2,
+          current_date-2, current_date+20, 20000, 1000) RETURNING id INTO sd;
+  SELECT * INTO r FROM public.credit_card_statement_summary WHERE id = sd;
+  PERFORM ff_test.check_(r.paid_minor = 20000 AND r.status = 'paid',
+    'auto-link: a newly added statement picks up existing unlinked payments');
+  PERFORM ff_test.check_(
+    (SELECT unallocated_minor FROM public.credit_card_unallocated_payments
+     WHERE transaction_id = x3) = 20000,
+    'auto-link: leftover amount is reduced correctly');
+
+  -- Reversal: the payment stops counting and nothing new is linked.
+  SELECT count(*) INTO n_before FROM public.credit_card_statement_payments;
+  PERFORM public.reverse_transaction(x1, 'Verification reversal of a linked payment');
+  SELECT * INTO r FROM public.credit_card_statement_summary WHERE id = sc;
+  PERFORM ff_test.check_(r.paid_minor = 70000 AND r.status = 'partially_paid',
+    'auto-link: reversing a linked payment reopens the statement');
+  PERFORM ff_test.check_(
+    (SELECT count(*) FROM public.credit_card_statement_payments) = n_before,
+    'auto-link: a reversal row is never linked as a payment');
+
+  -- Manual unlink still works and is not undone by the automatic linking.
+  PERFORM public.remove_statement_payment(
+    (SELECT id FROM public.credit_card_statement_payments
+     WHERE statement_id = sd LIMIT 1));
+  SELECT * INTO r FROM public.credit_card_statement_summary WHERE id = sd;
+  PERFORM ff_test.check_(r.paid_minor = 0 AND r.status <> 'paid',
+    'manual unlink still works after automatic linking');
+END $$;
 
 RESET ROLE;
 DO $$
