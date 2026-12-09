@@ -1,0 +1,100 @@
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+import '../models/finance_category.dart';
+
+/// Data access for categories. Permissions are enforced by the database.
+class CategoryService {
+  CategoryService([SupabaseClient? client])
+      : _client = client ?? Supabase.instance.client;
+
+  final SupabaseClient _client;
+
+  Future<List<FinanceCategory>> load(String householdId) async {
+    final rows = await _client
+        .from('categories')
+        .select()
+        .eq('household_id', householdId)
+        .order('sort_order')
+        .order('name');
+    return [
+      for (final row in rows)
+        FinanceCategory.fromJson(Map<String, dynamic>.from(row)),
+    ];
+  }
+
+  /// Loads the workspace's categories. When there are none yet, people who can
+  /// write add the default list and import the names already in use. Never
+  /// throws: if the migration is not installed yet, the result is an empty
+  /// list and the app falls back to free-text categories.
+  Future<List<FinanceCategory>> loadOrSeed(
+    String householdId, {
+    required bool canWrite,
+  }) async {
+    try {
+      var list = await load(householdId);
+      if (list.isEmpty && canWrite) {
+        await _client.rpc('ensure_categories',
+            params: {'p_household_id': householdId});
+        list = await load(householdId);
+      }
+      return list;
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// Adds any missing defaults and imports names used in transactions,
+  /// budgets and recurring schedules. Returns how many were added.
+  Future<int> addDefaultsAndImport(String householdId) async {
+    final result = await _client
+        .rpc('ensure_categories', params: {'p_household_id': householdId});
+    return result is num ? result.toInt() : 0;
+  }
+
+  /// Creates a category. If the name already exists (even hidden), that one is
+  /// returned, and shown again if it was hidden.
+  Future<FinanceCategory> create({
+    required String householdId,
+    required String name,
+    required String kind,
+    String? groupName,
+  }) async {
+    final userId = _client.auth.currentUser!.id;
+    try {
+      final row = await _client
+          .from('categories')
+          .insert({
+            'household_id': householdId,
+            'name': name.trim(),
+            'kind': kind,
+            'group_name':
+                (groupName ?? '').trim().isEmpty ? 'My categories' : groupName!.trim(),
+            'created_by': userId,
+          })
+          .select()
+          .single();
+      return FinanceCategory.fromJson(Map<String, dynamic>.from(row));
+    } on PostgrestException catch (error) {
+      if (error.code != '23505') rethrow;
+      final existing = (await load(householdId)).firstWhere(
+        (c) => c.kind == kind && categoryKey(c.name) == categoryKey(name),
+      );
+      if (!existing.isActive) await setActive(existing.id, true);
+      return existing;
+    }
+  }
+
+  Future<void> setActive(String id, bool active) async {
+    await _client.from('categories').update({'is_active': active}).eq('id', id);
+  }
+
+  String describeError(Object error) {
+    final text = error is PostgrestException ? error.message : error.toString();
+    if (text.contains('categories') &&
+        (text.contains('does not exist') || text.contains('schema cache'))) {
+      return 'Categories are not set up on the database yet. '
+          'Apply the 20261211000100_categories migration first.';
+    }
+    return text;
+  }
+}

@@ -5,6 +5,7 @@ enum FinanceSection {
   accounts,
   transactions,
   recurring,
+  categories,
   budget,
   cashFlow,
   balanceSheet,
@@ -21,6 +22,7 @@ extension FinanceSectionDetails on FinanceSection {
         FinanceSection.accounts => 'Accounts',
         FinanceSection.transactions => 'Transactions',
         FinanceSection.recurring => 'Recurring',
+        FinanceSection.categories => 'Categories',
         FinanceSection.budget => 'Budget',
         FinanceSection.cashFlow => 'Cash Flow',
         FinanceSection.balanceSheet => 'Balance Sheet',
@@ -40,6 +42,8 @@ extension FinanceSectionDetails on FinanceSection {
           'Search, filter and review household transactions.',
         FinanceSection.recurring =>
           'Rent, EMIs, subscriptions, salary and bills that repeat.',
+        FinanceSection.categories =>
+          'Organise expense and income categories used everywhere.',
         FinanceSection.budget => 'Plan monthly spending limits by category.',
         FinanceSection.cashFlow =>
           'Understand money coming in and going out over time.',
@@ -62,6 +66,7 @@ extension FinanceSectionDetails on FinanceSection {
         FinanceSection.accounts => Icons.account_balance_wallet_outlined,
         FinanceSection.transactions => Icons.swap_horiz_rounded,
         FinanceSection.recurring => Icons.event_repeat_outlined,
+        FinanceSection.categories => Icons.category_outlined,
         FinanceSection.budget => Icons.pie_chart_outline_rounded,
         FinanceSection.cashFlow => Icons.show_chart_rounded,
         FinanceSection.balanceSheet => Icons.account_balance_outlined,
@@ -77,6 +82,7 @@ extension FinanceSectionDetails on FinanceSection {
       this == FinanceSection.accounts ||
       this == FinanceSection.transactions ||
       this == FinanceSection.recurring ||
+      this == FinanceSection.categories ||
       this == FinanceSection.budget ||
       this == FinanceSection.balanceSheet ||
       this == FinanceSection.reports ||
@@ -105,6 +111,7 @@ class FinanceSidebar extends StatelessWidget {
     FinanceSection.accounts,
     FinanceSection.transactions,
     FinanceSection.recurring,
+    FinanceSection.categories,
     FinanceSection.budget,
     FinanceSection.cashFlow,
     FinanceSection.balanceSheet,
