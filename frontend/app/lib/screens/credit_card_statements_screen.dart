@@ -1260,7 +1260,7 @@ class _AllocatePaymentDialogState extends State<AllocatePaymentDialog> {
               ),
               const SizedBox(height: 12),
               DropdownButtonFormField<String>(
-                value: _selectedId,
+                initialValue: _selectedId,
                 isExpanded: true,
                 decoration: const InputDecoration(labelText: 'Payment'),
                 items: [
