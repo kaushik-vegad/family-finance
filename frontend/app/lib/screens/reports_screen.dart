@@ -468,6 +468,78 @@ class _ReportsScreenState extends State<ReportsScreen> {
     );
   }
 
+  Widget _categorySection(String type) {
+    final items = _categoryTotals(type);
+    final total = type == 'income' ? _incomeTotal : _expenseTotal;
+    final color = type == 'income' ? _incomeColor : _expenseColor;
+    final label =
+        type == 'income' ? 'Income by category' : 'Expenses by category';
+
+    if (items.isEmpty) {
+      return _sectionCard(
+        title: label,
+        icon: Icons.pie_chart_outline_rounded,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 18),
+          child: Center(
+            child: Text(
+                'No ${type == 'income' ? 'income' : 'expense'} records in this period.'),
+          ),
+        ),
+      );
+    }
+
+    return _sectionCard(
+      title: label,
+      icon: Icons.pie_chart_outline_rounded,
+      child: Column(
+        children: items.map((item) {
+          final percentage = total == 0 ? 0.0 : item.amount / total * 100;
+          final progress = (percentage / 100).clamp(0.0, 1.0);
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 14),
+            child: Column(
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(item.category,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontWeight: FontWeight.w600)),
+                    ),
+                    const SizedBox(width: 12),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        Text(_money(item.amount),
+                            style:
+                                const TextStyle(fontWeight: FontWeight.w700)),
+                        Text('${percentage.toStringAsFixed(1)}%',
+                            style: TextStyle(
+                                color: AppColors.inkSoft, fontSize: 11)),
+                      ],
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 7),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(20),
+                  child: LinearProgressIndicator(
+                    value: progress,
+                    minHeight: 9,
+                    color: color,
+                    backgroundColor: AppColors.outline,
+                  ),
+                ),
+              ],
+            ),
+          );
+        }).toList(),
+      ),
+    );
+  }
+
   Widget _monthlySection() {
     final months = _monthlyTotals;
     final maxValue = months.fold<int>(
@@ -892,6 +964,24 @@ class _ReportsScreenState extends State<ReportsScreen> {
                   money: (v) => _money(v),
                   periodLabel: rangeLabel,
                 ),
+                const SizedBox(height: 16),
+                LayoutBuilder(builder: (context, c) {
+                  if (c.maxWidth < 900) {
+                    return Column(children: [
+                      _categorySection('expense'),
+                      const SizedBox(height: 16),
+                      _categorySection('income'),
+                    ]);
+                  }
+                  return Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(child: _categorySection('expense')),
+                      const SizedBox(width: 16),
+                      Expanded(child: _categorySection('income')),
+                    ],
+                  );
+                }),
                 const SizedBox(height: 16),
                 _recentRows(),
                 const SizedBox(height: 12),
