@@ -378,54 +378,63 @@ class _ReportsScreenState extends State<ReportsScreen> {
     required Color color,
     String? footnote,
   }) {
-    return SizedBox(
-      width: 245,
-      child: Card(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Row(
-            children: [
-              Container(
-                width: 42,
-                height: 42,
-                decoration: BoxDecoration(
-                  color: color.withValues(alpha: 0.11),
-                  borderRadius: BorderRadius.circular(13),
-                ),
-                child: Icon(icon, color: color),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(label,
-                        style: TextStyle(
-                            color: AppColors.inkSoft, fontSize: 12)),
-                    const SizedBox(height: 5),
-                    Text(
-                      value,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                    if (footnote != null) ...[
-                      const SizedBox(height: 2),
-                      Text(footnote,
-                          style: TextStyle(
-                              color: AppColors.inkSoft, fontSize: 10)),
-                    ],
-                  ],
-                ),
-              ),
-            ],
+    return SoftCard(
+      padding: const EdgeInsets.all(16),
+      child: Row(
+        children: [
+          Container(
+            width: 44,
+            height: 44,
+            decoration: BoxDecoration(
+              color: color.withValues(alpha: 0.11),
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Icon(icon, color: color),
           ),
-        ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(label,
+                    style: const TextStyle(
+                        color: AppColors.inkSoft, fontSize: 12)),
+                const SizedBox(height: 4),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    value,
+                    maxLines: 1,
+                    style: const TextStyle(
+                        fontSize: 19, fontWeight: FontWeight.w700),
+                  ),
+                ),
+                if (footnote != null) ...[
+                  const SizedBox(height: 2),
+                  Text(footnote,
+                      style: const TextStyle(
+                          color: AppColors.inkSoft, fontSize: 11)),
+                ],
+              ],
+            ),
+          ),
+        ],
       ),
     );
+  }
+
+  Widget _metricRow(List<Widget> cards) {
+    return LayoutBuilder(builder: (context, c) {
+      const gap = 14.0;
+      final cols = c.maxWidth >= 900 ? 4 : 2;
+      final w = (c.maxWidth - gap * (cols - 1)) / cols;
+      return Wrap(
+        spacing: gap,
+        runSpacing: gap,
+        children: [for (final card in cards) SizedBox(width: w, child: card)],
+      );
+    });
   }
 
   Widget _sectionCard({
@@ -433,29 +442,27 @@ class _ReportsScreenState extends State<ReportsScreen> {
     required IconData icon,
     required Widget child,
   }) {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(18),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(icon, color: _primaryColor, size: 20),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(title,
-                      style: const TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w800,
-                      )),
-                ),
-              ],
-            ),
-            const SizedBox(height: 16),
-            child,
-          ],
-        ),
+    return SoftCard(
+      padding: const EdgeInsets.all(20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(icon, color: AppColors.violet, size: 20),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(title,
+                    style: const TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w700,
+                    )),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          child,
+        ],
       ),
     );
   }
@@ -519,9 +526,9 @@ class _ReportsScreenState extends State<ReportsScreen> {
                   borderRadius: BorderRadius.circular(20),
                   child: LinearProgressIndicator(
                     value: progress,
-                    minHeight: 7,
+                    minHeight: 9,
                     color: color,
-                    backgroundColor: color.withValues(alpha: 0.10),
+                    backgroundColor: AppColors.outline,
                   ),
                 ),
               ],
@@ -560,11 +567,18 @@ class _ReportsScreenState extends State<ReportsScreen> {
               child: Center(child: Text('No monthly activity in this period.')),
             )
           else
-            SingleChildScrollView(
+            LayoutBuilder(builder: (context, constraints) {
+              final barWidth = months.length <= 3 ? 30.0 : 17.0;
+              return SingleChildScrollView(
               scrollDirection: Axis.horizontal,
-              child: SizedBox(
-                width: math.max(560.0, months.length * 92.0),
-                height: 205,
+              child: Container(
+                width: math.max(constraints.maxWidth, months.length * 92.0),
+                height: 215,
+                padding: const EdgeInsets.only(top: 8),
+                decoration: BoxDecoration(
+                  color: AppColors.background.withValues(alpha: 0.6),
+                  borderRadius: BorderRadius.circular(16),
+                ),
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: months.map((item) {
@@ -589,9 +603,11 @@ class _ReportsScreenState extends State<ReportsScreen> {
                                     mainAxisAlignment: MainAxisAlignment.center,
                                     crossAxisAlignment: CrossAxisAlignment.end,
                                     children: [
-                                      _chartBar(incomeHeight, _incomeColor),
+                                      _chartBar(incomeHeight, _incomeColor,
+                                          barWidth),
                                       const SizedBox(width: 5),
-                                      _chartBar(expenseHeight, _expenseColor),
+                                      _chartBar(expenseHeight, _expenseColor,
+                                          barWidth),
                                     ],
                                   ),
                                 ),
@@ -609,15 +625,16 @@ class _ReportsScreenState extends State<ReportsScreen> {
                   }).toList(),
                 ),
               ),
-            ),
+            );
+            }),
         ],
       ),
     );
   }
 
-  Widget _chartBar(double height, Color color) {
+  Widget _chartBar(double height, Color color, [double width = 17]) {
     return Container(
-      width: 17,
+      width: width,
       height: height == 0 ? 2.0 : math.max(4.0, height),
       decoration: BoxDecoration(
         color: color,
@@ -714,42 +731,66 @@ class _ReportsScreenState extends State<ReportsScreen> {
                     ? _money(amount, currency: originalCurrency)
                     : _money(conversion.convertedAmountMinor);
 
-                return ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: CircleAvatar(
-                    backgroundColor: color.withValues(alpha: 0.11),
-                    foregroundColor: color,
-                    child: Icon(
-                      isIncome ? Icons.south_west : Icons.north_east,
-                    ),
+                final errorColor = Theme.of(context).colorScheme.error;
+                return Container(
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  decoration: const BoxDecoration(
+                    border:
+                        Border(bottom: BorderSide(color: AppColors.outline)),
                   ),
-                  title: Text(
-                    title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  subtitle: Column(
+                  child: Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: subtitleLines.map((line) {
-                      return Text(
-                        line,
-                        style: TextStyle(
-                          color: line.startsWith('Not converted')
-                              ? Theme.of(context).colorScheme.error
-                              : null,
+                    children: [
+                      Container(
+                        width: 42,
+                        height: 42,
+                        decoration: BoxDecoration(
+                          color: color.withValues(alpha: 0.11),
+                          borderRadius: BorderRadius.circular(14),
                         ),
-                      );
-                    }).toList(),
-                  ),
-                  trailing: Text(
-                    '${isIncome ? '+' : '−'}$displayAmount',
-                    style: TextStyle(
-                      color: conversion == null
-                          ? Theme.of(context).colorScheme.error
-                          : color,
-                      fontWeight: FontWeight.w800,
-                    ),
+                        child: Icon(
+                            isIncome ? Icons.south_west : Icons.north_east,
+                            color: color,
+                            size: 20),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                    fontWeight: FontWeight.w600,
+                                    fontSize: 15)),
+                            const SizedBox(height: 3),
+                            for (final line in subtitleLines)
+                              Padding(
+                                padding: const EdgeInsets.only(bottom: 1),
+                                child: Text(
+                                  line,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: line.startsWith('Not converted')
+                                        ? errorColor
+                                        : AppColors.inkSoft,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Text(
+                        '${isIncome ? '+' : '−'}$displayAmount',
+                        style: TextStyle(
+                          color: conversion == null ? errorColor : color,
+                          fontWeight: FontWeight.w700,
+                          fontSize: 15,
+                        ),
+                      ),
+                    ],
                   ),
                 );
               }).toList(),
@@ -851,10 +892,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                   ),
                 )
               else ...[
-                Wrap(
-                  spacing: 12,
-                  runSpacing: 12,
-                  children: [
+                _metricRow([
                     _metricCard(
                       label: 'Total income',
                       value: _money(_incomeTotal),
@@ -883,11 +921,17 @@ class _ReportsScreenState extends State<ReportsScreen> {
                       color: _primaryColor,
                       footnote: 'Income and expenses with valid exchange rates',
                     ),
-                  ],
-                ),
+                ]),
                 const SizedBox(height: 16),
                 if (_missingConversionCount > 0) ...[
-                  Card(
+                  Container(
+                    decoration: BoxDecoration(
+                      color: Theme.of(context)
+                          .colorScheme
+                          .error
+                          .withValues(alpha: 0.08),
+                      borderRadius: BorderRadius.circular(20),
+                    ),
                     child: ListTile(
                       leading: Icon(
                         Icons.warning_amber_rounded,
@@ -907,9 +951,23 @@ class _ReportsScreenState extends State<ReportsScreen> {
                 ],
                 _monthlySection(),
                 const SizedBox(height: 16),
-                _categorySection('expense'),
-                const SizedBox(height: 16),
-                _categorySection('income'),
+                LayoutBuilder(builder: (context, c) {
+                  if (c.maxWidth < 900) {
+                    return Column(children: [
+                      _categorySection('expense'),
+                      const SizedBox(height: 16),
+                      _categorySection('income'),
+                    ]);
+                  }
+                  return Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(child: _categorySection('expense')),
+                      const SizedBox(width: 16),
+                      Expanded(child: _categorySection('income')),
+                    ],
+                  );
+                }),
                 const SizedBox(height: 16),
                 _recentRows(),
                 const SizedBox(height: 12),
