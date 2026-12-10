@@ -755,7 +755,7 @@ const _patternStopWords = {
   'okhdfcbank', 'oksbi', 'ybl', 'ibl', 'axl', 'icici', 'hdfc', 'axis', 'sbi',
   'kotak', 'pay', 'online', 'txn', 'mobile', 'net', 'netbanking', 'billpay',
   'billdesk', 'charges', 'chq', 'cheque', 'dr', 'cr', 'mb', 'ach', 'nach',
-  'int', 'for', 'ref', 'no', 'upiar', 'upiout', 'sent', 'received', 'paid',
+  'int', 'for', 'no', 'upiar', 'upiout', 'sent', 'received', 'paid',
 };
 
 /// Suggests a short match word for a new rule from a transaction description,
