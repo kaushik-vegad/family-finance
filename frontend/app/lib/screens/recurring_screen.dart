@@ -973,9 +973,7 @@ class _RecurringFormDialogState extends State<RecurringFormDialog> {
               ),
               if (_error != null) ...[
                 const SizedBox(height: 8),
-                Text(_error!,
-                    style:
-                        TextStyle(color: Theme.of(context).colorScheme.error)),
+                DialogErrorText(_error!),
               ],
             ],
           ),
