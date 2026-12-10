@@ -1,0 +1,18 @@
+# Security headers for Cloudflare Pages. Flutter copies this file into
+# build/web, and Cloudflare reads it from the root of the deployed folder.
+#
+# Content-Security-Policy (enforced) stops other sites putting the app in a
+# frame, and blocks plugins and foreign form posts. It cannot break the app.
+#
+# Content-Security-Policy-Report-Only is the full script policy. It logs
+# problems in the browser console but blocks nothing. Once the deployed app
+# runs with no reports, it can be turned into an enforced policy.
+
+/*
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()
+  Cross-Origin-Opener-Policy: same-origin
+  Content-Security-Policy: frame-ancestors 'none'; base-uri 'self'; object-src 'none'; form-action 'self'
+  Content-Security-Policy-Report-Only: default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'unsafe-inline' https://www.gstatic.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://www.gstatic.com; font-src 'self' data: https://fonts.gstatic.com https://www.gstatic.com; connect-src 'self' https://*.supabase.co wss://*.supabase.co https://api.mfapi.in https://www.gstatic.com https://fonts.gstatic.com; worker-src 'self' blob:

@@ -1,11 +1,11 @@
 {
-    "name": "family_finance",
-    "short_name": "family_finance",
+    "name": "Family Finance",
+    "short_name": "Family Finance",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "background_color": "#F6F8FC",
+    "theme_color": "#246BFD",
+    "description": "Family Finance: accounts, budgets, cards, loans and investments in one place.",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

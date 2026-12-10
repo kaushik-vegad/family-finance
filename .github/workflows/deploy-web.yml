@@ -1,0 +1,45 @@
+# Builds the web app and publishes it to Cloudflare Pages.
+# Run it by hand: Actions > Deploy web > Run workflow.
+#
+# One-time setup is in docs/RELEASE.md. Secrets needed (Settings > Secrets and
+# variables > Actions):
+#   SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY   (the PUBLISHABLE key only)
+#   CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID
+# Variable (optional): CLOUDFLARE_PAGES_PROJECT (default: family-finance)
+name: Deploy web
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Build
+        working-directory: frontend/app
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
+        run: |
+          flutter pub get
+          flutter build web --release \
+            --dart-define=SUPABASE_URL="$SUPABASE_URL" \
+            --dart-define=SUPABASE_PUBLISHABLE_KEY="$SUPABASE_PUBLISHABLE_KEY"
+
+      - name: Publish to Cloudflare Pages
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: pages deploy frontend/app/build/web --project-name=${{ vars.CLOUDFLARE_PAGES_PROJECT || 'family-finance' }}

@@ -1,0 +1,32 @@
+# Supabase free projects pause after a week with little database activity.
+# This sends one small read request twice a week so a quiet week does not pause
+# the project. It only needs the PUBLISHABLE key; the request is refused by the
+# database's own rules and returns no data.
+#
+# Secrets: SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY.
+# Note: GitHub switches off scheduled workflows in a repository that has had no
+# activity for 60 days. Re-enable it under Actions if that happens.
+name: Keep Supabase awake
+
+on:
+  schedule:
+    - cron: '17 4 * * 1,4'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Ping
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
+        run: |
+          code=$(curl -sS -o /dev/null -w '%{http_code}' \
+            -H "apikey: $SUPABASE_PUBLISHABLE_KEY" \
+            "$SUPABASE_URL/rest/v1/households?select=id&limit=1")
+          echo "Supabase answered HTTP $code"
+          case "$code" in 2*|401|403) exit 0 ;; *) exit 1 ;; esac
