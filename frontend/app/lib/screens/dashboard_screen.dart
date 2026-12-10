@@ -1993,30 +1993,34 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
     return LayoutBuilder(builder: (context, constraints) {
       if (constraints.maxWidth > 700) {
-        return Row(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Expanded(flex: 2, child: hero),
-            const SizedBox(width: 14),
-            Expanded(child: incomeCard),
-            const SizedBox(width: 14),
-            Expanded(child: expenseCard),
-            const SizedBox(width: 14),
-            Expanded(child: reversedCard),
-          ],
+        return IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(flex: 2, child: hero),
+              const SizedBox(width: 14),
+              Expanded(child: incomeCard),
+              const SizedBox(width: 14),
+              Expanded(child: expenseCard),
+              const SizedBox(width: 14),
+              Expanded(child: reversedCard),
+            ],
+          ),
         );
       }
       return Column(
         children: [
           hero,
           const SizedBox(height: 14),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Expanded(child: incomeCard),
-              const SizedBox(width: 12),
-              Expanded(child: expenseCard),
-            ],
+          IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(child: incomeCard),
+                const SizedBox(width: 12),
+                Expanded(child: expenseCard),
+              ],
+            ),
           ),
           const SizedBox(height: 12),
           reversedCard,
