@@ -25,6 +25,7 @@ import '../services/category_service.dart';
 import '../services/statement_import_service.dart';
 import '../widgets/account_dialogs.dart';
 import '../widgets/add_transaction_chooser.dart';
+import '../widgets/category_breakdown_card.dart';
 import '../widgets/dashboard_cards.dart';
 import '../widgets/invite_dialog.dart';
 import '../widgets/transaction_dialog.dart';
@@ -357,6 +358,30 @@ class _DashboardScreenState extends State<DashboardScreen> {
       final date = DateTime.tryParse(row['transaction_date']?.toString() ?? '');
       return date != null && !date.isBefore(monthStart);
     }).fold<int>(0, (sum, row) => sum + (row['amount_minor'] as num).toInt());
+  }
+
+  /// This month's totals per category, for income or expenses.
+  List<BreakdownItem> _monthCategoryTotals(String type, String currency) {
+    final now = DateTime.now();
+    final monthStart = DateTime(now.year, now.month, 1);
+    final totals = <String, int>{};
+    for (final row in _monthlyTransactions) {
+      if (row['transaction_type'] != type ||
+          row['currency_code'] != currency ||
+          row['reversal_of_id'] != null ||
+          _reversedTransactionIds.contains(row['id']?.toString())) {
+        continue;
+      }
+      final date = DateTime.tryParse(row['transaction_date']?.toString() ?? '');
+      if (date == null || date.isBefore(monthStart)) continue;
+      final raw = row['category_name']?.toString().trim();
+      final name = raw == null || raw.isEmpty ? 'Uncategorised' : raw;
+      totals[name] =
+          (totals[name] ?? 0) + (row['amount_minor'] as num).toInt();
+    }
+    return [
+      for (final entry in totals.entries) BreakdownItem(entry.key, entry.value),
+    ];
   }
 
   int _monthReversalTotal(String currency) {
@@ -1327,7 +1352,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text('Recent transactions',
+                  Text('Where your money went',
                       style: Theme.of(context)
                           .textTheme
                           .titleLarge
@@ -1335,7 +1360,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   TextButton.icon(
                     onPressed: _openTransactions,
                     icon: const Icon(Icons.arrow_forward, size: 16),
-                    label: const Text('View all'),
+                    label: const Text('All transactions'),
                   ),
                 ],
               ),
@@ -1348,12 +1373,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       'Your income, expenses and transfers will appear here.',
                 )
               else
-                SoftCard(
-                  padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
-                  child: Column(
-                    children:
-                        _transactions.take(10).map(_transactionTile).toList(),
-                  ),
+                CategoryBreakdownCard(
+                  title: 'This month by category',
+                  periodLabel: DateFormat('MMMM yyyy').format(DateTime.now()),
+                  income: _monthCategoryTotals('income', currency),
+                  expenses: _monthCategoryTotals('expense', currency),
+                  money: (minor) => _money(minor, currency),
                 ),
             ],
           ),
@@ -2324,22 +2349,25 @@ class _DashboardScreenState extends State<DashboardScreen> {
   /// your cards first, then anything else, largest balance first. Loans and
   /// investments have their own screens, so they only fill empty space here.
   List<Map<String, dynamic>> _dashboardAccounts(bool isWide) {
-    final limit = isWide ? 6 : 3;
-    int rank(Map<String, dynamic> account) {
-      final type = account['account_type']?.toString();
-      if (_spendableTypes.contains(type)) return 0;
-      if (type == 'credit_card') return 1;
-      return 2;
-    }
-
     int size(Map<String, dynamic> account) =>
         ((account['current_balance_minor'] as num?)?.toInt() ?? 0).abs();
 
-    final sorted = [..._accounts]..sort((a, b) {
-        final byRank = rank(a).compareTo(rank(b));
-        return byRank != 0 ? byRank : size(b).compareTo(size(a));
+    final everyday = [
+      for (final account in _accounts)
+        if (_spendableTypes.contains(account['account_type']?.toString()) ||
+            account['account_type']?.toString() == 'credit_card')
+          account,
+    ]..sort((a, b) {
+        final aCard = a['account_type']?.toString() == 'credit_card' ? 1 : 0;
+        final bCard = b['account_type']?.toString() == 'credit_card' ? 1 : 0;
+        return aCard != bCard
+            ? aCard.compareTo(bCard)
+            : size(b).compareTo(size(a));
       });
-    return sorted.take(limit).toList();
+
+    // Nothing everyday yet: show a few of whatever there is.
+    if (everyday.isEmpty) return _accounts.take(isWide ? 3 : 2).toList();
+    return everyday;
   }
 
   Widget _accountGrid(
@@ -2644,73 +2672,6 @@ final utilization = creditLimitMinor != null && creditLimitMinor > 0
         'receivable' => 'Money lent',
         _ => 'Other account',
       };
-
-  Widget _transactionTile(Map<String, dynamic> row) {
-    final type = row['transaction_type'] as String;
-    final isReversal = row['reversal_of_id'] != null;
-    final isReversed = _reversedTransactionIds.contains(row['id']?.toString());
-    final currency = row['currency_code'] as String;
-    final amount = (row['amount_minor'] as num).toInt();
-    final positive = type == 'income';
-    final account =
-        _accounts.where((item) => item['id'] == row['account_id']).firstOrNull;
-    final accountName = account?['name'] as String? ?? 'Account';
-    final date = DateTime.tryParse(row['transaction_date']?.toString() ?? '');
-    final sign = type == 'income'
-        ? '+'
-        : type == 'expense'
-            ? '−'
-            : '';
-    final accent = positive
-        ? AppColors.positive
-        : type == 'expense'
-            ? AppColors.pinkText
-            : AppColors.violet;
-    return Container(
-      margin: const EdgeInsets.only(bottom: 8),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        border: Border.all(color: AppColors.outline),
-        borderRadius: BorderRadius.circular(16),
-      ),
-      child: ListTile(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        leading: CircleAvatar(
-          backgroundColor: accent.withValues(alpha: 0.12),
-          child: Icon(
-              type == 'income'
-                  ? Icons.south_west
-                  : type == 'expense'
-                      ? Icons.north_east
-                      : Icons.swap_horiz,
-              color: accent),
-        ),
-        title: Wrap(
-          spacing: 8,
-          runSpacing: 4,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            Text(row['category_name'] as String,
-                style: const TextStyle(fontWeight: FontWeight.w600)),
-            if (isReversal)
-              _transactionStatusBadge('REVERSAL', AppColors.violet)
-            else if (isReversed)
-              _transactionStatusBadge('REVERSED', AppColors.inkSoft),
-          ],
-        ),
-        subtitle: Text(
-            '${row['description'] ?? accountName} · ${date == null ? '' : DateFormat('d MMM yyyy').format(date)}'),
-        trailing: Text('$sign${_money(amount, currency)}',
-            style: TextStyle(
-                fontWeight: FontWeight.bold,
-                color: positive
-                    ? AppColors.positive
-                    : type == 'expense'
-                        ? AppColors.negative
-                        : AppColors.ink)),
-      ),
-    );
-  }
 
   Widget _transactionStatusBadge(String label, Color color) {
     return Container(
