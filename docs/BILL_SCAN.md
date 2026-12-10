@@ -1,0 +1,79 @@
+# Scan a bill
+
+Add an expense from a bill. Open **Scan a bill** in the sidebar, pick a photo or
+a PDF, check the amount, date, shop and category, and save. Nothing is saved
+until you tap **Save expense**.
+
+## What works where
+
+| Source | Android app | Web |
+|---|---|---|
+| Take a photo | yes | no |
+| Choose a photo | yes | no |
+| PDF invoice (text PDF) | yes | yes |
+| Bank or card statement, CSV or Excel | use **Import statements** | use **Import statements** |
+
+A scanned PDF is only a picture, so it has no text to read. The app says so and
+asks for a photo instead.
+
+## Privacy
+
+- Photos are read **on the phone** with Google ML Kit. The picture is not sent
+  anywhere and is not stored: only the text you confirm is saved, as the
+  transaction's description.
+- PDFs are read on the device too.
+- Nothing about this feature touches the database design. A bill is saved as
+  an ordinary expense through the same `transactions` insert as one typed by
+  hand, so the same row-level security applies. No migration is needed.
+
+## What it finds
+
+The reader (`lib/models/bill_parser.dart`) looks for:
+
+- **Total.** Labels are ranked: "Grand Total", "Net Payable", "To Pay" first;
+  then "Total Amount", "Net Amount", "Amount Paid", "Bill Total"; then a plain
+  "Total". Sub totals, item totals, tax lines and savings are skipped. If the
+  bill has no total label, the biggest amount with paise is used and the screen
+  says it is a guess. Other amounts found are shown as chips to switch to.
+- **Date.** Prefers "Invoice date", "Order date", "Booking date". Show dates,
+  due dates, expiry dates and dates in the future are ignored.
+- **Shop.** Known names (DMart, Swiggy, Instamart, Zomato, Zepto, Blinkit,
+  BigBasket, Amazon, Flipkart, BookMyShow, PVR, INOX, Tanishq and others), or
+  else the first line of the bill.
+- **Category.** Your own category rules first (the ones saved from Import
+  statements), then built-in shop hints, then the reader's guess. Only
+  categories that exist in your list are used.
+- **Gold bills.** Purity (22K) and weights are added to the description. A gold
+  purchase you mean as an investment belongs in **Investments**, not here.
+
+Every field can be edited before saving. It also warns when an expense with the
+same amount and date is already in the account.
+
+## Setup
+
+1. `cd frontend/app && flutter pub get`. This adds `image_picker`,
+   `google_mlkit_text_recognition` and `syncfusion_flutter_pdf`. Commit the
+   updated `pubspec.lock`.
+2. Android: after `flutter create` has made the `android/` folder, set the
+   minimum Android version to 24 in `android/app/build.gradle.kts`
+   (`minSdk = 24`). `image_picker` needs 24; ML Kit needs 21.
+3. No camera permission needs adding. The camera opens through Android's own
+   camera app.
+
+## Licence note
+
+PDF reading uses `syncfusion_flutter_pdf`. It is free under the Syncfusion
+Community License (individuals and small businesses) but is a commercial
+product, so read the licence at syncfusion.com before using the app beyond
+personal or family use. It is used in one file only (`bill_pdf_text.dart`), so
+it can be replaced without touching anything else.
+
+## Limits (first version)
+
+- One bill is one expense. Line items are not split into categories.
+- The bill image is not kept. Storing bill images would need a private storage
+  bucket with its own access rules, which is a separate, security-sensitive
+  step.
+- Handwritten or very crumpled bills may read badly. Always check the amount.
+- Latin text only (English and transliterated Hindi). Devanagari bills would
+  need an extra ML Kit script package.

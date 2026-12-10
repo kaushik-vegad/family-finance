@@ -5,6 +5,7 @@ enum FinanceSection {
   accounts,
   transactions,
   importStatement,
+  scanBill,
   recurring,
   loans,
   investments,
@@ -28,6 +29,7 @@ extension FinanceSectionDetails on FinanceSection {
         FinanceSection.accounts => 'Accounts',
         FinanceSection.transactions => 'Transactions',
         FinanceSection.importStatement => 'Import statements',
+        FinanceSection.scanBill => 'Scan a bill',
         FinanceSection.recurring => 'Recurring',
         FinanceSection.loans => 'Loans & EMIs',
         FinanceSection.investments => 'Investments',
@@ -54,6 +56,8 @@ extension FinanceSectionDetails on FinanceSection {
           'Search, filter and review household transactions.',
         FinanceSection.importStatement =>
           'Bring in a bank or credit-card statement from a CSV file.',
+        FinanceSection.scanBill =>
+          'Add an expense from a bill photo or PDF invoice.',
         FinanceSection.recurring =>
           'Rent, EMIs, subscriptions, salary and bills that repeat.',
         FinanceSection.loans =>
@@ -90,6 +94,7 @@ extension FinanceSectionDetails on FinanceSection {
         FinanceSection.accounts => Icons.account_balance_wallet_outlined,
         FinanceSection.transactions => Icons.swap_horiz_rounded,
         FinanceSection.importStatement => Icons.upload_file_outlined,
+        FinanceSection.scanBill => Icons.document_scanner_outlined,
         FinanceSection.recurring => Icons.event_repeat_outlined,
         FinanceSection.loans => Icons.request_quote_outlined,
         FinanceSection.investments => Icons.stacked_line_chart_rounded,
@@ -112,6 +117,7 @@ extension FinanceSectionDetails on FinanceSection {
       this == FinanceSection.accounts ||
       this == FinanceSection.transactions ||
       this == FinanceSection.importStatement ||
+      this == FinanceSection.scanBill ||
       this == FinanceSection.recurring ||
       this == FinanceSection.loans ||
       this == FinanceSection.investments ||
@@ -147,6 +153,7 @@ class FinanceSidebar extends StatelessWidget {
     FinanceSection.accounts,
     FinanceSection.transactions,
     FinanceSection.importStatement,
+    FinanceSection.scanBill,
     FinanceSection.recurring,
     FinanceSection.loans,
     FinanceSection.investments,
