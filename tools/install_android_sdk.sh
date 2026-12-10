@@ -11,6 +11,16 @@
 #   bash tools/build_release.sh apk
 set -euo pipefail
 
+ARCH="$(uname -m)"
+if [ "$ARCH" != "x86_64" ]; then
+  echo "This machine is $ARCH." >&2
+  echo "Google ships the Android build tools (aapt2 and friends) for x86_64" >&2
+  echo "Linux only, so an APK cannot be built here. Use a Codespace, an" >&2
+  echo "x86_64 machine, or the Build Android workflow on GitHub instead." >&2
+  echo "Set FORCE_ARCH=1 to try anyway." >&2
+  [ "${FORCE_ARCH:-0}" = "1" ] || exit 1
+fi
+
 SDK_ROOT="${ANDROID_SDK_ROOT:-$HOME/android-sdk}"
 # From the "Command line tools only" table on developer.android.com/studio.
 CMDLINE_BUILD="${CMDLINE_BUILD:-14742923}"
