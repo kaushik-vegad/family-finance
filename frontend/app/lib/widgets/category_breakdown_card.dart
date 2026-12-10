@@ -455,25 +455,23 @@ class _CombinedFlowPainter extends CustomPainter {
     final xLeft = gutter;
     final xRight = size.width - gutter;
     final cx = (xLeft + xRight) / 2;
-    const half = 7.0; // half width of the middle line
+    // The block in the middle that everything flows through.
+    final half = ((xRight - xLeft) * 0.18).clamp(26.0, 90.0);
 
     final usable = size.height * 0.84;
     final scale = usable / biggest;
 
-    // The single line in the middle.
     final stemH = math.max(26.0, usable);
     final stemTop = (size.height - stemH) / 2;
+    final stemRect = Rect.fromLTWH(cx - half, stemTop, half * 2, stemH);
     canvas.drawRRect(
-      RRect.fromRectAndRadius(
-        Rect.fromLTWH(cx - half, stemTop, half * 2, stemH),
-        const Radius.circular(7),
-      ),
+      RRect.fromRectAndRadius(stemRect, const Radius.circular(12)),
       Paint()
         ..shader = const LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
+          begin: Alignment.centerLeft,
+          end: Alignment.centerRight,
           colors: [AppColors.positive, AppColors.pinkText],
-        ).createShader(Rect.fromLTWH(cx - half, stemTop, half * 2, stemH)),
+        ).createShader(stemRect),
     );
 
     void side({
