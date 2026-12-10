@@ -1,6 +1,8 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../models/cash_forecast.dart' show forecastDate;
 import '../models/investment.dart';
+import '../models/investment_auto.dart';
 import '../models/net_worth_history.dart';
 import 'investment_service.dart';
 
@@ -88,7 +90,20 @@ class NetWorthService {
 
     var valuations = <Valuation>[];
     try {
-      valuations = await InvestmentService(_client).loadValuations(householdId);
+      final service = InvestmentService(_client);
+      valuations = await service.loadValuations(householdId);
+      // Holdings that grow at a rate work out their own values, month by
+      // month, in place of any typed-in ones.
+      final auto = await service.loadAutoHoldings(householdId);
+      if (auto.isNotEmpty) {
+        final autoIds = {for (final h in auto) h.accountId};
+        final today = forecastDate(DateTime.now());
+        valuations = [
+          for (final v in valuations)
+            if (!autoIds.contains(v.accountId)) v,
+          for (final h in auto) ...accruedValuations(h, today),
+        ];
+      }
     } catch (_) {
       // Investments may not be installed yet; net worth works without them.
     }
