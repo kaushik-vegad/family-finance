@@ -7,12 +7,14 @@ import 'credit_card_statements_screen.dart';
 import 'recurring_screen.dart';
 import 'categories_screen.dart';
 import 'forecast_screen.dart';
+import 'investments_screen.dart';
 import 'loans_screen.dart';
 import 'statement_import_screen.dart';
 import '../models/finance_category.dart';
 import '../services/category_service.dart';
 import '../widgets/category_field.dart';
 import '../models/credit_card_math.dart';
+import '../services/investment_service.dart';
 import '../services/recurring_transaction_service.dart';
 import '../widgets/finance_sidebar.dart';
 import 'cash_flow_screen.dart';
@@ -211,14 +213,25 @@ class _DashboardScreenState extends State<DashboardScreen> {
           .map((row) => row['reversal_of_id']?.toString())
           .whereType<String>()
           .toSet();
+      // What each investment is worth (typed-in values). Holdings with a value
+      // show it as their balance, so net worth and totals use market value.
+      // Without any values, or before the feature is installed, nothing
+      // changes. The money actually put in stays as book_balance_minor.
+      final marketValues =
+          await InvestmentService().latestValues(household['id'] as String);
       if (!mounted) return;
       setState(() {
         _role = membership['role'] as String?;
         _accounts = List<Map<String, dynamic>>.from(accountRows).map((account) {
+          final accountId = account['id'].toString();
+          final market = account['account_type'] == 'investment'
+              ? marketValues[accountId]
+              : null;
           return {
             ...account,
-            'credit_card_details':
-                creditCardDetailsByAccount[account['id'].toString()],
+            'book_balance_minor': account['current_balance_minor'],
+            if (market != null) 'current_balance_minor': market,
+            'credit_card_details': creditCardDetailsByAccount[accountId],
           };
         }).toList();
         _transactions = List<Map<String, dynamic>>.from(transactionRows);
@@ -927,6 +940,18 @@ class _DashboardScreenState extends State<DashboardScreen> {
       return CategoriesScreen(
         householdId: household['id'] as String,
         role: _role ?? 'viewer',
+      );
+    }
+
+    if (_activeSection == FinanceSection.investments) {
+      final household = _household;
+      if (household == null) return const SizedBox.shrink();
+
+      return InvestmentsScreen(
+        householdId: household['id'] as String,
+        accounts: List<Map<String, dynamic>>.from(_accounts),
+        role: _role ?? 'viewer',
+        onChanged: _refresh,
       );
     }
 

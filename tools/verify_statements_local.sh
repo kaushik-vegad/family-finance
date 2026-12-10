@@ -89,4 +89,7 @@ fi
 if [ -f "$ROOT/verify_loans.sql" ]; then
   run_checks verify_loans.sql "loan checks" "ALL LOAN CHECKS PASSED"
 fi
+if [ -f "$ROOT/verify_investments.sql" ]; then
+  run_checks verify_investments.sql "investment checks" "ALL INVESTMENT CHECKS PASSED"
+fi
 echo "OK: all checks passed (throwaway database removed)."
