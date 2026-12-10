@@ -1,0 +1,50 @@
+import 'package:flutter/foundation.dart' show ValueNotifier;
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+import '../models/app_lock.dart';
+
+/// Keeps the PIN settings with the signed-in account (as a salted hash in the
+/// account's own metadata), so the lock follows the person to every device
+/// without any database change. Only the hash is saved, never the PIN.
+class AppLockService {
+  AppLockService._();
+
+  static final AppLockService instance = AppLockService._();
+
+  /// The current settings; null when the lock is off.
+  final ValueNotifier<AppLockSettings?> settings = ValueNotifier(null);
+
+  SupabaseClient get _client => Supabase.instance.client;
+
+  /// Reads the settings from the signed-in account.
+  void reload() {
+    settings.value = AppLockSettings.fromMetadata(
+        _client.auth.currentUser?.userMetadata?['app_lock']);
+  }
+
+  Future<void> _save(Object? value) async {
+    final response = await _client.auth.updateUser(
+      UserAttributes(data: {'app_lock': value}),
+    );
+    settings.value =
+        AppLockSettings.fromMetadata(response.user?.userMetadata?['app_lock']);
+  }
+
+  Future<void> turnOn(String pin, int timeoutMinutes) =>
+      _save(AppLockSettings.create(pin, timeoutMinutes).toMetadata());
+
+  Future<void> changePin(String pin) {
+    final current = settings.value;
+    return _save(
+      AppLockSettings.create(pin, current?.timeoutMinutes ?? 5).toMetadata(),
+    );
+  }
+
+  Future<void> setTimeout(int minutes) {
+    final current = settings.value;
+    if (current == null) return Future.value();
+    return _save(current.withTimeout(minutes).toMetadata());
+  }
+
+  Future<void> turnOff() => _save(null);
+}

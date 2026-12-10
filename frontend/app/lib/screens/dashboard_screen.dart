@@ -10,6 +10,10 @@ import 'forecast_screen.dart';
 import 'investments_screen.dart';
 import 'loans_screen.dart';
 import 'net_worth_screen.dart';
+import 'reminders_screen.dart';
+import '../models/cash_forecast.dart' show forecastDate;
+import '../models/reminders.dart';
+import '../services/reminder_service.dart';
 import 'statement_import_screen.dart';
 import '../models/finance_category.dart';
 import '../services/category_service.dart';
@@ -42,6 +46,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   String? _profileDisplayName;
   FinanceSection _activeSection = FinanceSection.dashboard;
   List<Map<String, dynamic>> _accounts = [];
+  int _urgentReminders = 0;
   List<Map<String, dynamic>> _transactions = [];
   List<Map<String, dynamic>> _monthlyTransactions = [];
   final Set<String> _reversedTransactionIds = <String>{};
@@ -242,12 +247,33 @@ class _DashboardScreenState extends State<DashboardScreen> {
           ..addAll(reversedIds);
         _loading = false;
       });
+      // Not awaited: the bell fills in when it is ready, without slowing the
+      // dashboard down.
+      _loadReminderBadge(household['id'] as String);
     } catch (error) {
       if (!mounted) return;
       setState(() {
         _error = error.toString();
         _loading = false;
       });
+    }
+  }
+
+  Future<void> _loadReminderBadge(String householdId) async {
+    try {
+      final data = await ReminderService().load(householdId, _accounts);
+      final count = urgentCount(buildReminders(
+        today: forecastDate(DateTime.now()),
+        windowDays: 7,
+        statements: data.statements,
+        loans: data.loans,
+        recurring: data.recurring,
+        accountNames: data.accountNames,
+      ));
+      if (!mounted || _selectedHouseholdId != householdId) return;
+      setState(() => _urgentReminders = count);
+    } catch (_) {
+      // The bell is a convenience; never let it break the dashboard.
     }
   }
 
@@ -944,6 +970,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
       );
     }
 
+    if (_activeSection == FinanceSection.reminders) {
+      final household = _household;
+      if (household == null) return const SizedBox.shrink();
+
+      return RemindersScreen(
+        householdId: household['id'] as String,
+        accounts: _accounts,
+      );
+    }
+
     if (_activeSection == FinanceSection.netWorth) {
       final household = _household;
       if (household == null) return const SizedBox.shrink();
@@ -1602,6 +1638,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 visualDensity: VisualDensity.compact,
               ),
             ),
+          IconButton(
+              tooltip: _urgentReminders == 0
+                  ? 'Reminders'
+                  : '$_urgentReminders due now or within 2 days',
+              onPressed: () => _selectSection(FinanceSection.reminders),
+              icon: Badge(
+                isLabelVisible: _urgentReminders > 0,
+                label: Text('$_urgentReminders'),
+                child: const Icon(Icons.notifications_none_rounded),
+              )),
           IconButton(
               tooltip: 'Refresh',
               onPressed: _refresh,
