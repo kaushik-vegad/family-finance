@@ -18,6 +18,11 @@ dependencies:
   excel_plus: ^2.29.0
   http: ^1.2.0
   crypto: ^3.0.3
+  # Bill scan: camera and gallery, text recognition on the phone (Android),
+  # and text from PDF invoices. See docs/BILL_SCAN.md.
+  image_picker: ^1.1.2
+  google_mlkit_text_recognition: '>=0.15.0 <2.0.0'
+  syncfusion_flutter_pdf: '>=33.1.0 <36.0.0'
 
 dev_dependencies:
   flutter_test:

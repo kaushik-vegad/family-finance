@@ -15,6 +15,7 @@ import '../models/cash_forecast.dart' show forecastDate;
 import '../models/reminders.dart';
 import '../services/reminder_service.dart';
 import 'statement_import_screen.dart';
+import 'bill_scan_screen.dart';
 import '../models/finance_category.dart';
 import '../services/category_service.dart';
 import '../widgets/category_field.dart';
@@ -945,6 +946,18 @@ class _DashboardScreenState extends State<DashboardScreen> {
         accounts: List<Map<String, dynamic>>.from(_accounts),
         role: _role ?? 'viewer',
         onImported: _refresh,
+      );
+    }
+
+    if (_activeSection == FinanceSection.scanBill) {
+      final household = _household;
+      if (household == null) return const SizedBox.shrink();
+
+      return BillScanScreen(
+        householdId: household['id'] as String,
+        accounts: List<Map<String, dynamic>>.from(_accounts),
+        role: _role ?? 'viewer',
+        onSaved: _refresh,
       );
     }
 
