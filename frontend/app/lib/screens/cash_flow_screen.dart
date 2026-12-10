@@ -720,7 +720,7 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
                   style: Theme.of(context)
                       .textTheme
                       .headlineMedium
-                      ?.copyWith(fontWeight: FontWeight.w800)),
+                      ?.copyWith(fontWeight: FontWeight.w600)),
               const SizedBox(height: 4),
               Text(
                 'Understand money coming in and going out of ${widget.householdName}.',

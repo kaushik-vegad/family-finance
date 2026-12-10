@@ -94,7 +94,7 @@ class _LoginScreenState extends State<LoginScreen> {
           children: [
             const Icon(Icons.account_balance_wallet_rounded, size: 54, color: AppColors.violetSoft),
             const SizedBox(height: 24),
-            Text('Your money,\nyour family,\none clear picture.', style: Theme.of(context).textTheme.headlineLarge?.copyWith(fontWeight: FontWeight.w800, height: 1.1)),
+            Text('Your money,\nyour family,\none clear picture.', style: Theme.of(context).textTheme.headlineLarge?.copyWith(fontWeight: FontWeight.w600, height: 1.1)),
             const SizedBox(height: 16),
             const Text('Keep personal accounts private while managing shared household finances together.'),
             const SizedBox(height: 28),

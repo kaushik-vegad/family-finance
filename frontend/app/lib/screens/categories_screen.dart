@@ -157,7 +157,7 @@ class _CategoriesScreenState extends State<CategoriesScreen> {
                           style: Theme.of(context)
                               .textTheme
                               .headlineMedium
-                              ?.copyWith(fontWeight: FontWeight.w800)),
+                              ?.copyWith(fontWeight: FontWeight.w600)),
                       const SizedBox(height: 4),
                       Text(
                         'One list used by transactions, budgets and recurring items.',
