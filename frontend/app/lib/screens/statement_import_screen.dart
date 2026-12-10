@@ -1222,9 +1222,7 @@ class _RuleDialogState extends State<_RuleDialog> {
             ),
             if (_error != null) ...[
               const SizedBox(height: 8),
-              Text(_error!,
-                  style: TextStyle(
-                      color: Theme.of(context).colorScheme.error, fontSize: 12)),
+              DialogErrorText(_error!),
             ],
           ],
         ),
