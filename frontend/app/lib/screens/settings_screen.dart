@@ -152,36 +152,82 @@ class _SettingsScreenState extends State<SettingsScreen> {
     required IconData icon,
     required List<Widget> children,
   }) {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(22),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(icon, color: AppColors.violet, size: 22),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    title,
-                    style: const TextStyle(
-                      fontSize: 17,
-                      fontWeight: FontWeight.bold,
-                    ),
+    return SoftCard(
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  color: AppColors.background,
+                  borderRadius: BorderRadius.circular(13),
+                ),
+                child: Icon(icon, color: AppColors.violet, size: 21),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  title,
+                  style: const TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w700,
                   ),
                 ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            description,
+            style: const TextStyle(color: AppColors.inkSoft, fontSize: 13),
+          ),
+          const SizedBox(height: 20),
+          ...children,
+        ],
+      ),
+    );
+  }
+
+  Widget _infoRow(IconData icon, String title, String value, {bool last = false}) {
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 14),
+      decoration: BoxDecoration(
+        border: last
+            ? null
+            : const Border(bottom: BorderSide(color: AppColors.outline)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            width: 38,
+            height: 38,
+            decoration: BoxDecoration(
+              color: AppColors.background,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Icon(icon, size: 19, color: AppColors.violet),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title,
+                    style: const TextStyle(
+                        fontWeight: FontWeight.w600, fontSize: 15)),
+                const SizedBox(height: 3),
+                Text(value,
+                    style: const TextStyle(
+                        color: AppColors.inkSoft, fontSize: 13)),
               ],
             ),
-            const SizedBox(height: 6),
-            Text(
-              description,
-              style: TextStyle(color: AppColors.inkSoft, fontSize: 13),
-            ),
-            const SizedBox(height: 20),
-            ...children,
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
@@ -303,37 +349,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
               description: 'Your current account and household permissions.',
               icon: Icons.shield_outlined,
               children: [
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.verified_user_outlined),
-                  title: const Text('Account status'),
-                  subtitle: const Text('Authenticated'),
+                _infoRow(Icons.verified_user_outlined, 'Account status',
+                    'Authenticated'),
+                _infoRow(Icons.groups_outlined, 'Household role',
+                    widget.role.toUpperCase()),
+                _infoRow(
+                  Icons.lock_outline,
+                  'Data access',
+                  'Household data is protected by Supabase authentication '
+                      'and row-level security policies.',
+                  last: user == null,
                 ),
-                const Divider(),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.groups_outlined),
-                  title: const Text('Household role'),
-                  subtitle: Text(widget.role.toUpperCase()),
-                ),
-                const Divider(),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.lock_outline),
-                  title: const Text('Data access'),
-                  subtitle: const Text(
-                    'Household data is protected by Supabase authentication '
-                    'and row-level security policies.',
-                  ),
-                ),
-                if (user != null) ...[
-                  const Divider(),
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('Signed-in account'),
-                    subtitle: Text(user.email ?? 'Email unavailable'),
-                  ),
-                ],
+                if (user != null)
+                  _infoRow(Icons.alternate_email, 'Signed-in account',
+                      user.email ?? 'Email unavailable',
+                      last: true),
               ],
             ),
           ],
