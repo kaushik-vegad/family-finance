@@ -411,23 +411,21 @@ class _FirePlanningScreenState extends State<FirePlanningScreen> {
     String? caption,
   }) {
     return Container(
-      constraints: const BoxConstraints(minWidth: 205, maxWidth: 310),
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppColors.outline),
+        color: AppColors.background,
+        borderRadius: BorderRadius.circular(18),
       ),
       child: Row(
         children: [
           Container(
-            width: 42,
-            height: 42,
+            width: 44,
+            height: 44,
             decoration: BoxDecoration(
-              color: color.withValues(alpha: 0.10),
-              borderRadius: BorderRadius.circular(12),
+              color: color.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(14),
             ),
-            child: Icon(icon, color: color, size: 21),
+            child: Icon(icon, color: color, size: 22),
           ),
           const SizedBox(width: 12),
           Expanded(
@@ -441,11 +439,11 @@ class _FirePlanningScreenState extends State<FirePlanningScreen> {
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
-                        fontSize: 16, fontWeight: FontWeight.w800)),
+                        fontSize: 18, fontWeight: FontWeight.w700)),
                 if (caption != null) ...[
                   const SizedBox(height: 3),
                   Text(caption,
-                      style: const TextStyle(color: _mutedColor, fontSize: 10)),
+                      style: const TextStyle(color: _mutedColor, fontSize: 11)),
                 ],
               ],
             ),
@@ -474,7 +472,6 @@ class _FirePlanningScreenState extends State<FirePlanningScreen> {
         labelText: label,
         helperText: helper,
         suffixText: percentage ? '%' : _selectedCurrency,
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
         contentPadding:
             const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
       ),
@@ -498,29 +495,24 @@ class _FirePlanningScreenState extends State<FirePlanningScreen> {
 
   Widget _buildInputs(bool wide) {
     final readOnly = !_canWrite;
-    final fieldWidth = wide ? 390.0 : double.infinity;
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(18),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppColors.outline),
-      ),
+    return SoftCard(
+      padding: const EdgeInsets.all(22),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           const Text('Your FIRE assumptions',
-              style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
           const SizedBox(height: 5),
           const Text(
             'Enter your household spending and the investments dedicated to long-term financial independence.',
             style: TextStyle(color: _mutedColor, fontSize: 12),
           ),
           const SizedBox(height: 18),
-          Wrap(
+          LayoutBuilder(builder: (context, c) {
+            final fieldWidth = wide ? (c.maxWidth - 16) / 2 : c.maxWidth;
+            return Wrap(
             spacing: 16,
-            runSpacing: 8,
+            runSpacing: 18,
             children: [
               SizedBox(
                 width: fieldWidth,
@@ -551,16 +543,19 @@ class _FirePlanningScreenState extends State<FirePlanningScreen> {
                 ),
               ),
             ],
-          ),
-          const SizedBox(height: 16),
-          const Divider(height: 1),
-          const SizedBox(height: 14),
+          );
+          }),
+          const SizedBox(height: 20),
+          const Divider(height: 1, color: AppColors.outline),
+          const SizedBox(height: 18),
           const Text('Planning assumptions',
-              style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+              style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
           const SizedBox(height: 14),
-          Wrap(
+          LayoutBuilder(builder: (context, c) {
+            final fieldWidth = wide ? (c.maxWidth - 16) / 2 : c.maxWidth;
+            return Wrap(
             spacing: 16,
-            runSpacing: 8,
+            runSpacing: 18,
             children: [
               SizedBox(
                 width: fieldWidth,
@@ -600,8 +595,9 @@ class _FirePlanningScreenState extends State<FirePlanningScreen> {
                 ),
               ),
             ],
-          ),
-          const SizedBox(height: 14),
+          );
+          }),
+          const SizedBox(height: 20),
           if (!_canWrite)
             const Text(
               'You have view-only access to this household FIRE plan.',
@@ -631,16 +627,23 @@ class _FirePlanningScreenState extends State<FirePlanningScreen> {
     );
   }
 
+  Widget _tileGrid(List<Widget> tiles) {
+    return LayoutBuilder(builder: (context, c) {
+      const gap = 14.0;
+      final cols = c.maxWidth >= 640 ? 2 : 1;
+      final w = (c.maxWidth - gap * (cols - 1)) / cols;
+      return Wrap(
+        spacing: gap,
+        runSpacing: gap,
+        children: [for (final t in tiles) SizedBox(width: w, child: t)],
+      );
+    });
+  }
+
   Widget _buildProjection(_FireProjection? projection) {
     if (projection == null) {
-      return Container(
-        width: double.infinity,
-        padding: const EdgeInsets.all(18),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: AppColors.outline),
-        ),
+      return SoftCard(
+        padding: const EdgeInsets.all(22),
         child: const Text(
           'Enter monthly household expenses and a valid withdrawal rate to calculate your FIRE target.',
           style: TextStyle(color: _mutedColor, fontSize: 13),
@@ -650,24 +653,15 @@ class _FirePlanningScreenState extends State<FirePlanningScreen> {
 
     final percentFunded = projection.progress * 100;
     final timeToFire = _timeToFire(projection.monthsToFire);
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(18),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppColors.outline),
-      ),
+    return SoftCard(
+      padding: const EdgeInsets.all(22),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           const Text('Your FIRE projection',
-              style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
           const SizedBox(height: 14),
-          Wrap(
-            spacing: 14,
-            runSpacing: 14,
-            children: [
+          _tileGrid([
               _metricCard(
                 label: 'FIRE target today',
                 value: _moneyFromMinor(projection.targetTodayMinor),
@@ -699,8 +693,7 @@ class _FirePlanningScreenState extends State<FirePlanningScreen> {
                 color: const Color(0xFF7956C8),
                 caption: 'Inflation-adjusted future target',
               ),
-            ],
-          ),
+          ]),
           const SizedBox(height: 18),
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -718,7 +711,7 @@ class _FirePlanningScreenState extends State<FirePlanningScreen> {
             child: LinearProgressIndicator(
               value: projection.progress,
               minHeight: 10,
-              backgroundColor: const Color(0xFFEDF0F5),
+              backgroundColor: AppColors.outline,
               valueColor: const AlwaysStoppedAnimation<Color>(_successColor),
             ),
           ),
@@ -739,7 +732,7 @@ class _FirePlanningScreenState extends State<FirePlanningScreen> {
   @override
   Widget build(BuildContext context) {
     return Container(
-      color: const Color(0xFFF5F7FB),
+      color: Colors.transparent,
       child: _loading
           ? const Center(child: CircularProgressIndicator())
           : _error != null

@@ -518,52 +518,61 @@ class _GoalsScreenState extends State<GoalsScreen> {
     required Color color,
     String? footnote,
   }) {
-    return SizedBox(
-      width: 245,
-      child: Card(
-        child: Padding(
-          padding: const EdgeInsets.all(17),
-          child: Row(
-            children: [
-              Container(
-                width: 42,
-                height: 42,
-                decoration: BoxDecoration(
-                  color: color.withValues(alpha: 0.11),
-                  borderRadius: BorderRadius.circular(13),
-                ),
-                child: Icon(icon, color: color),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(label,
-                        style: TextStyle(
-                            color: AppColors.inkSoft, fontSize: 12)),
-                    const SizedBox(height: 4),
-                    Text(
-                      value,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                          fontWeight: FontWeight.w800, fontSize: 17),
-                    ),
-                    if (footnote != null) ...[
-                      const SizedBox(height: 3),
-                      Text(footnote,
-                          style: TextStyle(
-                              color: AppColors.inkSoft, fontSize: 10)),
-                    ],
-                  ],
-                ),
-              ),
-            ],
+    return SoftCard(
+      padding: const EdgeInsets.all(16),
+      child: Row(
+        children: [
+          Container(
+            width: 44,
+            height: 44,
+            decoration: BoxDecoration(
+              color: color.withValues(alpha: 0.11),
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Icon(icon, color: color),
           ),
-        ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(label,
+                    style: const TextStyle(
+                        color: AppColors.inkSoft, fontSize: 12)),
+                const SizedBox(height: 4),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(value,
+                      maxLines: 1,
+                      style: const TextStyle(
+                          fontSize: 19, fontWeight: FontWeight.w700)),
+                ),
+                if (footnote != null) ...[
+                  const SizedBox(height: 2),
+                  Text(footnote,
+                      style: const TextStyle(
+                          color: AppColors.inkSoft, fontSize: 11)),
+                ],
+              ],
+            ),
+          ),
+        ],
       ),
     );
+  }
+
+  Widget _metricRow(List<Widget> cards) {
+    return LayoutBuilder(builder: (context, c) {
+      const gap = 14.0;
+      final cols = c.maxWidth >= 760 ? cards.length : 1;
+      final w = (c.maxWidth - gap * (cols - 1)) / cols;
+      return Wrap(
+        spacing: gap,
+        runSpacing: gap,
+        children: [for (final card in cards) SizedBox(width: w, child: card)],
+      );
+    });
   }
 
   Widget _statusPill(String status) {
@@ -576,7 +585,7 @@ class _GoalsScreenState extends State<GoalsScreen> {
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: BoxDecoration(
         color: color.withValues(alpha: 0.10),
-        borderRadius: BorderRadius.circular(9),
+        borderRadius: BorderRadius.circular(99),
       ),
       child: Text(
         status,
@@ -605,15 +614,29 @@ class _GoalsScreenState extends State<GoalsScreen> {
     final targetDate = goal['target_date'];
     final isPaused = goal['status'] == 'paused';
 
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(18),
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 16),
+      child: SoftCard(
+        padding: const EdgeInsets.all(20),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                Container(
+                  width: 46,
+                  height: 46,
+                  margin: const EdgeInsets.only(right: 12),
+                  decoration: BoxDecoration(
+                    color: AppColors.background,
+                    borderRadius: BorderRadius.circular(15),
+                  ),
+                  child: Icon(
+                    goalReached ? Icons.emoji_events_outlined : Icons.flag_outlined,
+                    color: goalReached ? _successColor : AppColors.violet,
+                  ),
+                ),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -621,8 +644,8 @@ class _GoalsScreenState extends State<GoalsScreen> {
                       Text(
                         goal['name']?.toString() ?? 'Savings goal',
                         style: const TextStyle(
-                          fontSize: 17,
-                          fontWeight: FontWeight.w800,
+                          fontSize: 18,
+                          fontWeight: FontWeight.w700,
                         ),
                       ),
                       if ((goal['description']?.toString() ?? '')
@@ -630,16 +653,24 @@ class _GoalsScreenState extends State<GoalsScreen> {
                         const SizedBox(height: 4),
                         Text(
                           goal['description'].toString(),
-                          style: TextStyle(color: AppColors.inkSoft),
+                          style: const TextStyle(
+                              color: AppColors.inkSoft, fontSize: 13),
                         ),
                       ],
-                      const SizedBox(height: 4),
-                      Text(
-                        'Target date: ${_dateLabel(targetDate)}',
-                        style: TextStyle(
-                          color: AppColors.inkSoft,
-                          fontSize: 11,
-                        ),
+                      const SizedBox(height: 6),
+                      Row(
+                        children: [
+                          const Icon(Icons.event_outlined,
+                              size: 14, color: AppColors.inkSoft),
+                          const SizedBox(width: 5),
+                          Text(
+                            'Target date: ${_dateLabel(targetDate)}',
+                            style: const TextStyle(
+                              color: AppColors.inkSoft,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ],
                       ),
                     ],
                   ),
@@ -649,47 +680,59 @@ class _GoalsScreenState extends State<GoalsScreen> {
               ],
             ),
             const SizedBox(height: 18),
-            Wrap(
-              spacing: 26,
-              runSpacing: 12,
-              children: [
-                _goalStat(
-                    'Saved', _money(saved, currency: currency), _successColor),
-                _goalStat('Target', _money(target, currency: currency),
-                    AppColors.ink),
-                _goalStat(
-                  aboveTarget
-                      ? 'Above target'
-                      : goalReached
-                          ? 'Remaining'
-                          : 'Still needed',
-                  _money(
-                    aboveTarget ? saved - target : remaining,
-                    currency: currency,
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+              decoration: BoxDecoration(
+                color: AppColors.background,
+                borderRadius: BorderRadius.circular(18),
+              ),
+              child: Wrap(
+                spacing: 36,
+                runSpacing: 12,
+                children: [
+                  _goalStat('Saved', _money(saved, currency: currency),
+                      _successColor),
+                  _goalStat('Target', _money(target, currency: currency),
+                      AppColors.ink),
+                  _goalStat(
+                    aboveTarget
+                        ? 'Above target'
+                        : goalReached
+                            ? 'Remaining'
+                            : 'Still needed',
+                    _money(
+                      aboveTarget ? saved - target : remaining,
+                      currency: currency,
+                    ),
+                    goalReached ? _successColor : AppColors.violet,
                   ),
-                  goalReached ? _successColor : _primaryColor,
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(20),
-              child: LinearProgressIndicator(
-                value: progress,
-                minHeight: 9,
-                color: status == 'Completed' ? _successColor : _primaryColor,
-                backgroundColor: const Color(0xFFEFF1F5),
+                ],
               ),
             ),
-            const SizedBox(height: 5),
+            const SizedBox(height: 14),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(99),
+              child: LinearProgressIndicator(
+                value: progress,
+                minHeight: 10,
+                color: status == 'Completed' ? _successColor : AppColors.violetSoft,
+                backgroundColor: AppColors.outline,
+              ),
+            ),
+            const SizedBox(height: 6),
             Text(
               '${percent.toStringAsFixed(1)}% funded',
-              style: TextStyle(color: AppColors.inkSoft, fontSize: 11),
+              style: const TextStyle(
+                  color: AppColors.inkSoft,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 14),
             Wrap(
               spacing: 8,
               runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 if (_canWrite && !isPaused)
                   OutlinedButton.icon(
@@ -725,10 +768,10 @@ class _GoalsScreenState extends State<GoalsScreen> {
                   ),
               ],
             ),
-            const Divider(height: 24),
+            const Divider(height: 28, color: AppColors.outline),
             Row(
               children: [
-                const Icon(Icons.flag_outlined, size: 18, color: _primaryColor),
+                const Icon(Icons.flag_outlined, size: 18, color: AppColors.violet),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
@@ -800,10 +843,11 @@ class _GoalsScreenState extends State<GoalsScreen> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(label,
-            style: TextStyle(color: AppColors.inkSoft, fontSize: 11)),
+            style: const TextStyle(color: AppColors.inkSoft, fontSize: 12)),
         const SizedBox(height: 3),
         Text(value,
-            style: TextStyle(fontWeight: FontWeight.w800, color: color)),
+            style: TextStyle(
+                fontWeight: FontWeight.w700, fontSize: 16, color: color)),
       ],
     );
   }
@@ -818,8 +862,15 @@ class _GoalsScreenState extends State<GoalsScreen> {
     final milestoneDate = milestone['target_date'];
     final milestoneDateSuffix =
         milestoneDate == null ? '' : ' · ${_dateLabel(milestoneDate)}';
-    return Padding(
-      padding: const EdgeInsets.only(top: 8),
+    return Container(
+      margin: const EdgeInsets.only(top: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: reached
+            ? _successColor.withValues(alpha: 0.07)
+            : AppColors.background,
+        borderRadius: BorderRadius.circular(16),
+      ),
       child: Row(
         children: [
           Icon(
@@ -843,12 +894,20 @@ class _GoalsScreenState extends State<GoalsScreen> {
               ],
             ),
           ),
-          Text(
-            reached ? 'Reached' : 'Pending',
-            style: TextStyle(
-              color: reached ? _successColor : _mutedColor,
-              fontSize: 11,
-              fontWeight: FontWeight.w700,
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+            decoration: BoxDecoration(
+              color: (reached ? _successColor : _mutedColor)
+                  .withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(99),
+            ),
+            child: Text(
+              reached ? 'Reached' : 'Pending',
+              style: TextStyle(
+                color: reached ? _successColor : _mutedColor,
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+              ),
             ),
           ),
           if (_canDeleteMilestone(milestone))
@@ -986,10 +1045,7 @@ class _GoalsScreenState extends State<GoalsScreen> {
                 ],
               ),
               const SizedBox(height: 16),
-              Wrap(
-                spacing: 12,
-                runSpacing: 12,
-                children: [
+              _metricRow([
                   _metricCard(
                     label: 'Total target',
                     value: _money(_totalTarget),
@@ -1011,8 +1067,7 @@ class _GoalsScreenState extends State<GoalsScreen> {
                     color: _warningColor,
                     footnote: 'Across these goals',
                   ),
-                ],
-              ),
+              ]),
               const SizedBox(height: 22),
               Row(
                 children: [
@@ -1022,7 +1077,7 @@ class _GoalsScreenState extends State<GoalsScreen> {
                       style: Theme.of(context)
                           .textTheme
                           .titleLarge
-                          ?.copyWith(fontWeight: FontWeight.w800),
+                          ?.copyWith(fontWeight: FontWeight.w700),
                     ),
                   ),
                   Text(
@@ -1031,7 +1086,7 @@ class _GoalsScreenState extends State<GoalsScreen> {
                   ),
                 ],
               ),
-              const SizedBox(height: 10),
+              const SizedBox(height: 14),
               if (_error != null) ...[
                 Card(
                   child: Padding(
