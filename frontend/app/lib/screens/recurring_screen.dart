@@ -238,7 +238,7 @@ class _RecurringScreenState extends State<RecurringScreen> {
               Text(
                 'Due ${_date(item.nextDueDate)}. Change the amount if this '
                 'one is different.',
-                style: TextStyle(color: Colors.grey.shade700, fontSize: 12),
+                style: TextStyle(color: AppColors.inkSoft, fontSize: 12),
               ),
               const SizedBox(height: 12),
               TextField(
@@ -388,7 +388,7 @@ class _RecurringScreenState extends State<RecurringScreen> {
                 'Rent, EMIs, SIPs, subscriptions, salary and bills. Items set '
                 'to post automatically are added when you open the app; '
                 'others wait here for you to confirm.',
-                style: TextStyle(color: Colors.grey.shade700, fontSize: 13),
+                style: TextStyle(color: AppColors.inkSoft, fontSize: 13),
               ),
               const SizedBox(height: 16),
               if (_items.isEmpty)
@@ -400,7 +400,7 @@ class _RecurringScreenState extends State<RecurringScreen> {
                           ? 'Nothing here yet. Tap "Add recurring" to set up '
                               'your first one.'
                           : 'Nothing here yet.',
-                      style: TextStyle(color: Colors.grey.shade800),
+                      style: TextStyle(color: AppColors.ink),
                     ),
                   ),
                 ),
@@ -472,13 +472,13 @@ class _RecurringScreenState extends State<RecurringScreen> {
                       Text(
                         '${item.scheduleLabel} · $where',
                         style: TextStyle(
-                            color: Colors.grey.shade700, fontSize: 12),
+                            color: AppColors.inkSoft, fontSize: 12),
                       ),
                       if (item.description != null &&
                           item.description!.isNotEmpty)
                         Text(item.description!,
                             style: TextStyle(
-                                color: Colors.grey.shade600, fontSize: 12)),
+                                color: AppColors.inkSoft, fontSize: 12)),
                     ],
                   ),
                 ),
@@ -497,7 +497,7 @@ class _RecurringScreenState extends State<RecurringScreen> {
                       style: TextStyle(
                         color: due && item.isActive
                             ? Colors.orange.shade900
-                            : Colors.grey.shade700,
+                            : AppColors.inkSoft,
                         fontSize: 12,
                         fontWeight: FontWeight.w700,
                       ),
@@ -553,7 +553,7 @@ class _RecurringScreenState extends State<RecurringScreen> {
                     if (item.autoPost)
                       Text('Posts by itself next time you open the app.',
                           style: TextStyle(
-                              color: Colors.grey.shade600, fontSize: 11)),
+                              color: AppColors.inkSoft, fontSize: 11)),
                   ],
                 ),
               ),
@@ -810,7 +810,7 @@ class _RecurringFormDialogState extends State<RecurringFormDialog> {
                   ' · ${_accountName(_accountId)}'
                   '${transfer ? ' → ${_accountName(_targetId)}' : ''}'
                   ' · starts ${_date(_start)}',
-                  style: TextStyle(color: Colors.grey.shade700, fontSize: 12),
+                  style: TextStyle(color: AppColors.inkSoft, fontSize: 12),
                 ),
               ] else ...[
                 _dropdown<String>(
@@ -953,7 +953,7 @@ class _RecurringFormDialogState extends State<RecurringFormDialog> {
                 '${scheduleDescription(frequency: _frequency, intervalCount: int.tryParse(_interval.text.trim()) ?? 1, startDate: _start)}'
                 '${_editing ? '' : ', starting ${_date(_start)}'}',
                 style: TextStyle(
-                    color: Colors.grey.shade800,
+                    color: AppColors.ink,
                     fontSize: 12,
                     fontWeight: FontWeight.w700),
               ),

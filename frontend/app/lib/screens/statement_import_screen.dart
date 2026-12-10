@@ -449,7 +449,7 @@ class _StatementImportScreenState extends State<StatementImportScreen> {
                 Text(
                   'Money out lowers the balance and money in raises it. '
                   'The balance is the opening balance plus all transactions, so if the opening balance already includes this period, rows may be counted twice.',
-                  style: TextStyle(color: Colors.grey.shade700, fontSize: 12),
+                  style: TextStyle(color: AppColors.inkSoft, fontSize: 12),
                 ),
               ],
               if (summary.uncategorised > 0) ...[
@@ -457,14 +457,14 @@ class _StatementImportScreenState extends State<StatementImportScreen> {
                 Text(
                   '${summary.uncategorised} without a category will be saved as '
                   '"Miscellaneous" or "Other Income". You can change them later.',
-                  style: TextStyle(color: Colors.grey.shade700, fontSize: 13),
+                  style: TextStyle(color: AppColors.inkSoft, fontSize: 13),
                 ),
               ],
               const SizedBox(height: 10),
               Text(
                 'Transactions are not deleted or edited later, only reversed. '
                 'Please check the list before you continue.',
-                style: TextStyle(color: Colors.grey.shade700, fontSize: 13),
+                style: TextStyle(color: AppColors.inkSoft, fontSize: 13),
               ),
             ],
           ),
@@ -547,11 +547,11 @@ class _StatementImportScreenState extends State<StatementImportScreen> {
                 style: Theme.of(context)
                     .textTheme
                     .headlineMedium
-                    ?.copyWith(fontWeight: FontWeight.w800)),
+                    ?.copyWith(fontWeight: FontWeight.w600)),
             const SizedBox(height: 4),
             Text(
               'Bring in a bank or credit-card statement from a CSV or Excel file. You review everything before it is saved.',
-              style: TextStyle(color: Colors.grey.shade700),
+              style: TextStyle(color: AppColors.inkSoft),
             ),
             const SizedBox(height: 18),
             if (!_canImport)
@@ -689,7 +689,7 @@ class _StatementImportScreenState extends State<StatementImportScreen> {
           if (_fileName != null) ...[
             const SizedBox(height: 10),
             Text('File: $_fileName  ·  ${_rows.length} lines read',
-                style: TextStyle(color: Colors.grey.shade700, fontSize: 13)),
+                style: TextStyle(color: AppColors.inkSoft, fontSize: 13)),
           ],
           if (_showPaste) ...[
             const SizedBox(height: 12),
@@ -719,7 +719,7 @@ class _StatementImportScreenState extends State<StatementImportScreen> {
           Text(
             'Works with any bank: HDFC, ICICI, SBI, Axis, Kotak and credit-card statements. '
             'Choose the CSV, XLS or XLSX file from your bank\'s net banking. The columns are detected for you and you can change them.',
-            style: TextStyle(color: Colors.grey.shade600, fontSize: 12),
+            style: TextStyle(color: AppColors.inkSoft, fontSize: 12),
           ),
         ],
       ),
@@ -781,7 +781,7 @@ class _StatementImportScreenState extends State<StatementImportScreen> {
           const SizedBox(height: 10),
           Text(
             'Use either "Money out" and "Money in", or one "Single amount column".',
-            style: TextStyle(color: Colors.grey.shade600, fontSize: 12),
+            style: TextStyle(color: AppColors.inkSoft, fontSize: 12),
           ),
           const SizedBox(height: 12),
           Wrap(
@@ -915,7 +915,7 @@ class _StatementImportScreenState extends State<StatementImportScreen> {
           Text(
             'Rows already in your transactions (same date, amount and direction) are left out. '
             'Untick any row you do not want.',
-            style: TextStyle(color: Colors.grey.shade600, fontSize: 12),
+            style: TextStyle(color: AppColors.inkSoft, fontSize: 12),
           ),
           const SizedBox(height: 12),
           if (visible.isEmpty)
@@ -953,7 +953,7 @@ class _StatementImportScreenState extends State<StatementImportScreen> {
                   Expanded(
                     child: Text(
                       '${summary.uncategorised} without a category will be saved as Miscellaneous.',
-                      style: TextStyle(color: Colors.grey.shade600, fontSize: 12),
+                      style: TextStyle(color: AppColors.inkSoft, fontSize: 12),
                     ),
                   ),
               ],
@@ -1032,7 +1032,7 @@ class _StatementImportScreenState extends State<StatementImportScreen> {
           Padding(
             padding: const EdgeInsets.only(top: 2),
             child: Text(sourceNote,
-                style: TextStyle(color: Colors.grey.shade600, fontSize: 11)),
+                style: TextStyle(color: AppColors.inkSoft, fontSize: 11)),
           ),
       ],
     );
@@ -1067,7 +1067,7 @@ class _StatementImportScreenState extends State<StatementImportScreen> {
                       amount,
                       Text(dateText,
                           style: TextStyle(
-                              color: Colors.grey.shade600, fontSize: 11)),
+                              color: AppColors.inkSoft, fontSize: 11)),
                     ],
                   ),
                 ],
@@ -1227,7 +1227,7 @@ class _RuleDialogState extends State<_RuleDialog> {
               widget.sampleDescription,
               maxLines: 3,
               overflow: TextOverflow.ellipsis,
-              style: TextStyle(color: Colors.grey.shade600, fontSize: 12),
+              style: TextStyle(color: AppColors.inkSoft, fontSize: 12),
             ),
             if (_error != null) ...[
               const SizedBox(height: 8),

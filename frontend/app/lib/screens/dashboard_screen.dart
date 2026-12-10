@@ -1367,12 +1367,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           style: Theme.of(context)
                               .textTheme
                               .headlineMedium
-                              ?.copyWith(fontWeight: FontWeight.w800),
+                              ?.copyWith(fontWeight: FontWeight.w600),
                         ),
                         const SizedBox(height: 4),
                         Text(
                           'Manage the personal and shared accounts in this household.',
-                          style: TextStyle(color: Colors.grey.shade700),
+                          style: TextStyle(color: AppColors.inkSoft),
                         ),
                       ],
                     ),
@@ -1451,7 +1451,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   ),
                   Text(
                     '${visibleAccounts.length} of ${accounts.length}',
-                    style: TextStyle(color: Colors.grey.shade600),
+                    style: TextStyle(color: AppColors.inkSoft),
                   ),
                 ],
               ),
@@ -1601,7 +1601,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   children: [
                     Text(label,
                         style: TextStyle(
-                            color: Colors.grey.shade700, fontSize: 12)),
+                            color: AppColors.inkSoft, fontSize: 12)),
                     const SizedBox(height: 4),
                     Text(
                       value,
@@ -1628,7 +1628,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       onSelected: (_) => setState(() => _accountVisibilityFilter = value),
       selectedColor: const Color(0xFFE8F0FF),
       labelStyle: TextStyle(
-        color: selected ? AppColors.violet : Colors.grey.shade700,
+        color: selected ? AppColors.violet : AppColors.inkSoft,
         fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
       ),
       side: BorderSide(
@@ -1661,11 +1661,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       style: Theme.of(context)
                           .textTheme
                           .headlineSmall
-                          ?.copyWith(fontWeight: FontWeight.w800)),
+                          ?.copyWith(fontWeight: FontWeight.w600)),
                   const SizedBox(height: 8),
                   Text(section.description,
                       textAlign: TextAlign.center,
-                      style: TextStyle(color: Colors.grey.shade700)),
+                      style: TextStyle(color: AppColors.inkSoft)),
                   const SizedBox(height: 18),
                   Container(
                     padding:
@@ -1811,7 +1811,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     ),
                     Text(_client.auth.currentUser?.email ?? '',
                         style: TextStyle(
-                            fontSize: 12, color: Colors.grey.shade600)),
+                            fontSize: 12, color: AppColors.inkSoft)),
                   ],
                 ),
               ),
@@ -2325,12 +2325,12 @@ final utilization = creditLimitMinor != null && creditLimitMinor > 0
                     accountDetails,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(color: Colors.grey.shade600, fontSize: 12),
+                    style: TextStyle(color: AppColors.inkSoft, fontSize: 12),
                   )
                 else
                   Text(
                     _accountTypeLabel(type),
-                    style: TextStyle(color: Colors.grey.shade600, fontSize: 12),
+                    style: TextStyle(color: AppColors.inkSoft, fontSize: 12),
                   ),
                 const SizedBox(height: 8),
                 Text(
@@ -2396,7 +2396,7 @@ final utilization = creditLimitMinor != null && creditLimitMinor > 0
                             fontWeight: FontWeight.w800,
                             color: utilization > 1
                                 ? Colors.red
-                                : Colors.grey.shade700,
+                                : AppColors.inkSoft,
                           ),
                         ),
                       ],
@@ -2407,7 +2407,7 @@ final utilization = creditLimitMinor != null && creditLimitMinor > 0
                         child: Text(
                           'Over credit limit',
                           style: TextStyle(
-                              color: Colors.red.shade700,
+                              color: AppColors.negative,
                               fontSize: 11,
                               fontWeight: FontWeight.w700),
                         ),
@@ -2415,7 +2415,7 @@ final utilization = creditLimitMinor != null && creditLimitMinor > 0
                     Text(
                       'Statement day ${cardDetails['statement_closing_day']} · Due day ${cardDetails['payment_due_day']}',
                       style:
-                          TextStyle(color: Colors.grey.shade600, fontSize: 11),
+                          TextStyle(color: AppColors.inkSoft, fontSize: 11),
                     ),
                   ],
                   const Spacer(),
@@ -2449,13 +2449,13 @@ final utilization = creditLimitMinor != null && creditLimitMinor > 0
                       Text(
                         _accountTypeLabel(type),
                         style: TextStyle(
-                            color: Colors.grey.shade600, fontSize: 11),
+                            color: AppColors.inkSoft, fontSize: 11),
                       ),
                       const Spacer(),
                       Text(
                         currency,
                         style: TextStyle(
-                          color: Colors.grey.shade600,
+                          color: AppColors.inkSoft,
                           fontSize: 11,
                           fontWeight: FontWeight.w700,
                         ),
@@ -2478,7 +2478,7 @@ final utilization = creditLimitMinor != null && creditLimitMinor > 0
         children: [
           Expanded(
             child: Text(label,
-                style: TextStyle(color: Colors.grey.shade600, fontSize: 11)),
+                style: TextStyle(color: AppColors.inkSoft, fontSize: 11)),
           ),
           Text(value,
               style:

@@ -1,3 +1,4 @@
+import '../theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../models/finance_category.dart';
@@ -156,11 +157,11 @@ class _CategoriesScreenState extends State<CategoriesScreen> {
                           style: Theme.of(context)
                               .textTheme
                               .headlineMedium
-                              ?.copyWith(fontWeight: FontWeight.w800)),
+                              ?.copyWith(fontWeight: FontWeight.w600)),
                       const SizedBox(height: 4),
                       Text(
                         'One list used by transactions, budgets and recurring items.',
-                        style: TextStyle(color: Colors.grey.shade700),
+                        style: TextStyle(color: AppColors.inkSoft),
                       ),
                     ],
                   ),
@@ -250,7 +251,7 @@ class _CategoriesScreenState extends State<CategoriesScreen> {
                   child: Text(
                     group.key.toUpperCase(),
                     style: TextStyle(
-                      color: Colors.grey.shade600,
+                      color: AppColors.inkSoft,
                       fontSize: 11,
                       fontWeight: FontWeight.w800,
                       letterSpacing: 0.6,
@@ -269,7 +270,7 @@ class _CategoriesScreenState extends State<CategoriesScreen> {
                             style: TextStyle(
                               color: category.isActive
                                   ? null
-                                  : Colors.grey.shade500,
+                                  : AppColors.inkSoft,
                             ),
                           ),
                           subtitle: category.isActive ? null : const Text('Hidden'),
@@ -291,7 +292,7 @@ class _CategoriesScreenState extends State<CategoriesScreen> {
             Text(
               'Hidden categories stay on past transactions and budgets but are not offered when adding new ones. '
               'Categories are never renamed or deleted, so your history stays intact.',
-              style: TextStyle(color: Colors.grey.shade600, fontSize: 11),
+              style: TextStyle(color: AppColors.inkSoft, fontSize: 11),
             ),
           ],
         ),

@@ -335,7 +335,7 @@ class _YearlyTrendsScreenState extends State<YearlyTrendsScreen> {
                   children: [
                     Text(label,
                         style: TextStyle(
-                            color: Colors.grey.shade700, fontSize: 12)),
+                            color: AppColors.inkSoft, fontSize: 12)),
                     const SizedBox(height: 5),
                     Text(
                       value,
@@ -350,7 +350,7 @@ class _YearlyTrendsScreenState extends State<YearlyTrendsScreen> {
                       const SizedBox(height: 2),
                       Text(footnote,
                           style: TextStyle(
-                              color: Colors.grey.shade600, fontSize: 10)),
+                              color: AppColors.inkSoft, fontSize: 10)),
                     ],
                   ],
                 ),
@@ -405,7 +405,7 @@ class _YearlyTrendsScreenState extends State<YearlyTrendsScreen> {
         ),
         const SizedBox(width: 7),
         Text(label,
-            style: TextStyle(color: Colors.grey.shade700, fontSize: 12)),
+            style: TextStyle(color: AppColors.inkSoft, fontSize: 12)),
       ],
     );
   }
@@ -491,7 +491,7 @@ class _YearlyTrendsScreenState extends State<YearlyTrendsScreen> {
                               Text(
                                 DateFormat('MMM').format(item.month),
                                 style: TextStyle(
-                                  color: Colors.grey.shade700,
+                                  color: AppColors.inkSoft,
                                   fontSize: 11,
                                 ),
                               ),
@@ -559,7 +559,7 @@ class _YearlyTrendsScreenState extends State<YearlyTrendsScreen> {
                                 const TextStyle(fontWeight: FontWeight.w700)),
                         Text('${percentage.toStringAsFixed(1)}%',
                             style: TextStyle(
-                                color: Colors.grey.shade600, fontSize: 11)),
+                                color: AppColors.inkSoft, fontSize: 11)),
                       ],
                     ),
                   ],
@@ -591,7 +591,7 @@ class _YearlyTrendsScreenState extends State<YearlyTrendsScreen> {
   }) {
     final difference = current - previous;
     final differenceColor = difference == 0
-        ? Colors.grey.shade700
+        ? AppColors.inkSoft
         : ((difference > 0) == increaseIsPositive
             ? _incomeColor
             : _expenseColor);
@@ -609,7 +609,7 @@ class _YearlyTrendsScreenState extends State<YearlyTrendsScreen> {
           children: [
             Text(label,
                 style: TextStyle(
-                    color: Colors.grey.shade700,
+                    color: AppColors.inkSoft,
                     fontSize: 12,
                     fontWeight: FontWeight.w700)),
             const SizedBox(height: 8),
@@ -618,7 +618,7 @@ class _YearlyTrendsScreenState extends State<YearlyTrendsScreen> {
                     color: color, fontSize: 18, fontWeight: FontWeight.w800)),
             const SizedBox(height: 3),
             Text('Previous year: ${_money(previous)}',
-                style: TextStyle(color: Colors.grey.shade600, fontSize: 11)),
+                style: TextStyle(color: AppColors.inkSoft, fontSize: 11)),
             const SizedBox(height: 6),
             Text(
               'Change: ${difference < 0 ? '−' : '+'}${_money(difference.abs())}',
@@ -646,7 +646,7 @@ class _YearlyTrendsScreenState extends State<YearlyTrendsScreen> {
         children: [
           Text(
             'Current period: $yearLabel · Previous period: $previousPeriod',
-            style: TextStyle(color: Colors.grey.shade600, fontSize: 11),
+            style: TextStyle(color: AppColors.inkSoft, fontSize: 11),
           ),
           const SizedBox(height: 12),
           Wrap(
@@ -700,11 +700,11 @@ class _YearlyTrendsScreenState extends State<YearlyTrendsScreen> {
               Expanded(
                 child: Text(
                   '$activeMonths active month${activeMonths == 1 ? '' : 's'} out of ${months.length}',
-                  style: TextStyle(color: Colors.grey.shade600, fontSize: 12),
+                  style: TextStyle(color: AppColors.inkSoft, fontSize: 12),
                 ),
               ),
               Text('Net = income − expenses',
-                  style: TextStyle(color: Colors.grey.shade600, fontSize: 11)),
+                  style: TextStyle(color: AppColors.inkSoft, fontSize: 11)),
             ],
           ),
           const SizedBox(height: 8),
@@ -768,7 +768,7 @@ class _YearlyTrendsScreenState extends State<YearlyTrendsScreen> {
       mainAxisSize: MainAxisSize.min,
       children: [
         Text('$label ',
-            style: TextStyle(color: Colors.grey.shade600, fontSize: 11)),
+            style: TextStyle(color: AppColors.inkSoft, fontSize: 11)),
         Text(
           _money(amount),
           style: TextStyle(
@@ -798,12 +798,12 @@ class _YearlyTrendsScreenState extends State<YearlyTrendsScreen> {
                 style: Theme.of(context)
                     .textTheme
                     .headlineMedium
-                    ?.copyWith(fontWeight: FontWeight.w800),
+                    ?.copyWith(fontWeight: FontWeight.w600),
               ),
               const SizedBox(height: 4),
               Text(
                 'Explore yearly income, expenses and savings patterns for ${widget.householdName}.',
-                style: TextStyle(color: Colors.grey.shade700),
+                style: TextStyle(color: AppColors.inkSoft),
               ),
               const SizedBox(height: 18),
               Wrap(
@@ -857,7 +857,7 @@ class _YearlyTrendsScreenState extends State<YearlyTrendsScreen> {
                     child: Text(
                       '$dateLabel · $monthsLabel',
                       style:
-                          TextStyle(color: Colors.grey.shade600, fontSize: 12),
+                          TextStyle(color: AppColors.inkSoft, fontSize: 12),
                     ),
                   ),
                 ],
@@ -940,7 +940,7 @@ class _YearlyTrendsScreenState extends State<YearlyTrendsScreen> {
                 const SizedBox(height: 12),
                 Text(
                   'Reporting note: transfers are excluded. Reversal entries and the original transactions they reverse are excluded from yearly totals. Data is limited to transactions visible under your household role. Currency totals are kept separate and are not converted. The current year includes activity through today only.',
-                  style: TextStyle(color: Colors.grey.shade600, fontSize: 11),
+                  style: TextStyle(color: AppColors.inkSoft, fontSize: 11),
                 ),
               ],
             ],
