@@ -46,6 +46,7 @@ class CategoryBreakdownCard extends StatefulWidget {
 
 class _CategoryBreakdownCardState extends State<CategoryBreakdownCard> {
   bool _showIncome = false;
+  bool _flow = false;
   int? _picked;
 
   /// Largest six categories, everything else grouped as "Other".
@@ -79,6 +80,74 @@ class _CategoryBreakdownCardState extends State<CategoryBreakdownCard> {
             color: selected ? Colors.white : AppColors.inkSoft,
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _viewToggle(
+      IconData icon, String tip, bool selected, VoidCallback onTap) {
+    return Tooltip(
+      message: '$tip view',
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: onTap,
+        child: Container(
+          width: 38,
+          height: 34,
+          decoration: BoxDecoration(
+            color: selected ? AppColors.background : Colors.white,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+                color: selected ? AppColors.violetSoft : AppColors.outline),
+          ),
+          child: Icon(icon,
+              size: 18,
+              color: selected ? AppColors.violet : AppColors.inkSoft),
+        ),
+      ),
+    );
+  }
+
+  Widget _flowChart(List<BreakdownItem> items, int total) {
+    final n = items.length;
+    final height = (n * 54.0).clamp(230.0, 400.0);
+    return SizedBox(
+      height: height,
+      child: Row(
+        children: [
+          SizedBox(
+            width: 96,
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(_showIncome ? 'Earned' : 'Spent',
+                    style: const TextStyle(
+                        color: AppColors.inkSoft, fontSize: 12)),
+                const SizedBox(height: 2),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(widget.money(total),
+                      style: const TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 15,
+                          color: AppColors.ink)),
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: CustomPaint(
+              size: Size.infinite,
+              painter: _FlowPainter(
+                values: [for (final i in items) i.amount.toDouble()],
+                names: [for (final i in items) i.name],
+                amounts: [for (final i in items) widget.money(i.amount)],
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -131,6 +200,17 @@ class _CategoryBreakdownCardState extends State<CategoryBreakdownCard> {
                   _picked = null;
                 });
               }),
+              const Spacer(),
+              _viewToggle(Icons.donut_large_rounded, 'Donut', !_flow, () {
+                setState(() => _flow = false);
+              }),
+              const SizedBox(width: 6),
+              _viewToggle(Icons.account_tree_outlined, 'Flow', _flow, () {
+                setState(() {
+                  _flow = true;
+                  _picked = null;
+                });
+              }),
             ],
           ),
           const SizedBox(height: 18),
@@ -142,7 +222,12 @@ class _CategoryBreakdownCardState extends State<CategoryBreakdownCard> {
                     style: TextStyle(color: AppColors.inkSoft)),
               ),
             )
-          else ...[
+          else if (_flow) ...[
+            _flowChart(items, total),
+            const SizedBox(height: 18),
+            for (var i = 0; i < items.length; i++)
+              _row(i, items[i], total, accent, false),
+          ] else ...[
             Center(
               child: SizedBox(
                 width: 220,
@@ -310,4 +395,111 @@ class _DonutPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _DonutPainter old) =>
       old.values != values || old.picked != picked;
+}
+
+
+/// Ribbons that fan out from one total into each category, like a Sankey.
+class _FlowPainter extends CustomPainter {
+  _FlowPainter({
+    required this.values,
+    required this.names,
+    required this.amounts,
+  });
+
+  final List<double> values;
+  final List<String> names;
+  final List<String> amounts;
+
+  void _text(Canvas canvas, String text, Offset at,
+      {Color color = AppColors.inkSoft,
+      double size = 11,
+      FontWeight weight = FontWeight.w500,
+      bool alignRight = false,
+      double maxWidth = 200}) {
+    final tp = TextPainter(
+      text: TextSpan(
+          text: text,
+          style: TextStyle(color: color, fontSize: size, fontWeight: weight)),
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+      ellipsis: '…',
+    )..layout(maxWidth: maxWidth);
+    tp.paint(canvas, Offset(alignRight ? at.dx - tp.width : at.dx, at.dy));
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final total = values.fold<double>(0, (a, b) => a + b);
+    final n = values.length;
+    if (total <= 0 || n == 0 || size.width < 120) return;
+
+    const pillW = 50.0;
+    const pillH = 26.0;
+    final x0 = 0.0;
+    final x1 = size.width - pillW - 6;
+    final slot = size.height / n;
+    final leftH = size.height * 0.62;
+    var leftY = (size.height - leftH) / 2;
+
+    for (var i = 0; i < n; i++) {
+      final share = values[i] / total;
+      final color = _palette[i % _palette.length];
+      final thick = math.max(6.0, leftH * share);
+      final ly0 = leftY;
+      final ly1 = leftY + leftH * share;
+      leftY = ly1;
+      final cy = slot * (i + 0.5);
+      final ry0 = cy - thick / 2;
+      final ry1 = cy + thick / 2;
+      final mid = (x0 + x1) / 2;
+
+      final path = Path()
+        ..moveTo(x0, ly0)
+        ..cubicTo(mid, ly0, mid, ry0, x1, ry0)
+        ..lineTo(x1, ry1)
+        ..cubicTo(mid, ry1, mid, ly1, x0, ly1)
+        ..close();
+      canvas.drawPath(
+        path,
+        Paint()
+          ..shader = LinearGradient(
+            colors: [
+              color.withValues(alpha: 0.18),
+              color.withValues(alpha: 0.55),
+            ],
+          ).createShader(Rect.fromLTWH(x0, 0, x1 - x0, size.height)),
+      );
+
+      // Name and amount above the end of the ribbon.
+      _text(canvas, '${names[i]} · ${amounts[i]}',
+          Offset(x1 - 4, math.max(0, ry0 - 17)),
+          color: AppColors.ink,
+          size: 12,
+          weight: FontWeight.w600,
+          alignRight: true,
+          maxWidth: math.max(40, x1 - 20));
+
+      // Percentage pill.
+      final pill = RRect.fromRectAndRadius(
+        Rect.fromLTWH(x1, cy - pillH / 2, pillW, pillH),
+        const Radius.circular(10),
+      );
+      canvas.drawRRect(pill, Paint()..color = color.withValues(alpha: 0.22));
+      final pct = share * 100;
+      final label = '${pct.toStringAsFixed(pct < 10 ? 1 : 0)}%';
+      final tp = TextPainter(
+        text: TextSpan(
+            text: label,
+            style: TextStyle(
+                color: color, fontSize: 12, fontWeight: FontWeight.w700)),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      tp.paint(canvas,
+          Offset(x1 + (pillW - tp.width) / 2, cy - tp.height / 2));
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _FlowPainter old) =>
+      old.values != values || old.names != names || old.amounts != amounts;
 }
