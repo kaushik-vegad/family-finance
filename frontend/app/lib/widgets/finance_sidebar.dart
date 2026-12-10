@@ -13,6 +13,7 @@ enum FinanceSection {
   forecast,
   cashFlow,
   balanceSheet,
+  netWorth,
   reports,
   yearlyTrends,
   goals,
@@ -34,6 +35,7 @@ extension FinanceSectionDetails on FinanceSection {
         FinanceSection.forecast => 'Safe to spend',
         FinanceSection.cashFlow => 'Cash Flow',
         FinanceSection.balanceSheet => 'Balance Sheet',
+        FinanceSection.netWorth => 'Net Worth',
         FinanceSection.reports => 'Reports',
         FinanceSection.yearlyTrends => 'Yearly Trends',
         FinanceSection.goals => 'Goals & Milestones',
@@ -65,6 +67,8 @@ extension FinanceSectionDetails on FinanceSection {
           'Understand money coming in and going out over time.',
         FinanceSection.balanceSheet =>
           'Review assets, liabilities and household net worth.',
+        FinanceSection.netWorth =>
+          'See how your net worth has grown, month by month.',
         FinanceSection.reports =>
           'Explore monthly, yearly and category-wise reports.',
         FinanceSection.yearlyTrends =>
@@ -90,6 +94,7 @@ extension FinanceSectionDetails on FinanceSection {
         FinanceSection.forecast => Icons.savings_outlined,
         FinanceSection.cashFlow => Icons.show_chart_rounded,
         FinanceSection.balanceSheet => Icons.account_balance_outlined,
+        FinanceSection.netWorth => Icons.area_chart_outlined,
         FinanceSection.reports => Icons.description_outlined,
         FinanceSection.yearlyTrends => Icons.trending_up_rounded,
         FinanceSection.goals => Icons.flag_outlined,
@@ -109,6 +114,7 @@ extension FinanceSectionDetails on FinanceSection {
       this == FinanceSection.budget ||
       this == FinanceSection.forecast ||
       this == FinanceSection.balanceSheet ||
+      this == FinanceSection.netWorth ||
       this == FinanceSection.reports ||
       this == FinanceSection.yearlyTrends ||
       this == FinanceSection.goals ||
@@ -143,6 +149,7 @@ class FinanceSidebar extends StatelessWidget {
     FinanceSection.forecast,
     FinanceSection.cashFlow,
     FinanceSection.balanceSheet,
+    FinanceSection.netWorth,
     FinanceSection.reports,
     FinanceSection.yearlyTrends,
     FinanceSection.goals,
