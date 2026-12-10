@@ -1722,20 +1722,47 @@ class _DetailsDialog extends StatelessWidget {
   final bool canEdit;
 
   Widget _fact(String label, String value, {Color? color}) {
-    return SizedBox(
-      width: 150,
+    return Expanded(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(label,
-              style: TextStyle(color: AppColors.inkSoft, fontSize: 12)),
-          const SizedBox(height: 2),
-          Text(value,
-              style: TextStyle(fontWeight: FontWeight.w700, color: color)),
+              style: const TextStyle(color: AppColors.inkSoft, fontSize: 12)),
+          const SizedBox(height: 4),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(value,
+                style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 15,
+                    color: color ?? AppColors.ink)),
+          ),
         ],
       ),
     );
   }
+
+  Widget _factRow(List<Widget> children) => Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (var i = 0; i < children.length; i++) ...[
+            if (i > 0) const SizedBox(width: 12),
+            children[i],
+          ],
+        ],
+      );
+
+  Widget _note(String text, {Color? color}) => Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: AppColors.background,
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Text(text,
+            style: TextStyle(color: color ?? AppColors.inkSoft, fontSize: 12.5)),
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -1743,8 +1770,18 @@ class _DetailsDialog extends StatelessWidget {
     final s = h.stats;
     final gain = s.gainMinor;
 
+    Widget pill(String label, _DetailAction act) => OutlinedButton(
+          onPressed: () => Navigator.of(context).pop(_DetailsOutcome(act)),
+          style: OutlinedButton.styleFrom(
+            side: const BorderSide(color: AppColors.outline),
+            shape: const StadiumBorder(),
+          ),
+          child: Text(label),
+        );
+
     return AlertDialog(
-      title: Text(h.name),
+      title: Text(h.name,
+          style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w600)),
       content: SizedBox(
         width: 520,
         child: SingleChildScrollView(
@@ -1757,112 +1794,159 @@ class _DetailsDialog extends StatelessWidget {
                   assetTypeLabel(h.assetType),
                   if (h.institution != null) h.institution!,
                 ].join(' · '),
-                style: TextStyle(color: AppColors.inkSoft, fontSize: 13),
+                style: const TextStyle(color: AppColors.inkSoft, fontSize: 13),
               ),
-              const SizedBox(height: 12),
-              Wrap(
-                spacing: 12,
-                runSpacing: 12,
-                children: [
-                  _fact('Worth now', _money(s.currentMinor, h.currency)),
+              const SizedBox(height: 16),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(18),
+                decoration: BoxDecoration(
+                  gradient: AppGradients.heroSoft,
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('Worth now',
+                        style: TextStyle(
+                            color: AppColors.inkSoft, fontSize: 13)),
+                    const SizedBox(height: 4),
+                    Text(_money(s.currentMinor, h.currency),
+                        style: const TextStyle(
+                            fontSize: 28,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.ink)),
+                    if (gain != null) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        [
+                          _signedMoney(gain, h.currency),
+                          if (s.returnFraction != null)
+                            percentLabel(s.returnFraction!),
+                        ].join(' · '),
+                        style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            color: _gainColor(gain)),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
+              Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  border: Border.all(color: AppColors.outline),
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: _factRow([
                   _fact('Put in', _money(s.investedMinor, h.currency)),
                   _fact('Taken out', _money(s.withdrawnMinor, h.currency)),
-                  if (gain != null)
-                    _fact('Gain or loss', _signedMoney(gain, h.currency),
-                        color: _gainColor(gain)),
-                  if (s.returnFraction != null)
-                    _fact('Total return', percentLabel(s.returnFraction!),
-                        color: _gainColor(gain)),
-                  _fact('Yearly return (XIRR)',
+                  _fact('Yearly return',
                       s.xirr == null ? '-' : percentLabel(s.xirr!),
                       color: s.xirr == null
                           ? null
                           : _gainColor((s.xirr! * 1000).round())),
-                ],
+                ]),
               ),
               if (s.xirr == null && s.hasValue) ...[
                 const SizedBox(height: 8),
-                Text(
+                const Text(
                   'Yearly return needs money put in at least a month before the value date.',
                   style: TextStyle(color: AppColors.inkSoft, fontSize: 12),
                 ),
               ],
               if (s.newerFlowsCount > 0) ...[
                 const SizedBox(height: 12),
-                Text(
+                _note(
                   '${s.newerFlowsCount} money '
                   '${s.newerFlowsCount == 1 ? 'move' : 'moves'} since the '
                   'last value (net ${_signedMoney(s.newerNetMinor, h.currency)}). '
                   'Update the value to include '
                   '${s.newerFlowsCount == 1 ? 'it' : 'them'} in the returns.',
-                  style: const TextStyle(color: _badColor, fontSize: 13),
+                  color: _badColor,
                 ),
               ],
               if (h.rateBps != null) ...[
                 const SizedBox(height: 12),
-                Text(
+                _note(
                   'The value is worked out from what you put in, at '
                   '${(h.rateBps! / 100).toStringAsFixed(2)}% a year '
                   '(${compoundingLabel(h.compounding).toLowerCase()})'
                   '${h.maturityDate == null ? '' : ', until maturity on ${_date(h.maturityDate!)}'}. '
                   'It is an estimate; the bank\'s figure may differ slightly.',
-                  style: TextStyle(color: AppColors.ink, fontSize: 13),
+                  color: AppColors.ink,
                 ),
               ],
               if (h.schemeCode != null) ...[
                 const SizedBox(height: 12),
-                Text(
+                _note(
                   '${h.schemeName ?? 'Fund ${h.schemeCode}'}: '
                   '${h.units == null ? 'no units saved' : '${h.units} units'}. '
                   'The value is units times the latest NAV.',
-                  style: TextStyle(color: AppColors.ink, fontSize: 13),
+                  color: AppColors.ink,
                 ),
               ],
               if (h.notes != null) ...[
                 const SizedBox(height: 12),
-                Text(h.notes!,
-                    style: TextStyle(color: AppColors.ink, fontSize: 13)),
+                _note(h.notes!, color: AppColors.ink),
               ],
-              const SizedBox(height: 16),
-              const Text('Value history',
-                  style: TextStyle(fontWeight: FontWeight.w700)),
-              const SizedBox(height: 4),
+              const SizedBox(height: 20),
+              const CardTitle('Value history'),
+              const SizedBox(height: 8),
               if (h.history.isEmpty)
-                Text('No values yet.',
+                const Text('No values yet.',
                     style: TextStyle(color: AppColors.inkSoft, fontSize: 13))
               else
-                for (final v in h.history.take(12))
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 2),
-                    child: Row(
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(16),
+                  child: Container(
+                    decoration: BoxDecoration(
+                      border: Border.all(color: AppColors.outline),
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    child: Column(
                       children: [
-                        Expanded(child: Text(_date(v.date))),
-                        Text(_money(v.valueMinor, h.currency),
-                            style:
-                                const TextStyle(fontWeight: FontWeight.w600)),
-                        if (canEdit)
-                          IconButton(
-                            tooltip: 'Remove this value',
-                            visualDensity: VisualDensity.compact,
-                            icon: const Icon(Icons.delete_outline, size: 18),
-                            onPressed: () => Navigator.of(context).pop(
-                                _DetailsOutcome(
-                                    _DetailAction.deleteValue, v.date)),
+                        for (final e in h.history.take(12).toList().asMap().entries)
+                          Container(
+                            color: e.key.isOdd
+                                ? AppColors.background
+                                : Colors.white,
+                            padding: EdgeInsets.fromLTRB(
+                                14, 4, canEdit ? 4 : 14, 4),
+                            child: Row(
+                              children: [
+                                Expanded(child: Text(_date(e.value.date))),
+                                Text(_money(e.value.valueMinor, h.currency),
+                                    style: const TextStyle(
+                                        fontWeight: FontWeight.w600)),
+                                if (canEdit)
+                                  IconButton(
+                                    tooltip: 'Remove this value',
+                                    visualDensity: VisualDensity.compact,
+                                    icon: const Icon(Icons.delete_outline,
+                                        size: 18),
+                                    onPressed: () => Navigator.of(context)
+                                        .pop(_DetailsOutcome(
+                                            _DetailAction.deleteValue,
+                                            e.value.date)),
+                                  ),
+                              ],
+                            ),
                           ),
                       ],
                     ),
                   ),
-              const SizedBox(height: 12),
-              Text(
-                'To invest every month (a SIP), add a monthly transfer from '
-                'your bank to "${h.name}" under Recurring. It is counted '
-                'automatically.',
-                style: TextStyle(color: AppColors.inkSoft, fontSize: 12),
-              ),
+                ),
+              const SizedBox(height: 16),
+              _note('To invest every month (a SIP), add a monthly transfer '
+                  'from your bank to "${h.name}" under Recurring. It is '
+                  'counted automatically.'),
             ],
           ),
         ),
       ),
+      actionsPadding: const EdgeInsets.fromLTRB(24, 0, 24, 20),
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
@@ -1870,22 +1954,10 @@ class _DetailsDialog extends StatelessWidget {
         ),
         if (canEdit) ...[
           if (h.isClosed)
-            TextButton(
-              onPressed: () => Navigator.of(context)
-                  .pop(const _DetailsOutcome(_DetailAction.reopen)),
-              child: const Text('Reopen'),
-            )
+            pill('Reopen', _DetailAction.reopen)
           else
-            TextButton(
-              onPressed: () => Navigator.of(context)
-                  .pop(const _DetailsOutcome(_DetailAction.close)),
-              child: const Text('Mark closed'),
-            ),
-          TextButton(
-            onPressed: () => Navigator.of(context)
-                .pop(const _DetailsOutcome(_DetailAction.edit)),
-            child: const Text('Edit'),
-          ),
+            pill('Mark closed', _DetailAction.close),
+          pill('Edit', _DetailAction.edit),
           if (!h.isClosed && h.rateBps == null)
             FilledButton(
               onPressed: () => Navigator.of(context)
