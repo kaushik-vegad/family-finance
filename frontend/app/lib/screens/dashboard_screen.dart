@@ -326,6 +326,18 @@ class _DashboardScreenState extends State<DashboardScreen> {
     }).toList();
   }
 
+  /// Accounts you can actually spend from: bank, cash and wallet.
+  static const _spendableTypes = {'bank', 'cash', 'wallet'};
+
+  int _spendableBalance(List<Map<String, dynamic>> accounts) =>
+      accounts.fold<int>(
+        0,
+        (sum, account) =>
+            _spendableTypes.contains(account['account_type']?.toString())
+                ? sum + ((account['current_balance_minor'] as num?)?.toInt() ?? 0)
+                : sum,
+      );
+
   int _totalBalance(List<Map<String, dynamic>> accounts) => accounts.fold<int>(
         0,
         (sum, account) =>
@@ -2008,14 +2020,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
             ],
           ),
           const SizedBox(height: 18),
-          Text('Current balance · ${currencyLabel(currency)}',
+          Text('Money you can spend · ${currencyLabel(currency)}',
               style: const TextStyle(color: Colors.white, fontSize: 13)),
           const SizedBox(height: 4),
           FittedBox(
             fit: BoxFit.scaleDown,
             alignment: Alignment.centerLeft,
             child: Text(
-              _money(_totalBalance(accounts), currency),
+              _money(_spendableBalance(accounts), currency),
               style: const TextStyle(
                   color: Colors.white,
                   fontSize: 34,
@@ -2023,34 +2035,68 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   letterSpacing: -0.4),
             ),
           ),
+          const SizedBox(height: 6),
+          Text(
+            'In your bank, cash and wallet accounts',
+            style: TextStyle(
+                color: Colors.white.withValues(alpha: 0.85), fontSize: 12),
+          ),
         ],
       ),
     );
 
-    Widget stat(String label, int minor, Color color) => SoftCard(
-          padding: const EdgeInsets.all(16),
+    final net = income - expenses;
+
+    Widget figure(String label, int minor, Color color) => Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              CardTitle(label),
-              const SizedBox(height: 8),
+              Text(label,
+                  style: const TextStyle(
+                      color: AppColors.inkSoft, fontSize: 12)),
+              const SizedBox(height: 4),
               FittedBox(
                 fit: BoxFit.scaleDown,
                 alignment: Alignment.centerLeft,
                 child: Text(
                   _money(minor, currency),
                   style: TextStyle(
-                      fontSize: 22, fontWeight: FontWeight.w700, color: color),
+                      fontSize: 20,
+                      fontWeight: FontWeight.w700,
+                      color: color),
                 ),
               ),
             ],
           ),
         );
 
-    final incomeCard = stat('Income this month', income, AppColors.skyText);
-    final expenseCard = stat('Spent this month', expenses, AppColors.pinkText);
-    final reversedCard =
-        stat('Reversed this month', reversals, AppColors.violet);
+    final monthCard = SoftCard(
+      padding: const EdgeInsets.all(18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const CardTitle('This month'),
+          const SizedBox(height: 14),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              figure('Money in', income, AppColors.skyText),
+              const SizedBox(width: 12),
+              figure('Money out', expenses, AppColors.pinkText),
+              const SizedBox(width: 12),
+              figure(net < 0 ? 'Short by' : 'Left over', net.abs(),
+                  net < 0 ? AppColors.negative : AppColors.positive),
+            ],
+          ),
+          if (reversals != 0) ...[
+            const SizedBox(height: 12),
+            Text('Reversed this month: ${_money(reversals, currency)}',
+                style: const TextStyle(
+                    color: AppColors.inkSoft, fontSize: 12)),
+          ],
+        ],
+      ),
+    );
 
     return LayoutBuilder(builder: (context, constraints) {
       if (constraints.maxWidth > 700) {
@@ -2058,13 +2104,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Expanded(flex: 2, child: hero),
+              Expanded(flex: 5, child: hero),
               const SizedBox(width: 14),
-              Expanded(child: incomeCard),
-              const SizedBox(width: 14),
-              Expanded(child: expenseCard),
-              const SizedBox(width: 14),
-              Expanded(child: reversedCard),
+              Expanded(flex: 6, child: monthCard),
             ],
           ),
         );
@@ -2073,18 +2115,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         children: [
           hero,
           const SizedBox(height: 14),
-          IntrinsicHeight(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Expanded(child: incomeCard),
-                const SizedBox(width: 12),
-                Expanded(child: expenseCard),
-              ],
-            ),
-          ),
-          const SizedBox(height: 12),
-          reversedCard,
+          monthCard,
         ],
       );
     });
@@ -2190,6 +2221,27 @@ class _DashboardScreenState extends State<DashboardScreen> {
         ],
       );
 
+  /// Short amount for a chart axis, e.g. ₹2.4K or ₹1.2 L.
+  String _shortMoney(int minor, String currency) {
+    final v = minor.abs() / 100;
+    final sym = currencySymbol(currency);
+    String n(double x) {
+      final t = x.toStringAsFixed(x >= 100 ? 0 : (x >= 10 ? 1 : 2));
+      return t.contains('.')
+          ? t.replaceAll(RegExp(r'0+$'), '').replaceAll(RegExp(r'\.$'), '')
+          : t;
+    }
+
+    if (currency == 'INR') {
+      if (v >= 10000000) return '$sym${n(v / 10000000)} Cr';
+      if (v >= 100000) return '$sym${n(v / 100000)} L';
+    } else if (v >= 1000000) {
+      return '$sym${n(v / 1000000)}M';
+    }
+    if (v >= 1000) return '$sym${n(v / 1000)}K';
+    return '$sym${v.round()}';
+  }
+
   Widget _spendingCard(String currency) {
     final now = DateTime.now();
     final daily = dailyTotalsMinor(
@@ -2219,17 +2271,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
           StripedBarChart(
             values: daily,
             color: AppColors.pink,
+            height: 170,
             semanticsLabel: 'Bar chart of spending for each day this month',
-          ),
-          const SizedBox(height: 6),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              const Text('1',
-                  style: TextStyle(fontSize: 12, color: AppColors.inkSoft)),
-              Text('${daily.length}',
-                  style: const TextStyle(
-                      fontSize: 12, color: AppColors.inkSoft)),
+            amountLabel: (value) => _shortMoney(value.round(), currency),
+            bottomLabels: [
+              for (var day = 1; day <= daily.length; day++) '$day',
             ],
           ),
           const Divider(height: 24),
@@ -2261,13 +2307,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final columns = isWide ? 3 : 1;
     final visibleAccounts = accounts ?? _accounts;
 
-    return GridView.count(
-      crossAxisCount: columns,
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      mainAxisSpacing: 12,
-      crossAxisSpacing: 12,
-      childAspectRatio: isWide ? 1.30 : 1.15,
+    return LayoutBuilder(builder: (context, constraints) {
+      const gap = 12.0;
+      final tileWidth =
+          (constraints.maxWidth - gap * (columns - 1)) / columns;
+      return Wrap(
+      spacing: gap,
+      runSpacing: gap,
       children: visibleAccounts.map((account) {
         final currency = account['currency_code'] as String;
         final isShared = account['visibility'] == 'shared';
@@ -2307,7 +2353,9 @@ final utilization = creditLimitMinor != null && creditLimitMinor > 0
 
         final canManageCard = isCreditCard && _canManageCreditCardDetails;
 
-        return Card(
+        return SizedBox(
+          width: tileWidth,
+          child: Card(
           clipBehavior: Clip.antiAlias,
           elevation: 3,
           shadowColor: const Color(0x336366F1),
@@ -2472,7 +2520,7 @@ final utilization = creditLimitMinor != null && creditLimitMinor > 0
                           TextStyle(color: AppColors.inkSoft, fontSize: 11),
                     ),
                   ],
-                  const Spacer(),
+                  const SizedBox(height: 10),
                   Align(
                     alignment: Alignment.centerRight,
                     child: Wrap(
@@ -2497,7 +2545,7 @@ final utilization = creditLimitMinor != null && creditLimitMinor > 0
                     ),
                   ),
                 ] else ...[
-                  const Spacer(),
+                  const SizedBox(height: 14),
                   Row(
                     children: [
                       Text(
@@ -2520,9 +2568,11 @@ final utilization = creditLimitMinor != null && creditLimitMinor > 0
               ],
             ),
           ),
+          ),
         );
       }).toList(),
-    );
+      );
+    });
   }
 
   Widget _creditCardMetricRow(String label, String value) {
