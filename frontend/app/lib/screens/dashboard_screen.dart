@@ -7,6 +7,7 @@ import 'credit_card_statements_screen.dart';
 import 'recurring_screen.dart';
 import 'categories_screen.dart';
 import 'forecast_screen.dart';
+import 'loans_screen.dart';
 import 'statement_import_screen.dart';
 import '../models/finance_category.dart';
 import '../services/category_service.dart';
@@ -929,6 +930,18 @@ class _DashboardScreenState extends State<DashboardScreen> {
       );
     }
 
+    if (_activeSection == FinanceSection.loans) {
+      final household = _household;
+      if (household == null) return const SizedBox.shrink();
+
+      return LoansScreen(
+        householdId: household['id'] as String,
+        accounts: List<Map<String, dynamic>>.from(_accounts),
+        role: _role ?? 'viewer',
+        onChanged: _refresh,
+      );
+    }
+
     if (_activeSection == FinanceSection.forecast) {
       final household = _household;
       if (household == null) return const SizedBox.shrink();
@@ -1315,6 +1328,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
                               DropdownMenuItem(
                                   value: 'investment',
                                   child: Text('Investment')),
+                              DropdownMenuItem(
+                                  value: 'loan', child: Text('Loan')),
+                              DropdownMenuItem(
+                                  value: 'receivable',
+                                  child: Text('Money lent')),
                               DropdownMenuItem(
                                   value: 'other', child: Text('Other')),
                             ],
@@ -2038,6 +2056,8 @@ if (isCreditCard) {
         'wallet' => 'Digital wallet',
         'credit_card' => 'Credit card',
         'investment' => 'Investment',
+        'loan' => 'Loan',
+        'receivable' => 'Money lent',
         _ => 'Other account',
       };
 
@@ -2118,6 +2138,8 @@ if (isCreditCard) {
         'wallet' => Icons.account_balance_wallet_outlined,
         'credit_card' => Icons.credit_card_outlined,
         'investment' => Icons.show_chart,
+        'loan' => Icons.request_quote_outlined,
+        'receivable' => Icons.handshake_outlined,
         _ => Icons.savings_outlined,
       };
 }
@@ -2678,6 +2700,8 @@ String _accountTypeLabelForDialog(String type) => switch (type) {
       'wallet' => 'Digital wallet',
       'credit_card' => 'Credit card',
       'investment' => 'Investment',
+      'loan' => 'Loan',
+      'receivable' => 'Money lent',
       _ => 'Other account',
     };
 
