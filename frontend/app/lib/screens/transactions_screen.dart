@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:file_saver/file_saver.dart';
 import 'package:intl/intl.dart';
 import '../theme/app_theme.dart';
+import '../widgets/phone_nav_bar.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -989,10 +990,23 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
     final filtered = _filteredTransactions;
     final isViewer = widget.role == 'viewer';
 
-    return Scaffold(
+    final isPhone = MediaQuery.sizeOf(context).width < 700;
+    return GradientBackdrop(
+        child: Scaffold(
+      backgroundColor: Colors.transparent,
+      bottomNavigationBar: isPhone
+          ? PhoneNavBar(
+              selectedSection: FinanceSection.transactions,
+              onSelected: (section) {
+                if (section != FinanceSection.transactions) {
+                  Navigator.of(context).pop(section);
+                }
+              },
+            )
+          : null,
       appBar: AppBar(
-        title: const Text('Transactions',
-            style: TextStyle(fontWeight: FontWeight.bold)),
+        title: Text(widget.householdName,
+            style: const TextStyle(fontWeight: FontWeight.w600)),
         actions: [
           IconButton(
             tooltip: 'Refresh transactions',
@@ -1028,6 +1042,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
           return Row(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              if (!isPhone)
               FinanceSidebar(
                 selectedSection: FinanceSection.transactions,
                 compact: compactSidebar,
@@ -1037,6 +1052,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                   }
                 },
               ),
+              if (!isPhone)
               const VerticalDivider(
                 width: 1,
                 thickness: 1,
@@ -1079,19 +1095,10 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                                   padding:
                                       const EdgeInsets.fromLTRB(24, 24, 24, 36),
                                   children: [
-                                    Text(
-                                      widget.householdName,
-                                      style: Theme.of(context)
-                                          .textTheme
-                                          .titleMedium
-                                          ?.copyWith(
-                                              color: AppColors.inkSoft),
-                                    ),
-                                    const SizedBox(height: 4),
-                                    Text(
-                                      'Review, filter and export your household financial activity.',
-                                      style: TextStyle(
-                                          color: AppColors.inkSoft),
+                                    const ScreenTitle(
+                                      title: 'Transactions',
+                                      subtitle:
+                                          'Review, filter and export your household financial activity.',
                                     ),
                                     const SizedBox(height: 20),
                                     Wrap(
@@ -1440,6 +1447,6 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
           );
         },
       ),
-    );
+    ));
   }
 }

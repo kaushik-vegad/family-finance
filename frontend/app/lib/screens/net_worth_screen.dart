@@ -144,11 +144,11 @@ class _NetWorthScreenState extends State<NetWorthScreen> {
           child: ListView(
             padding: const EdgeInsets.fromLTRB(16, 16, 16, 48),
             children: [
-              Text(
-                'How much you are worth, month by month: everything you own '
+              ScreenTitle(
+                title: 'Net Worth',
+                subtitle: 'How much you are worth, month by month: everything you own '
                 'minus everything you owe. Worked out from your accounts, '
                 'transactions and investment values.',
-                style: TextStyle(color: AppColors.inkSoft, fontSize: 13),
               ),
               const SizedBox(height: 14),
               _controls(currencies, currency),

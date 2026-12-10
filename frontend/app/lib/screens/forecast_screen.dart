@@ -298,11 +298,11 @@ class _ForecastScreenState extends State<ForecastScreen> {
           child: ListView(
             padding: const EdgeInsets.fromLTRB(16, 16, 16, 48),
             children: [
-              Text(
-                'What you can spend without running short, based on your '
+              ScreenTitle(
+                title: 'Safe to spend',
+                subtitle: 'What you can spend without running short, based on your '
                 'bank, cash and wallet balances, recurring items and unpaid '
                 'card bills.',
-                style: TextStyle(color: AppColors.inkSoft, fontSize: 13),
               ),
               const SizedBox(height: 14),
               _controls(nextIncome != null, untilKey),

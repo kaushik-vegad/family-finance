@@ -778,23 +778,11 @@ class _FirePlanningScreenState extends State<FirePlanningScreen> {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   const Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Text('FIRE Planning',
-                                            style: TextStyle(
-                                                fontSize: 25,
-                                                fontWeight: FontWeight.w800)),
-                                        SizedBox(height: 5),
-                                        Text(
-                                          'Estimate the corpus and time needed for financial independence.',
-                                          style: TextStyle(
-                                              color: _mutedColor, fontSize: 13),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
+                    child: ScreenTitle(
+                      title: 'FIRE Planning',
+                      subtitle: 'Estimate the corpus and time needed for financial independence.',
+                    ),
+                  ),
                                   const SizedBox(width: 12),
                                   SizedBox(
                                     width: 125,

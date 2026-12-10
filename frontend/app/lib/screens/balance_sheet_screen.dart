@@ -350,18 +350,7 @@ class _BalanceSheetScreenState extends State<BalanceSheetScreen> {
             key: const PageStorageKey<String>('balance-sheet-page-list'),
             padding: const EdgeInsets.fromLTRB(20, 28, 20, 40),
             children: [
-              Text(
-                'Balance Sheet',
-                style: Theme.of(context)
-                    .textTheme
-                    .headlineMedium
-                    ?.copyWith(fontWeight: FontWeight.w600),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                '${widget.householdName} · Assets, liabilities and household net worth.',
-                style: TextStyle(color: AppColors.inkSoft),
-              ),
+              ScreenTitle(title: 'Balance Sheet', subtitle: '${widget.householdName} · Assets, liabilities and household net worth.'),
               const SizedBox(height: 18),
               Wrap(
                 spacing: 12,

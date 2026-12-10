@@ -600,12 +600,12 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
           child: ListView(
             padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
             children: [
-              Text(
-                'Stocks, mutual funds, FDs, gold, PPF and more. Add the money '
+              ScreenTitle(
+                title: 'Investments',
+                subtitle: 'Stocks, mutual funds, FDs, gold, PPF and more. Add the money '
                 'you put in and update the value now and then. Money you move '
                 'into or out of an investment, including monthly SIPs from '
                 'Recurring, is picked up automatically.',
-                style: TextStyle(color: AppColors.inkSoft, fontSize: 13),
               ),
               const SizedBox(height: 14),
               if (_canEdit &&
