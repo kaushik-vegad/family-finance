@@ -135,63 +135,79 @@ class _BalanceSheetScreenState extends State<BalanceSheetScreen> {
     required IconData icon,
     required Color color,
     String? footnote,
+    bool highlight = false,
   }) {
-    return SizedBox(
-      width: 255,
-      child: Card(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Row(
+    final content = Row(
+      children: [
+        Container(
+          width: 46,
+          height: 46,
+          decoration: BoxDecoration(
+            color: highlight
+                ? Colors.white.withValues(alpha: 0.7)
+                : color.withValues(alpha: 0.11),
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: Icon(icon, color: color),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Container(
-                width: 44,
-                height: 44,
-                decoration: BoxDecoration(
-                  color: color.withValues(alpha: 0.11),
-                  borderRadius: BorderRadius.circular(13),
-                ),
-                child: Icon(icon, color: color),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      label,
-                      style: TextStyle(
-                        color: AppColors.inkSoft,
-                        fontSize: 12,
-                      ),
-                    ),
-                    const SizedBox(height: 5),
-                    Text(
-                      value,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                    if (footnote != null) ...[
-                      const SizedBox(height: 2),
-                      Text(
-                        footnote,
-                        style: TextStyle(
-                          color: AppColors.inkSoft,
-                          fontSize: 10,
-                        ),
-                      ),
-                    ],
-                  ],
+              Text(label,
+                  style: const TextStyle(
+                      color: AppColors.inkSoft, fontSize: 12)),
+              const SizedBox(height: 4),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  value,
+                  maxLines: 1,
+                  style: TextStyle(
+                    fontSize: 21,
+                    fontWeight: FontWeight.w700,
+                    color: highlight ? color : AppColors.ink,
+                  ),
                 ),
               ),
+              if (footnote != null) ...[
+                const SizedBox(height: 2),
+                Text(footnote,
+                    style: const TextStyle(
+                        color: AppColors.inkSoft, fontSize: 11)),
+              ],
             ],
           ),
         ),
-      ),
+      ],
     );
+    if (!highlight) {
+      return SoftCard(padding: const EdgeInsets.all(18), child: content);
+    }
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        gradient: AppGradients.heroSoft,
+        borderRadius: BorderRadius.circular(24),
+        boxShadow: appCardShadow,
+      ),
+      child: content,
+    );
+  }
+
+  Widget _metricRow(List<Widget> cards) {
+    return LayoutBuilder(builder: (context, c) {
+      const gap = 14.0;
+      final cols = c.maxWidth >= 820 ? cards.length : 1;
+      final w = (c.maxWidth - gap * (cols - 1)) / cols;
+      return Wrap(
+        spacing: gap,
+        runSpacing: gap,
+        children: [for (final card in cards) SizedBox(width: w, child: card)],
+      );
+    });
   }
 
   Widget _sectionCard({
@@ -202,115 +218,172 @@ class _BalanceSheetScreenState extends State<BalanceSheetScreen> {
     required bool isLiability,
     required String emptyMessage,
   }) {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(18),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(icon, color: color, size: 20),
-                const SizedBox(width: 9),
-                Expanded(
-                  child: Text(
-                    title,
-                    style: const TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
+    final total = isLiability ? _totalLiabilities : _totalAssets;
+    return SoftCard(
+      padding: const EdgeInsets.all(20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 34,
+                height: 34,
+                decoration: BoxDecoration(
+                  color: color.withValues(alpha: 0.11),
+                  borderRadius: BorderRadius.circular(11),
                 ),
-                Text(
-                  '${accounts.length} ${accounts.length == 1 ? 'account' : 'accounts'}',
-                  style: TextStyle(
-                    color: AppColors.inkSoft,
-                    fontSize: 12,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            if (accounts.isEmpty)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 18),
-                child: Center(
-                  child: Text(
-                    emptyMessage,
-                    style: TextStyle(color: AppColors.inkSoft),
-                  ),
-                ),
-              )
-            else
-              Column(
-                children: accounts.map((account) {
-                  final balance = _balanceOf(account);
-                  final isShared = account['visibility'] == 'shared';
-                  final name = account['name']?.toString() ?? 'Account';
-                  final subtitle =
-                      '${_accountTypeLabel(account['account_type'])} · '
-                      '${isShared ? 'Shared' : 'Personal'}';
-
-                  return ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: CircleAvatar(
-                      backgroundColor: color.withValues(alpha: 0.10),
-                      foregroundColor: color,
-                      child: Icon(_accountIcon(account['account_type'])),
-                    ),
-                    title: Text(
-                      name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontWeight: FontWeight.w600),
-                    ),
-                    subtitle: Text(
-                      subtitle,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    trailing: Text(
-                      _money(balance, absolute: isLiability),
-                      style: TextStyle(
-                        color: color,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                  );
-                }).toList(),
+                child: Icon(icon, color: color, size: 19),
               ),
-            if (accounts.isNotEmpty) ...[
-              const Divider(height: 20),
-              Row(
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  title,
+                  style: const TextStyle(
+                      fontSize: 17, fontWeight: FontWeight.w700),
+                ),
+              ),
+              Text(
+                '${accounts.length} ${accounts.length == 1 ? 'account' : 'accounts'}',
+                style:
+                    const TextStyle(color: AppColors.inkSoft, fontSize: 12),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          if (accounts.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 18),
+              child: Center(
+                child: Text(emptyMessage,
+                    style: const TextStyle(color: AppColors.inkSoft)),
+              ),
+            )
+          else
+            Column(
+              children: accounts.map((account) {
+                final balance = _balanceOf(account);
+                final isShared = account['visibility'] == 'shared';
+                final name = account['name']?.toString() ?? 'Account';
+                final subtitle =
+                    '${_accountTypeLabel(account['account_type'])} · '
+                    '${isShared ? 'Shared' : 'Personal'}';
+                final share = total == 0
+                    ? 0.0
+                    : (balance.abs() / total.abs()).clamp(0.0, 1.0);
+
+                return Container(
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  decoration: const BoxDecoration(
+                    border:
+                        Border(bottom: BorderSide(color: AppColors.outline)),
+                  ),
+                  child: Column(
+                    children: [
+                      Row(
+                        children: [
+                          Container(
+                            width: 42,
+                            height: 42,
+                            decoration: BoxDecoration(
+                              color: color.withValues(alpha: 0.10),
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                            child: Icon(_accountIcon(account['account_type']),
+                                color: color, size: 20),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(name,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                        fontWeight: FontWeight.w600,
+                                        fontSize: 15)),
+                                const SizedBox(height: 3),
+                                Text(subtitle,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                        color: AppColors.inkSoft,
+                                        fontSize: 12)),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              Text(
+                                _money(balance, absolute: isLiability),
+                                style: TextStyle(
+                                    color: color,
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 15),
+                              ),
+                              const SizedBox(height: 3),
+                              Text('${(share * 100).round()}% of total',
+                                  style: const TextStyle(
+                                      color: AppColors.inkSoft,
+                                      fontSize: 11)),
+                            ],
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(99),
+                        child: LinearProgressIndicator(
+                          value: share,
+                          minHeight: 6,
+                          color: color,
+                          backgroundColor: AppColors.outline,
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              }).toList(),
+            ),
+          if (accounts.isNotEmpty) ...[
+            const SizedBox(height: 14),
+            Container(
+              padding:
+                  const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              decoration: BoxDecoration(
+                color: AppColors.background,
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Row(
                 children: [
                   Expanded(
-                    child: Text(
-                      'Total $title',
-                      style: const TextStyle(fontWeight: FontWeight.w700),
-                    ),
+                    child: Text('Total $title',
+                        style: const TextStyle(fontWeight: FontWeight.w700)),
                   ),
                   Text(
-                    _money(
-                      isLiability ? _totalLiabilities : _totalAssets,
-                    ),
+                    _money(total),
                     style: TextStyle(
-                      color: color,
-                      fontWeight: FontWeight.w800,
-                    ),
+                        color: color,
+                        fontWeight: FontWeight.w700,
+                        fontSize: 16),
                   ),
                 ],
               ),
-            ],
+            ),
           ],
-        ),
+        ],
       ),
     );
   }
 
   Widget _emptyState() {
-    return Card(
+    return SoftCard(
+      padding: const EdgeInsets.all(28),
       child: Padding(
-        padding: const EdgeInsets.all(28),
+        padding: EdgeInsets.zero,
         child: Column(
           children: [
             Icon(
@@ -397,10 +470,7 @@ class _BalanceSheetScreenState extends State<BalanceSheetScreen> {
               if (widget.accounts.isEmpty)
                 _emptyState()
               else ...[
-                Wrap(
-                  spacing: 12,
-                  runSpacing: 12,
-                  children: [
+                _metricRow([
                     _metricCard(
                       label: 'Total assets',
                       value: _money(_totalAssets),
@@ -421,11 +491,12 @@ class _BalanceSheetScreenState extends State<BalanceSheetScreen> {
                       icon: Icons.account_balance_outlined,
                       color: netWorthColor,
                       footnote: 'Assets minus liabilities',
+                      highlight: true,
                     ),
-                  ],
-                ),
+                ]),
                 const SizedBox(height: 18),
-                _sectionCard(
+                LayoutBuilder(builder: (context, c) {
+                  final assetsCard = _sectionCard(
                   title: 'Assets',
                   icon: Icons.trending_up_rounded,
                   color: _assetColor,
@@ -433,9 +504,8 @@ class _BalanceSheetScreenState extends State<BalanceSheetScreen> {
                   isLiability: false,
                   emptyMessage:
                       'No positive account balances in this currency.',
-                ),
-                const SizedBox(height: 16),
-                _sectionCard(
+                );
+                  final liabilitiesCard = _sectionCard(
                   title: 'Liabilities',
                   icon: Icons.trending_down_rounded,
                   color: _liabilityColor,
@@ -443,7 +513,23 @@ class _BalanceSheetScreenState extends State<BalanceSheetScreen> {
                   isLiability: true,
                   emptyMessage:
                       'No negative account balances in this currency.',
-                ),
+                );
+                  if (c.maxWidth < 900) {
+                    return Column(children: [
+                      assetsCard,
+                      const SizedBox(height: 14),
+                      liabilitiesCard,
+                    ]);
+                  }
+                  return Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(child: assetsCard),
+                      const SizedBox(width: 14),
+                      Expanded(child: liabilitiesCard),
+                    ],
+                  );
+                }),
                 const SizedBox(height: 12),
                 Text(
                   'Reporting note: this view uses the current balances of accounts visible to your household role. Positive balances are classified as assets; negative balances are classified as liabilities. Record amounts owed on credit cards as negative balances. Currency totals are kept separate and are not converted using exchange rates.',
