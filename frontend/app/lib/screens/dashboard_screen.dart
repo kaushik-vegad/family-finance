@@ -33,6 +33,8 @@ import '../services/recurring_transaction_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/finance_sidebar.dart';
 import '../widgets/phone_nav_bar.dart';
+import '../widgets/striped_bar_chart.dart';
+import '../models/daily_totals.dart';
 import 'cash_flow_screen.dart';
 import 'budget_screen.dart';
 import 'balance_sheet_screen.dart';
@@ -1263,6 +1265,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
             padding: const EdgeInsets.fromLTRB(20, 18, 20, 100),
             children: [
               _summarySection(currency),
+              const SizedBox(height: 14),
+              _netWorthCard(currency),
+              const SizedBox(height: 14),
+              _spendingCard(currency),
               const SizedBox(height: 24),
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -2026,6 +2032,170 @@ class _DashboardScreenState extends State<DashboardScreen> {
         ],
       );
     });
+  }
+
+  Widget _netWorthCard(String currency) {
+    final accounts =
+        _accounts.where((row) => row['currency_code'] == currency).toList();
+    var assets = 0;
+    var liabilities = 0;
+    for (final account in accounts) {
+      final balance = (account['current_balance_minor'] as num?)?.toInt() ?? 0;
+      if (balance >= 0) {
+        assets += balance;
+      } else {
+        liabilities += -balance;
+      }
+    }
+    final netWorth = assets - liabilities;
+    final total = assets + liabilities;
+    final assetShare = total == 0 ? 1.0 : assets / total;
+    return SoftCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const CardTitle('Net worth'),
+          const SizedBox(height: 8),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              _money(netWorth, currency),
+              style: TextStyle(
+                fontSize: 32,
+                fontWeight: FontWeight.w700,
+                color: netWorth < 0 ? AppColors.negative : AppColors.skyText,
+              ),
+            ),
+          ),
+          const SizedBox(height: 14),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(99),
+            child: SizedBox(
+              height: 10,
+              child: Row(
+                children: [
+                  Expanded(
+                    flex: (assetShare * 1000).round().clamp(1, 1000),
+                    child: const DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          colors: [AppColors.sky, AppColors.violetSoft],
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (liabilities > 0)
+                    Expanded(
+                      flex: ((1 - assetShare) * 1000).round().clamp(1, 1000),
+                      child: const ColoredBox(color: AppColors.pink),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              _legend('Assets', _money(assets, currency), AppColors.violetSoft),
+              _legend('Liabilities', _money(liabilities, currency),
+                  AppColors.pink),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _legend(String label, String value, Color color) => Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 6,
+            height: 28,
+            decoration: BoxDecoration(
+              color: color,
+              borderRadius: BorderRadius.circular(3),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(label,
+                  style: const TextStyle(
+                      fontSize: 12, color: AppColors.inkSoft)),
+              Text(value,
+                  style: const TextStyle(
+                      fontSize: 14, fontWeight: FontWeight.w600)),
+            ],
+          ),
+        ],
+      );
+
+  Widget _spendingCard(String currency) {
+    final now = DateTime.now();
+    final daily = dailyTotalsMinor(
+      rows: _monthlyTransactions,
+      month: now,
+      type: 'expense',
+      currency: currency,
+      reversedIds: _reversedTransactionIds,
+    );
+    final income = _monthTotal('income', currency);
+    final expenses = _monthTotal('expense', currency);
+    final String insight;
+    if (expenses == 0) {
+      insight = 'No spending recorded this month yet.';
+    } else if (income > 0) {
+      final percent = (expenses * 100 / income).round();
+      insight = 'You have spent $percent% of this month\'s income so far.';
+    } else {
+      insight = 'No income recorded this month to compare with.';
+    }
+    return SoftCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const CardTitle('Spending this month'),
+          const SizedBox(height: 14),
+          StripedBarChart(
+            values: daily,
+            color: AppColors.pink,
+            semanticsLabel: 'Bar chart of spending for each day this month',
+          ),
+          const SizedBox(height: 6),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Text('1',
+                  style: TextStyle(fontSize: 12, color: AppColors.inkSoft)),
+              Text('${daily.length}',
+                  style: const TextStyle(
+                      fontSize: 12, color: AppColors.inkSoft)),
+            ],
+          ),
+          const Divider(height: 24),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Padding(
+                padding: EdgeInsets.only(top: 2),
+                child: Icon(Icons.auto_awesome,
+                    size: 18, color: AppColors.violetSoft),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(insight,
+                    style: const TextStyle(
+                        fontSize: 14, color: AppColors.inkSoft)),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
   }
 
   Widget _accountGrid(
