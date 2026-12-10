@@ -138,6 +138,7 @@ class _CreditCardStatementsScreenState
   String? _error;
 
   String _mode = 'current'; // current | last | past | annual | custom
+  String _tab = 'recent'; // recent | statements
   int _pastIndex = 0;
   int _annualIndex = 0;
   DateTime? _from;
@@ -614,17 +615,20 @@ class _CreditCardStatementsScreenState
             padding: const EdgeInsets.all(16),
             children: [
               _buildOverview(),
-              const SizedBox(height: 12),
-              _buildEntryList(
-                title: 'Recent transactions',
-                all: _entriesBetween(DateTime(2000), DateTime(2200)),
-                count: _recentCount,
-                onMore: () => setState(() => _recentCount += _step),
-                onAll: (total) => setState(() => _recentCount = total),
-                showAdd: true,
-              ),
               const SizedBox(height: 16),
-              ..._buildStatementsSection(),
+              _tabSwitch(),
+              const SizedBox(height: 16),
+              if (_tab == 'recent')
+                _buildEntryList(
+                  title: 'Recent transactions',
+                  all: _entriesBetween(DateTime(2000), DateTime(2200)),
+                  count: _recentCount,
+                  onMore: () => setState(() => _recentCount += _step),
+                  onAll: (total) => setState(() => _recentCount = total),
+                  showAdd: true,
+                )
+              else
+                ..._buildStatementsSection(),
             ],
           ),
         ),
@@ -633,23 +637,6 @@ class _CreditCardStatementsScreenState
   }
 
   // -- Overview ----------------------------------------------------------------
-
-  Widget _stat(String label, String value, {Color? color}) {
-    return SizedBox(
-      width: 160,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(label,
-              style: TextStyle(color: AppColors.inkSoft, fontSize: 12)),
-          const SizedBox(height: 2),
-          Text(value,
-              style: TextStyle(
-                  fontWeight: FontWeight.w800, fontSize: 17, color: color)),
-        ],
-      ),
-    );
-  }
 
   Widget _buildOverview() {
     final due = _nextDue;
@@ -665,8 +652,37 @@ class _CreditCardStatementsScreenState
     final dueText = due == null
         ? _formatMoney(0, _currency)
         : _formatMoney(due.remainingMinor, due.currencyCode);
+    final over = (utilization ?? 0) > 1;
 
-    final hero = Container(
+    Widget cell(String label, String value, {CrossAxisAlignment? align}) =>
+        Expanded(
+          child: Column(
+            crossAxisAlignment: align ?? CrossAxisAlignment.start,
+            children: [
+              Text(label,
+                  style: const TextStyle(color: Colors.white, fontSize: 12)),
+              const SizedBox(height: 3),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: align == CrossAxisAlignment.end
+                    ? Alignment.centerRight
+                    : Alignment.centerLeft,
+                child: Text(value,
+                    style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 21,
+                        fontWeight: FontWeight.w700)),
+              ),
+            ],
+          ),
+        );
+
+    final divider = Padding(
+      padding: const EdgeInsets.symmetric(vertical: 14),
+      child: Divider(height: 1, color: Colors.white.withValues(alpha: 0.3)),
+    );
+
+    return Container(
       padding: const EdgeInsets.all(22),
       decoration: BoxDecoration(
         gradient: AppGradients.heroDeep,
@@ -680,10 +696,12 @@ class _CreditCardStatementsScreenState
         ],
       ),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(
             children: [
+              const Icon(Icons.credit_card, color: Colors.white, size: 20),
+              const SizedBox(width: 8),
               Expanded(
                 child: Text(
                   _accountName,
@@ -695,83 +713,76 @@ class _CreditCardStatementsScreenState
                       fontWeight: FontWeight.w600),
                 ),
               ),
-              const Icon(Icons.credit_card, color: Colors.white, size: 22),
+              if (overdue)
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: AppColors.negative,
+                    borderRadius: BorderRadius.circular(99),
+                  ),
+                  child: const Text('Overdue',
+                      style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700)),
+                ),
             ],
           ),
-          const SizedBox(height: 20),
-          const Text('Amount due',
-              style: TextStyle(color: Colors.white, fontSize: 13)),
-          const SizedBox(height: 4),
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            alignment: Alignment.centerLeft,
-            child: Text(
-              dueText,
-              style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 36,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: -0.4),
-            ),
-          ),
-          const SizedBox(height: 14),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-            decoration: BoxDecoration(
-              color: overdue
-                  ? AppColors.negative
-                  : Colors.white.withValues(alpha: 0.2),
-              borderRadius: BorderRadius.circular(99),
-            ),
-            child: Text(
-              due == null
-                  ? 'No payment is due right now'
-                  : '${overdue ? 'Overdue · ' : 'Due '}${_formatDate(due.dueDate)}',
-              style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600),
-            ),
-          ),
-        ],
-      ),
-    );
-
-    final limitCard = SoftCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const CardTitle('Credit limit'),
-          const SizedBox(height: 14),
-          Wrap(
-            spacing: 16,
-            runSpacing: 14,
+          const SizedBox(height: 18),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              _stat('Total limit',
-                  limit == null ? 'Not set' : _formatMoney(limit, _currency)),
-              _stat('Limit used', _formatMoney(used, _currency),
-                  color: (utilization ?? 0) > 1 ? AppColors.negative : null),
-              _stat('Available limit',
-                  available == null ? '—' : _formatMoney(available, _currency)),
+              cell('Amount due', dueText),
+              const SizedBox(width: 12),
+              cell('Due date', due == null ? '—' : _formatDate(due.dueDate),
+                  align: CrossAxisAlignment.end),
+            ],
+          ),
+          divider,
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              cell('Limit used', _formatMoney(used, _currency)),
+              const SizedBox(width: 12),
+              cell('Total limit',
+                  limit == null ? 'Not set' : _formatMoney(limit, _currency),
+                  align: CrossAxisAlignment.end),
             ],
           ),
           if (utilization != null) ...[
             const SizedBox(height: 16),
-            LinearProgressIndicator(
-              value: utilization > 1 ? 1 : utilization,
-              minHeight: 10,
-              color:
-                  utilization > 1 ? AppColors.negative : AppColors.violetSoft,
+            ClipRRect(
+              borderRadius: BorderRadius.circular(99),
+              child: LinearProgressIndicator(
+                value: utilization > 1 ? 1 : utilization,
+                minHeight: 12,
+                backgroundColor: Colors.white.withValues(alpha: 0.25),
+                color: over ? AppColors.negative : Colors.white,
+              ),
             ),
-            const SizedBox(height: 6),
-            Text(
-              '${(utilization * 100).toStringAsFixed(0)}% of the limit used'
-              '${utilization > 1 ? ' — over the limit' : ''}',
-              style: TextStyle(
-                  color:
-                      utilization > 1 ? AppColors.negative : AppColors.inkSoft,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600),
+            const SizedBox(height: 10),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  '${(utilization * 100).toStringAsFixed(0)}% used'
+                  '${over ? ' — over the limit' : ''}',
+                  style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600),
+                ),
+                Text(
+                  available == null
+                      ? ''
+                      : 'Available ${_formatMoney(available, _currency)}',
+                  style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700),
+                ),
+              ],
             ),
           ],
           if (overpaid > 0)
@@ -780,16 +791,64 @@ class _CreditCardStatementsScreenState
               child: Text(
                 'Credit balance (overpaid): '
                 '${_formatMoney(overpaid, _currency)}',
-                style: const TextStyle(color: AppColors.inkSoft, fontSize: 12),
+                style: const TextStyle(color: Colors.white, fontSize: 12),
               ),
+            ),
+          if (due == null)
+            const Padding(
+              padding: EdgeInsets.only(top: 8),
+              child: Text('No payment is due right now.',
+                  style: TextStyle(color: Colors.white, fontSize: 12)),
             ),
         ],
       ),
     );
+  }
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [hero, const SizedBox(height: 14), limitCard],
+  Widget _tabSwitch() {
+    Widget tab(String value, String label) {
+      final selected = _tab == value;
+      return Expanded(
+        child: Semantics(
+          button: true,
+          selected: selected,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(99),
+            onTap: () => setState(() => _tab = value),
+            child: Container(
+              alignment: Alignment.center,
+              padding: const EdgeInsets.symmetric(vertical: 13),
+              decoration: BoxDecoration(
+                gradient: selected ? AppGradients.primary : null,
+                borderRadius: BorderRadius.circular(99),
+              ),
+              child: Text(
+                label,
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                  color: selected ? Colors.white : AppColors.inkSoft,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(5),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(99),
+        boxShadow: appCardShadow,
+      ),
+      child: Row(
+        children: [
+          tab('recent', 'Recent transactions'),
+          tab('statements', 'Statements'),
+        ],
+      ),
     );
   }
 
@@ -798,11 +857,6 @@ class _CreditCardStatementsScreenState
   List<Widget> _buildStatementsSection() {
     final period = _period;
     final widgets = <Widget>[
-      const Padding(
-        padding: EdgeInsets.only(left: 4, bottom: 8),
-        child: Text('Statements',
-            style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
-      ),
       _buildSelector(),
       const SizedBox(height: 12),
     ];
