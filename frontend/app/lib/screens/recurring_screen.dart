@@ -405,15 +405,15 @@ class _RecurringScreenState extends State<RecurringScreen> {
                   ),
                 ),
               if (due.isNotEmpty) ...[
-                _sectionTitle('Due now'),
+                _sectionTitle('Due now', due.length),
                 for (final item in due) _tile(item, due: true),
               ],
               if (upcoming.isNotEmpty) ...[
-                _sectionTitle('Upcoming'),
+                _sectionTitle('Upcoming', upcoming.length),
                 for (final item in upcoming) _tile(item),
               ],
               if (stopped.isNotEmpty) ...[
-                _sectionTitle('Stopped or finished'),
+                _sectionTitle('Stopped or finished', stopped.length),
                 for (final item in stopped) _tile(item),
               ],
             ],
@@ -423,10 +423,32 @@ class _RecurringScreenState extends State<RecurringScreen> {
     );
   }
 
-  Widget _sectionTitle(String text) => Padding(
-        padding: const EdgeInsets.only(top: 8, bottom: 8, left: 4),
-        child: Text(text,
-            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+  Widget _sectionTitle(String text, [int? count]) => Padding(
+        padding: const EdgeInsets.only(top: 14, bottom: 12, left: 4),
+        child: Row(
+          children: [
+            Text(text,
+                style: const TextStyle(
+                    fontWeight: FontWeight.w700, fontSize: 18)),
+            if (count != null) ...[
+              const SizedBox(width: 8),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 9, vertical: 2),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(99),
+                  border: Border.all(color: AppColors.outline),
+                ),
+                child: Text('$count',
+                    style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.inkSoft)),
+              ),
+            ],
+          ],
+        ),
       );
 
   Widget _tile(RecurringTransaction item, {bool due = false}) {
@@ -447,17 +469,27 @@ class _RecurringScreenState extends State<RecurringScreen> {
         ? 'Finished ${item.endDate == null ? '' : _date(item.endDate!)}'
         : (!item.isActive ? 'Stopped' : item.dueLabel(_today));
 
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(14),
+    final statusColor = due && item.isActive
+        ? Colors.orange.shade900
+        : (item.isActive ? AppColors.skyText : AppColors.inkSoft);
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 14),
+      child: SoftCard(
+        padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
               children: [
-                CircleAvatar(
-                  backgroundColor: color.withValues(alpha: 0.12),
-                  child: Icon(icon, color: color, size: 20),
+                Container(
+                  width: 46,
+                  height: 46,
+                  decoration: BoxDecoration(
+                    color: color.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(15),
+                  ),
+                  child: Icon(icon, color: color, size: 22),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
@@ -467,8 +499,9 @@ class _RecurringScreenState extends State<RecurringScreen> {
                       Text(
                         item.type == 'transfer' ? 'Transfer' : item.category,
                         style: const TextStyle(
-                            fontWeight: FontWeight.w800, fontSize: 15),
+                            fontWeight: FontWeight.w700, fontSize: 16),
                       ),
+                      const SizedBox(height: 3),
                       Text(
                         '${item.scheduleLabel} · $where',
                         style: TextStyle(
@@ -482,24 +515,32 @@ class _RecurringScreenState extends State<RecurringScreen> {
                     ],
                   ),
                 ),
+                const SizedBox(width: 8),
                 Column(
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
                     Text(
                       _money(item.amountMinor, item.currencyCode),
                       style: TextStyle(
-                          fontWeight: FontWeight.w800,
-                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                          fontSize: 16,
                           color: color),
                     ),
-                    Text(
-                      status,
-                      style: TextStyle(
-                        color: due && item.isActive
-                            ? Colors.orange.shade900
-                            : AppColors.inkSoft,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
+                    const SizedBox(height: 6),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: statusColor.withValues(alpha: 0.10),
+                        borderRadius: BorderRadius.circular(99),
+                      ),
+                      child: Text(
+                        status,
+                        style: TextStyle(
+                          color: statusColor,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
                     ),
                   ],

@@ -363,10 +363,14 @@ class _ForecastScreenState extends State<ForecastScreen> {
     final days = safe.dayCount == 1 ? '1 day' : '${safe.dayCount} days';
     final perDay = safe.perDayMinor;
 
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(
+    return Container(
+      padding: const EdgeInsets.all(22),
+      decoration: BoxDecoration(
+        gradient: AppGradients.heroSoft,
+        borderRadius: BorderRadius.circular(24),
+        boxShadow: appCardShadow,
+      ),
+      child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
@@ -378,7 +382,7 @@ class _ForecastScreenState extends State<ForecastScreen> {
               short ? _money(-safe.amountMinor) : _money(safe.amountMinor),
               style: TextStyle(
                 fontSize: 34,
-                fontWeight: FontWeight.w800,
+                fontWeight: FontWeight.w700,
                 color: color,
               ),
             ),
@@ -401,16 +405,24 @@ class _ForecastScreenState extends State<ForecastScreen> {
                 style: const TextStyle(fontSize: 14),
               ),
             ],
-            const SizedBox(height: 14),
-            Wrap(
-              spacing: 24,
-              runSpacing: 8,
-              children: [
-                _figure('In your accounts now', _money(forecast.openingMinor)),
-                _figure('Bills and money out', _money(safe.committedMinor)),
-                if (_includeIncome)
-                  _figure('Income expected', _money(safe.incomeMinor)),
-              ],
+            const SizedBox(height: 16),
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.7),
+                borderRadius: BorderRadius.circular(16),
+              ),
+              child: Wrap(
+                spacing: 28,
+                runSpacing: 10,
+                children: [
+                  _figure(
+                      'In your accounts now', _money(forecast.openingMinor)),
+                  _figure('Bills and money out', _money(safe.committedMinor)),
+                  if (_includeIncome)
+                    _figure('Income expected', _money(safe.incomeMinor)),
+                ],
+              ),
             ),
             if (accountCount == 0)
               Padding(
@@ -421,7 +433,6 @@ class _ForecastScreenState extends State<ForecastScreen> {
                 ),
               ),
           ],
-        ),
       ),
     );
   }
@@ -447,9 +458,9 @@ class _ForecastScreenState extends State<ForecastScreen> {
       if (day.balanceMinor < lowest.balanceMinor) lowest = day;
     }
 
-    return Card(
+    return SoftCard(
       child: Padding(
-        padding: const EdgeInsets.all(16),
+        padding: EdgeInsets.zero,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -458,7 +469,7 @@ class _ForecastScreenState extends State<ForecastScreen> {
                 const Expanded(
                   child: Text(
                     'Projected balance',
-                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16),
+                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 18),
                   ),
                 ),
                 for (final days in const [30, 60, 90])
@@ -527,17 +538,17 @@ class _ForecastScreenState extends State<ForecastScreen> {
       rows.add(_eventRow(event, running, start));
     }
 
-    return Card(
+    return SoftCard(
       child: Padding(
-        padding: const EdgeInsets.all(16),
+        padding: EdgeInsets.zero,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const Text(
               'Coming up',
-              style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16),
+              style: TextStyle(fontWeight: FontWeight.w700, fontSize: 18),
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 10),
             if (rows.isEmpty)
               Text(
                 'Nothing scheduled in this period. Add rent, EMIs, salary and '
@@ -566,12 +577,25 @@ class _ForecastScreenState extends State<ForecastScreen> {
         : days == 1
             ? 'Tomorrow'
             : _date(event.date);
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6),
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      decoration: const BoxDecoration(
+        border: Border(bottom: BorderSide(color: AppColors.outline)),
+      ),
       child: Row(
         children: [
-          Icon(icon, size: 18, color: inflow ? _goodColor : AppColors.inkSoft),
-          const SizedBox(width: 10),
+          Container(
+            width: 36,
+            height: 36,
+            decoration: BoxDecoration(
+              color: (inflow ? _goodColor : AppColors.inkSoft)
+                  .withValues(alpha: 0.10),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Icon(icon,
+                size: 18, color: inflow ? _goodColor : AppColors.inkSoft),
+          ),
+          const SizedBox(width: 12),
           SizedBox(
             width: 74,
             child: Text(when, style: const TextStyle(fontSize: 13)),
@@ -644,26 +668,43 @@ class _BalanceChartPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     if (balances.length < 2 || size.width <= 0 || size.height <= 0) return;
 
-    var minValue = 0;
-    var maxValue = 0;
+    var minValue = balances.first;
+    var maxValue = balances.first;
     for (final value in balances) {
       if (value < minValue) minValue = value;
       if (value > maxValue) maxValue = value;
     }
-    if (maxValue == minValue) maxValue = minValue + 1;
+    // Zoom to the data so small moves are visible, with some headroom.
+    if (maxValue == minValue) {
+      final bump = maxValue.abs() ~/ 10 + 1;
+      maxValue += bump;
+      minValue -= bump;
+    } else {
+      final headroom = ((maxValue - minValue) * 0.15).round() + 1;
+      maxValue += headroom;
+      minValue -= headroom;
+    }
     final span = (maxValue - minValue).toDouble();
-    const pad = 8.0;
+    const pad = 12.0;
     final width = size.width;
     final height = size.height - pad * 2;
 
     double x(int i) => width * i / (balances.length - 1);
     double y(int value) => pad + height * (1 - (value - minValue) / span);
 
-    final zeroY = y(0);
     final grid = Paint()
-      ..color = const Color(0xFFD0D5DD)
+      ..color = const Color(0xFFE6E5F6)
       ..strokeWidth = 1;
-    canvas.drawLine(Offset(0, zeroY), Offset(width, zeroY), grid);
+    for (var g = 0; g < 4; g++) {
+      final gy = pad + height * g / 3;
+      canvas.drawLine(Offset(0, gy), Offset(width, gy), grid);
+    }
+    if (minValue < 0 && maxValue > 0) {
+      final zeroPaint = Paint()
+        ..color = _badColor.withValues(alpha: 0.5)
+        ..strokeWidth = 1.2;
+      canvas.drawLine(Offset(0, y(0)), Offset(width, y(0)), zeroPaint);
+    }
 
     final path = Path()..moveTo(x(0), y(balances[0]));
     for (var i = 1; i < balances.length; i++) {
@@ -671,15 +712,38 @@ class _BalanceChartPainter extends CustomPainter {
       path.lineTo(x(i), y(balances[i - 1]));
       path.lineTo(x(i), y(balances[i]));
     }
+
+    final area = Path.from(path)
+      ..lineTo(width, size.height - pad)
+      ..lineTo(0, size.height - pad)
+      ..close();
+    canvas.drawPath(
+      area,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            _lineColor.withValues(alpha: 0.22),
+            _lineColor.withValues(alpha: 0.02),
+          ],
+        ).createShader(Rect.fromLTWH(0, 0, width, size.height)),
+    );
+
     final line = Paint()
       ..color = _lineColor
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 2
+      ..strokeWidth = 2.5
       ..strokeJoin = StrokeJoin.round;
     canvas.drawPath(path, line);
 
     final marker = Paint()
       ..color = balances[lowestIndex] < 0 ? _badColor : _lineColor;
+    canvas.drawCircle(
+      Offset(x(lowestIndex), y(balances[lowestIndex])),
+      7,
+      Paint()..color = Colors.white,
+    );
     canvas.drawCircle(
       Offset(x(lowestIndex), y(balances[lowestIndex])),
       5,
