@@ -2,7 +2,8 @@ import 'package:material_ui/material_ui.dart';
 
 class MetricCard extends StatelessWidget {
   const MetricCard(
-      {required this.label,
+      {super.key,
+      required this.label,
       required this.value,
       required this.icon,
       required this.tint});
@@ -42,7 +43,8 @@ class MetricCard extends StatelessWidget {
 
 class EmptyCard extends StatelessWidget {
   const EmptyCard(
-      {required this.icon, required this.title, required this.message});
+      {super.key,
+      required this.icon, required this.title, required this.message});
   final IconData icon;
   final String title;
   final String message;
@@ -62,7 +64,7 @@ class EmptyCard extends StatelessWidget {
 }
 
 class ErrorPanel extends StatelessWidget {
-  const ErrorPanel({required this.message, required this.onRetry});
+  const ErrorPanel({super.key, required this.message, required this.onRetry});
   final String message;
   final VoidCallback onRetry;
   @override

@@ -6,7 +6,7 @@ class InviteInput {
 }
 
 class InviteDialog extends StatefulWidget {
-  const InviteDialog();
+  const InviteDialog({super.key});
   @override
   State<InviteDialog> createState() => _InviteDialogState();
 }

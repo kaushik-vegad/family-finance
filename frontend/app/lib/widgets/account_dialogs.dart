@@ -21,7 +21,7 @@ class AccountInput {
 }
 
 class AccountDialog extends StatefulWidget {
-  const AccountDialog({required this.workspaceType});
+  const AccountDialog({super.key, required this.workspaceType});
 
   final String workspaceType;
 
@@ -315,7 +315,7 @@ class EditAccountInput {
 }
 
 class EditAccountDialog extends StatefulWidget {
-  const EditAccountDialog({required this.account});
+  const EditAccountDialog({super.key, required this.account});
 
   final Map<String, dynamic> account;
 
@@ -494,7 +494,7 @@ class CreditCardSettingsInput {
 }
 
 class CreditCardSettingsDialog extends StatefulWidget {
-  const CreditCardSettingsDialog({required this.existing});
+  const CreditCardSettingsDialog({super.key, required this.existing});
 
   final Map<String, dynamic>? existing;
 
