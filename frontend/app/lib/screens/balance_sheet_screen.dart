@@ -112,6 +112,8 @@ class _BalanceSheetScreenState extends State<BalanceSheetScreen> {
         'wallet' => 'Wallet',
         'credit_card' => 'Credit card',
         'investment' => 'Investment',
+        'loan' => 'Loan',
+        'receivable' => 'Money lent',
         _ => 'Other account',
       };
 
@@ -121,6 +123,8 @@ class _BalanceSheetScreenState extends State<BalanceSheetScreen> {
         'wallet' => Icons.account_balance_wallet_outlined,
         'credit_card' => Icons.credit_card_outlined,
         'investment' => Icons.show_chart,
+        'loan' => Icons.request_quote_outlined,
+        'receivable' => Icons.handshake_outlined,
         _ => Icons.savings_outlined,
       };
 
