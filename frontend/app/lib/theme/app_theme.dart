@@ -35,6 +35,14 @@ class AppGradients {
     stops: [0, 0.55, 1],
   );
 
+  /// A deeper version of [hero] with enough contrast for small white text.
+  static const LinearGradient heroDeep = LinearGradient(
+    begin: Alignment.topLeft,
+    end: Alignment.bottomRight,
+    colors: [Color(0xFF6D28D9), Color(0xFF4F6BFF), Color(0xFF0C7FB0)],
+    stops: [0, 0.6, 1],
+  );
+
   static const LinearGradient hero = LinearGradient(
     begin: Alignment.topLeft,
     end: Alignment.bottomRight,
