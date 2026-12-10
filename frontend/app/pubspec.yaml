@@ -15,6 +15,7 @@ dependencies:
   material_ui: ^1.11.1
   file_saver: ^0.7.0
   file_picker: ^8.1.2
+  excel_plus: ^2.29.0
 
 dev_dependencies:
   flutter_test:

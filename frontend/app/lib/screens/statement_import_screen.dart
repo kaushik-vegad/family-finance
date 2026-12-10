@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'package:file_picker/file_picker.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
@@ -8,6 +6,7 @@ import '../models/csv_parser.dart';
 import '../models/finance_category.dart';
 import '../models/statement_import.dart';
 import '../services/category_service.dart';
+import '../services/spreadsheet_reader.dart';
 import '../services/statement_import_service.dart';
 import '../widgets/category_field.dart';
 
@@ -136,7 +135,7 @@ class _StatementImportScreenState extends State<StatementImportScreen> {
     try {
       final result = await FilePicker.platform.pickFiles(
         type: FileType.custom,
-        allowedExtensions: const ['csv', 'txt'],
+        allowedExtensions: const ['csv', 'txt', 'xls', 'xlsx'],
         withData: true,
       );
       if (result == null || result.files.isEmpty) return;
@@ -146,15 +145,20 @@ class _StatementImportScreenState extends State<StatementImportScreen> {
         setState(() => _error = 'Could not read that file. Try pasting its text instead.');
         return;
       }
-      await _loadText(utf8.decode(bytes, allowMalformed: true), file.name);
+      await _loadRows(readStatementFile(bytes, file.name), file.name);
+    } on FormatException catch (error) {
+      if (!mounted) return;
+      setState(() => _error = error.message);
     } catch (error) {
       if (!mounted) return;
       setState(() => _error = 'Could not open the file: $error');
     }
   }
 
-  Future<void> _loadText(String text, String name) async {
-    final rows = parseCsv(text);
+  Future<void> _loadText(String text, String name) =>
+      _loadRows(parseCsv(text), name);
+
+  Future<void> _loadRows(List<List<String>> rows, String name) async {
     if (rows.isEmpty) {
       setState(() => _error = 'That file looks empty.');
       return;
@@ -416,6 +420,7 @@ class _StatementImportScreenState extends State<StatementImportScreen> {
     if (chosen.isEmpty) return;
     final summary = summariseDrafts(chosen);
     final account = _account;
+    final balanceBefore = (account?['current_balance_minor'] as num?)?.toInt();
 
     final confirmed = await showDialog<bool>(
       context: context,
@@ -431,6 +436,20 @@ class _StatementImportScreenState extends State<StatementImportScreen> {
               const SizedBox(height: 10),
               Text('Money out: ${_money(summary.expenseMinor)}'),
               Text('Money in: ${_money(summary.incomeMinor)}'),
+              if (balanceBefore != null) ...[
+                const SizedBox(height: 10),
+                Text(
+                  'Balance of this account: ${_money(balanceBefore)} '
+                  'to ${_money(balanceBefore + summary.incomeMinor - summary.expenseMinor)}',
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'Money out lowers the balance and money in raises it. '
+                  'The balance is the opening balance plus all transactions, so if the opening balance already includes this period, rows may be counted twice.',
+                  style: TextStyle(color: Colors.grey.shade700, fontSize: 12),
+                ),
+              ],
               if (summary.uncategorised > 0) ...[
                 const SizedBox(height: 10),
                 Text(
@@ -529,7 +548,7 @@ class _StatementImportScreenState extends State<StatementImportScreen> {
                     ?.copyWith(fontWeight: FontWeight.w800)),
             const SizedBox(height: 4),
             Text(
-              'Bring in a bank or credit-card statement from a CSV file. You review everything before it is saved.',
+              'Bring in a bank or credit-card statement from a CSV or Excel file. You review everything before it is saved.',
               style: TextStyle(color: Colors.grey.shade700),
             ),
             const SizedBox(height: 18),
@@ -657,7 +676,7 @@ class _StatementImportScreenState extends State<StatementImportScreen> {
               FilledButton.icon(
                 onPressed: _busy || _importing ? null : _pickFile,
                 icon: const Icon(Icons.folder_open_outlined, size: 18),
-                label: Text(_fileName == null ? 'Choose CSV file' : 'Choose another file'),
+                label: Text(_fileName == null ? 'Choose statement file' : 'Choose another file'),
               ),
               TextButton(
                 onPressed: () => setState(() => _showPaste = !_showPaste),
@@ -697,7 +716,7 @@ class _StatementImportScreenState extends State<StatementImportScreen> {
           const SizedBox(height: 12),
           Text(
             'Works with any bank: HDFC, ICICI, SBI, Axis, Kotak and credit-card statements. '
-            'Download the CSV from your bank\'s net banking. The columns are detected for you and you can change them.',
+            'Choose the CSV, XLS or XLSX file from your bank\'s net banking. The columns are detected for you and you can change them.',
             style: TextStyle(color: Colors.grey.shade600, fontSize: 12),
           ),
         ],
