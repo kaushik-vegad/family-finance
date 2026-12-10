@@ -8,7 +8,7 @@ import 'package:material_ui/material_ui.dart';
 /// [values] are plain numbers (for example money per day). A day with a value
 /// of zero draws no bar. The chart has a text summary through [semanticsLabel]
 /// for screen readers.
-class StripedBarChart extends StatelessWidget {
+class StripedBarChart extends StatefulWidget {
   const StripedBarChart({
     super.key,
     required this.values,
@@ -17,6 +17,7 @@ class StripedBarChart extends StatelessWidget {
     this.semanticsLabel,
     this.amountLabel,
     this.bottomLabels,
+    this.tooltipBuilder,
   });
 
   final List<num> values;
@@ -30,22 +31,62 @@ class StripedBarChart extends StatelessWidget {
   /// One label per value; only a few are drawn so they never overlap.
   final List<String>? bottomLabels;
 
+  /// Text shown when the pointer is over a bar, e.g. "Tue, 8 Dec · ₹2,400".
+  final String Function(int index, num value)? tooltipBuilder;
+
+  @override
+  State<StripedBarChart> createState() => _StripedBarChartState();
+}
+
+class _StripedBarChartState extends State<StripedBarChart> {
+  int? _hover;
+
   @override
   Widget build(BuildContext context) {
+    final values = widget.values;
+
+    void pick(Offset position, double width) {
+      if (values.isEmpty) return;
+      final gutter = widget.amountLabel == null ? 0.0 : 52.0;
+      final plotWidth = width - gutter;
+      if (plotWidth <= 0) return;
+      final i = ((position.dx - gutter) / plotWidth * values.length)
+          .floor()
+          .clamp(0, values.length - 1);
+      if (i != _hover) setState(() => _hover = i);
+    }
+
     return Semantics(
-      label: semanticsLabel,
+      label: widget.semanticsLabel,
       image: true,
       child: SizedBox(
-        height: height,
+        height: widget.height,
         width: double.infinity,
-        child: CustomPaint(
-          painter: _StripedBarPainter(
-            values: values,
-            color: color,
-            amountLabel: amountLabel,
-            bottomLabels: bottomLabels,
-          ),
-        ),
+        child: LayoutBuilder(builder: (context, constraints) {
+          return MouseRegion(
+            onHover: (event) => pick(event.localPosition, constraints.maxWidth),
+            onExit: (_) => setState(() => _hover = null),
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTapDown: (d) => pick(d.localPosition, constraints.maxWidth),
+              onHorizontalDragUpdate: (d) =>
+                  pick(d.localPosition, constraints.maxWidth),
+              onHorizontalDragEnd: (_) => setState(() => _hover = null),
+              child: CustomPaint(
+                painter: _StripedBarPainter(
+                  values: values,
+                  color: widget.color,
+                  amountLabel: widget.amountLabel,
+                  bottomLabels: widget.bottomLabels,
+                  hoverIndex: _hover,
+                  tooltip: _hover == null || widget.tooltipBuilder == null
+                      ? null
+                      : widget.tooltipBuilder!(_hover!, values[_hover!]),
+                ),
+              ),
+            ),
+          );
+        }),
       ),
     );
   }
@@ -57,12 +98,16 @@ class _StripedBarPainter extends CustomPainter {
     required this.color,
     this.amountLabel,
     this.bottomLabels,
+    this.hoverIndex,
+    this.tooltip,
   });
 
   final List<num> values;
   final Color color;
   final String Function(num value)? amountLabel;
   final List<String>? bottomLabels;
+  final int? hoverIndex;
+  final String? tooltip;
 
   void _text(Canvas canvas, String text, Offset at, {bool alignRight = false}) {
     final tp = TextPainter(
@@ -142,6 +187,51 @@ class _StripedBarPainter extends CustomPainter {
       canvas.restore();
     }
 
+    final hover = hoverIndex;
+    if (hover != null && hover >= 0 && hover < values.length) {
+      final cx = plot.left + slot * (hover + 0.5);
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTWH(cx - slot / 2, plot.top, slot, plot.height),
+          const Radius.circular(6),
+        ),
+        Paint()..color = color.withValues(alpha: 0.10),
+      );
+
+      final text = tooltip;
+      if (text != null) {
+        final tp = TextPainter(
+          text: TextSpan(
+            text: text,
+            style: const TextStyle(
+                color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600),
+          ),
+          textDirection: ui.TextDirection.ltr,
+          maxLines: 1,
+        )..layout();
+        const padH = 10.0;
+        const padV = 7.0;
+        final w = tp.width + padH * 2;
+        final h = tp.height + padV * 2;
+        var left = cx - w / 2;
+        if (left < plot.left) left = plot.left;
+        if (left + w > plot.right) left = plot.right - w;
+        final value = values[hover];
+        final barTop = value > 0 && maxValue > 0
+            ? plot.bottom -
+                ((value / maxValue) * (plot.height - 4)).clamp(4.0, plot.height)
+            : plot.bottom;
+        var top = barTop - h - 8;
+        if (top < 0) top = 0;
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(
+              Rect.fromLTWH(left, top, w, h), const Radius.circular(10)),
+          Paint()..color = const Color(0xE61B1840),
+        );
+        tp.paint(canvas, Offset(left + padH, top + padV));
+      }
+    }
+
     final labels = bottomLabels;
     if (labels != null && labels.length == values.length) {
       final every = (values.length / 6).ceil().clamp(1, 31);
@@ -164,5 +254,8 @@ class _StripedBarPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_StripedBarPainter old) =>
-      old.color != color || old.values != values;
+      old.color != color ||
+      old.values != values ||
+      old.hoverIndex != hoverIndex ||
+      old.tooltip != tooltip;
 }

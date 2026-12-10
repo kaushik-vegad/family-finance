@@ -1307,8 +1307,22 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   message:
                       'Add a bank, cash, wallet or other account to begin.',
                 )
-              else
-                _accountGrid(isWide),
+              else ...[
+                _accountGrid(isWide, accounts: _dashboardAccounts(isWide)),
+                if (_accounts.length > _dashboardAccounts(isWide).length) ...[
+                  const SizedBox(height: 12),
+                  Center(
+                    child: TextButton(
+                      onPressed: () =>
+                          _selectSection(FinanceSection.accounts),
+                      child: Text(
+                        '${_accounts.length - _dashboardAccounts(isWide).length} more '
+                        '${_accounts.length - _dashboardAccounts(isWide).length == 1 ? 'account' : 'accounts'} · View all',
+                      ),
+                    ),
+                  ),
+                ],
+              ],
               const SizedBox(height: 22),
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -2277,6 +2291,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
             bottomLabels: [
               for (var day = 1; day <= daily.length; day++) '$day',
             ],
+            tooltipBuilder: (index, value) {
+              final date = DateTime(now.year, now.month, index + 1);
+              final spent = _money(value.round(), currency);
+              return '${DateFormat('EEE, d MMM').format(date)} · '
+                  '${value <= 0 ? 'nothing spent' : spent}';
+            },
           ),
           const Divider(height: 24),
           Row(
@@ -2298,6 +2318,28 @@ class _DashboardScreenState extends State<DashboardScreen> {
         ],
       ),
     );
+  }
+
+  /// The accounts worth showing on the dashboard: the ones you spend from and
+  /// your cards first, then anything else, largest balance first. Loans and
+  /// investments have their own screens, so they only fill empty space here.
+  List<Map<String, dynamic>> _dashboardAccounts(bool isWide) {
+    final limit = isWide ? 6 : 3;
+    int rank(Map<String, dynamic> account) {
+      final type = account['account_type']?.toString();
+      if (_spendableTypes.contains(type)) return 0;
+      if (type == 'credit_card') return 1;
+      return 2;
+    }
+
+    int size(Map<String, dynamic> account) =>
+        ((account['current_balance_minor'] as num?)?.toInt() ?? 0).abs();
+
+    final sorted = [..._accounts]..sort((a, b) {
+        final byRank = rank(a).compareTo(rank(b));
+        return byRank != 0 ? byRank : size(b).compareTo(size(a));
+      });
+    return sorted.take(limit).toList();
   }
 
   Widget _accountGrid(
