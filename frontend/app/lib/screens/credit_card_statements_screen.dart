@@ -660,7 +660,7 @@ class _CreditCardStatementsScreenState
             crossAxisAlignment: align ?? CrossAxisAlignment.start,
             children: [
               Text(label,
-                  style: const TextStyle(color: Colors.white, fontSize: 12)),
+                  style: const TextStyle(color: AppColors.inkSoft, fontSize: 12)),
               const SizedBox(height: 3),
               FittedBox(
                 fit: BoxFit.scaleDown,
@@ -669,7 +669,7 @@ class _CreditCardStatementsScreenState
                     : Alignment.centerLeft,
                 child: Text(value,
                     style: const TextStyle(
-                        color: Colors.white,
+                        color: AppColors.ink,
                         fontSize: 21,
                         fontWeight: FontWeight.w700)),
               ),
@@ -679,13 +679,13 @@ class _CreditCardStatementsScreenState
 
     final divider = Padding(
       padding: const EdgeInsets.symmetric(vertical: 14),
-      child: Divider(height: 1, color: Colors.white.withValues(alpha: 0.3)),
+      child: Divider(height: 1, color: AppColors.violetSoft.withValues(alpha: 0.25)),
     );
 
     return Container(
       padding: const EdgeInsets.all(22),
       decoration: BoxDecoration(
-        gradient: AppGradients.heroDeep,
+        gradient: AppGradients.heroSoft,
         borderRadius: BorderRadius.circular(28),
         boxShadow: const [
           BoxShadow(
@@ -700,7 +700,7 @@ class _CreditCardStatementsScreenState
         children: [
           Row(
             children: [
-              const Icon(Icons.credit_card, color: Colors.white, size: 20),
+              const Icon(Icons.credit_card, color: AppColors.violet, size: 20),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
@@ -708,7 +708,7 @@ class _CreditCardStatementsScreenState
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
-                      color: Colors.white,
+                      color: AppColors.ink,
                       fontSize: 14,
                       fontWeight: FontWeight.w600),
                 ),
@@ -757,8 +757,8 @@ class _CreditCardStatementsScreenState
               child: LinearProgressIndicator(
                 value: utilization > 1 ? 1 : utilization,
                 minHeight: 12,
-                backgroundColor: Colors.white.withValues(alpha: 0.25),
-                color: over ? AppColors.negative : Colors.white,
+                backgroundColor: Colors.white.withValues(alpha: 0.75),
+                color: over ? AppColors.negative : AppColors.violetSoft,
               ),
             ),
             const SizedBox(height: 10),
@@ -769,7 +769,7 @@ class _CreditCardStatementsScreenState
                   '${(utilization * 100).toStringAsFixed(0)}% used'
                   '${over ? ' — over the limit' : ''}',
                   style: const TextStyle(
-                      color: Colors.white,
+                      color: AppColors.inkSoft,
                       fontSize: 12,
                       fontWeight: FontWeight.w600),
                 ),
@@ -778,7 +778,7 @@ class _CreditCardStatementsScreenState
                       ? ''
                       : 'Available ${_formatMoney(available, _currency)}',
                   style: const TextStyle(
-                      color: Colors.white,
+                      color: AppColors.ink,
                       fontSize: 14,
                       fontWeight: FontWeight.w700),
                 ),
@@ -791,14 +791,14 @@ class _CreditCardStatementsScreenState
               child: Text(
                 'Credit balance (overpaid): '
                 '${_formatMoney(overpaid, _currency)}',
-                style: const TextStyle(color: Colors.white, fontSize: 12),
+                style: const TextStyle(color: AppColors.inkSoft, fontSize: 12),
               ),
             ),
           if (due == null)
             const Padding(
               padding: EdgeInsets.only(top: 8),
               child: Text('No payment is due right now.',
-                  style: TextStyle(color: Colors.white, fontSize: 12)),
+                  style: TextStyle(color: AppColors.inkSoft, fontSize: 12)),
             ),
         ],
       ),

@@ -35,6 +35,14 @@ class AppGradients {
     stops: [0, 0.55, 1],
   );
 
+  /// A pale version for cards that carry dark text.
+  static const LinearGradient heroSoft = LinearGradient(
+    begin: Alignment.topLeft,
+    end: Alignment.bottomRight,
+    colors: [Color(0xFFD3EEFF), Color(0xFFE0DBFF), Color(0xFFF3DDFF)],
+    stops: [0, 0.55, 1],
+  );
+
   /// A deeper version of [hero] with enough contrast for small white text.
   static const LinearGradient heroDeep = LinearGradient(
     begin: Alignment.topLeft,
