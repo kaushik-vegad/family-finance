@@ -1,3 +1,4 @@
+import '../theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -36,10 +37,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
       widget.role == 'owner' || widget.role == 'admin';
 
   static const _currencies = {
-    'INR': 'Indian Rupee (INR)',
-    'USD': 'US Dollar (USD)',
-    'EUR': 'Euro (EUR)',
-    'GBP': 'British Pound (GBP)',
+    'INR': 'Indian Rupee (₹ INR)',
+    'USD': r'US Dollar ($ USD)',
+    'EUR': 'Euro (€ EUR)',
+    'GBP': 'British Pound (£ GBP)',
     'AED': 'UAE Dirham (AED)',
     'CAD': 'Canadian Dollar (CAD)',
     'AUD': 'Australian Dollar (AUD)',
@@ -159,7 +160,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           children: [
             Row(
               children: [
-                Icon(icon, color: const Color(0xFF246BFD), size: 22),
+                Icon(icon, color: AppColors.violet, size: 22),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(

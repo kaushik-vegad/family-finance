@@ -1,6 +1,8 @@
+import '../models/money_format.dart';
 import 'dart:math' as math;
 
 import 'package:intl/intl.dart';
+import '../theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -30,9 +32,9 @@ class CashFlowScreen extends StatefulWidget {
 class _CashFlowScreenState extends State<CashFlowScreen> {
   final SupabaseClient _client = Supabase.instance.client;
 
-  static const _incomeColor = Color(0xFF159C67);
-  static const _expenseColor = Color(0xFFE16A48);
-  static const _primaryColor = Color(0xFF246BFD);
+  static const _incomeColor = AppColors.positive;
+  static const _expenseColor = AppColors.pinkText;
+  static const _primaryColor = AppColors.violet;
 
   static const List<String> _periodOptions = [
     'This month',
@@ -205,7 +207,7 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
   String _money(int minor, String currency) {
     final amount = minor / 100;
     try {
-      return NumberFormat.currency(name: currency, decimalDigits: 2)
+      return moneyFormat(currency, decimalDigits: 2)
           .format(amount);
     } catch (_) {
       return '$currency ${amount.toStringAsFixed(2)}';

@@ -1,7 +1,8 @@
+import '../models/money_format.dart';
 import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
-import 'package:intl/intl.dart';
+import '../theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -31,8 +32,8 @@ class FirePlanningScreen extends StatefulWidget {
 }
 
 class _FirePlanningScreenState extends State<FirePlanningScreen> {
-  static const _primaryColor = Color(0xFF246BFD);
-  static const _successColor = Color(0xFF159C67);
+  static const _primaryColor = AppColors.violet;
+  static const _successColor = AppColors.positive;
   static const _mutedColor = Color(0xFF68758A);
 
   final SupabaseClient _client = Supabase.instance.client;
@@ -149,7 +150,7 @@ class _FirePlanningScreenState extends State<FirePlanningScreen> {
   String _moneyFromMinor(num minor, {String? currency}) {
     final code = currency ?? _selectedCurrency;
     try {
-      return NumberFormat.currency(name: code, decimalDigits: 2)
+      return moneyFormat(code, decimalDigits: 2)
           .format(minor / 100);
     } catch (_) {
       return '$code ${(minor / 100).toStringAsFixed(2)}';
@@ -415,7 +416,7 @@ class _FirePlanningScreenState extends State<FirePlanningScreen> {
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFFE9EDF4)),
+        border: Border.all(color: AppColors.outline),
       ),
       child: Row(
         children: [
@@ -504,7 +505,7 @@ class _FirePlanningScreenState extends State<FirePlanningScreen> {
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFFE9EDF4)),
+        border: Border.all(color: AppColors.outline),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -638,7 +639,7 @@ class _FirePlanningScreenState extends State<FirePlanningScreen> {
         decoration: BoxDecoration(
           color: Colors.white,
           borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: const Color(0xFFE9EDF4)),
+          border: Border.all(color: AppColors.outline),
         ),
         child: const Text(
           'Enter monthly household expenses and a valid withdrawal rate to calculate your FIRE target.',
@@ -655,7 +656,7 @@ class _FirePlanningScreenState extends State<FirePlanningScreen> {
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFFE9EDF4)),
+        border: Border.all(color: AppColors.outline),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,

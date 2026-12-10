@@ -1,5 +1,7 @@
+import '../models/money_format.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:intl/intl.dart';
+import '../theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../models/csv_parser.dart';
@@ -33,10 +35,10 @@ class StatementImportScreen extends StatefulWidget {
 }
 
 class _StatementImportScreenState extends State<StatementImportScreen> {
-  static const _primaryColor = Color(0xFF246BFD);
-  static const _incomeColor = Color(0xFF159C67);
+  static const _primaryColor = AppColors.violet;
+  static const _incomeColor = AppColors.positive;
   static const _warningColor = Color(0xFFE0A12B);
-  static const _expenseColor = Color(0xFFE16A48);
+  static const _expenseColor = AppColors.pinkText;
 
   final StatementImportService _service = StatementImportService();
   final CategoryService _categoryService = CategoryService();
@@ -406,7 +408,7 @@ class _StatementImportScreenState extends State<StatementImportScreen> {
   String _money(int minor) {
     final value = minor / 100;
     try {
-      return NumberFormat.currency(name: _currency, decimalDigits: 2)
+      return moneyFormat(_currency, decimalDigits: 2)
           .format(value);
     } catch (_) {
       return '$_currency ${value.toStringAsFixed(2)}';

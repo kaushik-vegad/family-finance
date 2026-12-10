@@ -1,11 +1,13 @@
+import '../models/money_format.dart';
 import 'package:intl/intl.dart';
+import '../theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../models/cash_forecast.dart' show forecastDate;
 import '../models/reminders.dart';
 import '../services/reminder_service.dart';
 
-const _badColor = Color(0xFFD64545);
+const _badColor = AppColors.negative;
 const _warnColor = Color(0xFFB7791F);
 
 /// What is due soon: card bills, EMIs and recurring payments.
@@ -61,7 +63,7 @@ class _RemindersScreenState extends State<RemindersScreen> {
   String _money(int minor, String currency) {
     final value = minor.abs() / 100;
     try {
-      return NumberFormat.currency(name: currency, decimalDigits: 2)
+      return moneyFormat(currency, decimalDigits: 2)
           .format(value);
     } catch (_) {
       return '$currency ${value.toStringAsFixed(2)}';

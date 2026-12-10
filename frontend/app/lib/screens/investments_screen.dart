@@ -1,4 +1,6 @@
+import '../models/money_format.dart';
 import 'package:intl/intl.dart';
+import '../theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../models/cash_forecast.dart' show daysBetween, forecastDate;
@@ -12,7 +14,7 @@ import '../services/mutual_fund_service.dart';
 String _money(int minor, String currency) {
   final value = minor / 100;
   try {
-    return NumberFormat.currency(name: currency, decimalDigits: 2)
+    return moneyFormat(currency, decimalDigits: 2)
         .format(value);
   } catch (_) {
     return '$currency ${value.toStringAsFixed(2)}';
@@ -24,9 +26,9 @@ String _signedMoney(int minor, String currency) =>
 
 String _date(DateTime value) => DateFormat('d MMM yyyy').format(value);
 
-const _goodColor = Color(0xFF159C67);
-const _badColor = Color(0xFFD64545);
-const _barColor = Color(0xFF246BFD);
+const _goodColor = AppColors.positive;
+const _badColor = AppColors.negative;
+const _barColor = AppColors.violet;
 const _holdingTypes = {'bank', 'cash', 'wallet'};
 
 Color? _gainColor(int? gain) {
