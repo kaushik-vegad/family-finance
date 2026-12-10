@@ -1,0 +1,1486 @@
+import 'package:intl/intl.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../models/cash_forecast.dart' show daysBetween, forecastDate;
+import '../models/credit_card_statement.dart'
+    show minorToInputText, parseMinorUnits;
+import '../models/investment.dart';
+import '../services/investment_service.dart';
+
+String _money(int minor, String currency) {
+  final value = minor / 100;
+  try {
+    return NumberFormat.currency(name: currency, decimalDigits: 2)
+        .format(value);
+  } catch (_) {
+    return '$currency ${value.toStringAsFixed(2)}';
+  }
+}
+
+String _signedMoney(int minor, String currency) =>
+    minor > 0 ? '+${_money(minor, currency)}' : _money(minor, currency);
+
+String _date(DateTime value) => DateFormat('d MMM yyyy').format(value);
+
+const _goodColor = Color(0xFF159C67);
+const _badColor = Color(0xFFD64545);
+const _barColor = Color(0xFF246BFD);
+const _holdingTypes = {'bank', 'cash', 'wallet'};
+
+Color? _gainColor(int? gain) {
+  if (gain == null || gain == 0) return null;
+  return gain > 0 ? _goodColor : _badColor;
+}
+
+IconData _assetIcon(String type) {
+  switch (type) {
+    case 'stocks':
+      return Icons.candlestick_chart_outlined;
+    case 'mutual_funds':
+      return Icons.pie_chart_outline_rounded;
+    case 'fixed_deposit':
+    case 'recurring_deposit':
+      return Icons.lock_clock_outlined;
+    case 'ppf_epf_nps':
+      return Icons.elderly_outlined;
+    case 'gold':
+      return Icons.diamond_outlined;
+    case 'bonds':
+      return Icons.receipt_long_outlined;
+    case 'real_estate':
+      return Icons.home_work_outlined;
+    case 'crypto':
+      return Icons.currency_bitcoin;
+    default:
+      return Icons.savings_outlined;
+  }
+}
+
+Widget _dropdown<T>({
+  required String label,
+  required T value,
+  required List<DropdownMenuItem<T>> items,
+  required ValueChanged<T?>? onChanged,
+}) {
+  return InputDecorator(
+    decoration: InputDecoration(
+      labelText: label,
+      border: const OutlineInputBorder(),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+    ),
+    child: DropdownButtonHideUnderline(
+      child: DropdownButton<T>(
+        isExpanded: true,
+        value: value,
+        items: items,
+        onChanged: onChanged,
+      ),
+    ),
+  );
+}
+
+Widget _textField(
+  TextEditingController controller,
+  String label, {
+  bool number = false,
+  String? helper,
+  int maxLength = 0,
+}) {
+  return TextField(
+    controller: controller,
+    maxLength: maxLength > 0 ? maxLength : null,
+    keyboardType: number
+        ? const TextInputType.numberWithOptions(decimal: true)
+        : TextInputType.text,
+    textCapitalization:
+        number ? TextCapitalization.none : TextCapitalization.sentences,
+    decoration: InputDecoration(
+      labelText: label,
+      helperText: helper,
+      border: const OutlineInputBorder(),
+    ),
+  );
+}
+
+Future<DateTime?> _pickDate(BuildContext context, DateTime initial) {
+  final today = forecastDate(DateTime.now());
+  return showDatePicker(
+    context: context,
+    initialDate: initial.isAfter(today) ? today : initial,
+    firstDate: DateTime(today.year - 40, 1, 1),
+    lastDate: today,
+  );
+}
+
+/// One holding with everything worked out for display.
+class _Holding {
+  const _Holding({
+    required this.account,
+    required this.details,
+    required this.stats,
+    required this.latest,
+    required this.history,
+  });
+
+  final Map<String, dynamic> account;
+  final Map<String, dynamic>? details;
+  final HoldingStats stats;
+  final Valuation? latest;
+  final List<Valuation> history;
+
+  String get id => account['id'].toString();
+  String get name => account['name']?.toString() ?? 'Investment';
+  String get currency => account['currency_code']?.toString() ?? 'INR';
+  String get assetType => details?['asset_type']?.toString() ?? 'other';
+  String? get institution {
+    final value = details?['institution']?.toString() ?? '';
+    return value.isEmpty ? null : value;
+  }
+
+  String? get notes {
+    final value = details?['notes']?.toString() ?? '';
+    return value.isEmpty ? null : value;
+  }
+
+  bool get isClosed => details?['status']?.toString() == 'closed';
+}
+
+/// Investments: what you hold, what it is worth and what it has earned.
+class InvestmentsScreen extends StatefulWidget {
+  const InvestmentsScreen({
+    super.key,
+    required this.householdId,
+    required this.accounts,
+    required this.role,
+    required this.onChanged,
+  });
+
+  final String householdId;
+  final List<Map<String, dynamic>> accounts;
+  final String role;
+
+  /// Called after something was saved, so balances elsewhere can refresh.
+  final Future<void> Function() onChanged;
+
+  @override
+  State<InvestmentsScreen> createState() => _InvestmentsScreenState();
+}
+
+class _InvestmentsScreenState extends State<InvestmentsScreen> {
+  final InvestmentService _service = InvestmentService();
+
+  bool _loading = true;
+  bool _busy = false;
+  String? _error;
+  List<Map<String, dynamic>> _details = [];
+  List<Valuation> _valuations = [];
+  Map<String, List<HoldingTransfer>> _transfers = {};
+  String? _currency;
+  bool _showClosed = false;
+
+  bool get _canEdit => widget.role != 'viewer';
+  DateTime get _today => forecastDate(DateTime.now());
+
+  List<Map<String, dynamic>> get _investmentAccounts => [
+        for (final account in widget.accounts)
+          if (account['account_type'] == 'investment') account,
+      ];
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = _details.isEmpty && _valuations.isEmpty;
+      _error = null;
+    });
+    try {
+      final details = await _service.loadDetails(widget.householdId);
+      final valuations = await _service.loadValuations(widget.householdId);
+      final transfers = await _service.loadTransfers(
+        householdId: widget.householdId,
+        accountIds: [for (final a in _investmentAccounts) a['id'].toString()],
+      );
+      if (!mounted) return;
+      setState(() {
+        _details = details;
+        _valuations = valuations;
+        _transfers = transfers;
+        _loading = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _error = InvestmentService.describeError(error);
+        _loading = false;
+      });
+    }
+  }
+
+  void _toast(String text) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  void _showProblem(String text) {
+    if (!mounted) return;
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Something went wrong'),
+        content: SelectableText(text),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('OK'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _run(Future<void> Function() action, {String? success}) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      await action();
+      await widget.onChanged();
+      await _load();
+      if (success != null) _toast(success);
+    } catch (error) {
+      _showProblem('Could not save: ${InvestmentService.describeError(error)}');
+      await widget.onChanged();
+      await _load();
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  List<_Holding> _holdings() {
+    final detailsByAccount = {
+      for (final row in _details) row['account_id'].toString(): row,
+    };
+    final latest = latestValuations(_valuations);
+    final historyByAccount = <String, List<Valuation>>{};
+    for (final v in _valuations) {
+      (historyByAccount[v.accountId] ??= []).add(v);
+    }
+    final result = <_Holding>[];
+    for (final account in _investmentAccounts) {
+      final id = account['id'].toString();
+      final details = detailsByAccount[id];
+      final openingDate = DateTime.tryParse(
+          details?['opening_date']?.toString() ?? '');
+      final stats = computeHoldingStats(
+        openingMinor: (account['opening_balance_minor'] as num?)?.toInt() ?? 0,
+        openingDate: openingDate,
+        transfers: _transfers[id] ?? const [],
+        valuation: latest[id],
+      );
+      result.add(_Holding(
+        account: account,
+        details: details,
+        stats: stats,
+        latest: latest[id],
+        history: historyByAccount[id] ?? const [],
+      ));
+    }
+    return result;
+  }
+
+  // ---------------------------------------------------------------------
+  // Actions
+  // ---------------------------------------------------------------------
+
+  Future<void> _add() async {
+    final result = await showDialog<_NewInvestmentInput>(
+      context: context,
+      builder: (_) => _AddInvestmentDialog(accounts: widget.accounts),
+    );
+    if (result == null) return;
+    await _run(
+      () async {
+        await _service.create(
+          householdId: widget.householdId,
+          name: result.name,
+          assetType: result.assetType,
+          currency: result.currency,
+          investedMinor: result.investedMinor,
+          openingDate: result.investedMinor > 0 ? result.since : null,
+          institution: result.institution,
+          notes: result.notes,
+          valueMinor: result.valueMinor,
+          valueDate: result.valueMinor == null ? null : result.valueDate,
+        );
+      },
+      success: '${result.name} added.',
+    );
+  }
+
+  Future<void> _updateValue(_Holding holding) async {
+    final result = await showDialog<_ValueInput>(
+      context: context,
+      builder: (_) => _ValueDialog(holding: holding),
+    );
+    if (result == null) return;
+    await _run(
+      () => _service.saveValuation(
+        householdId: widget.householdId,
+        accountId: holding.id,
+        date: result.date,
+        valueMinor: result.valueMinor,
+      ),
+      success: 'Value updated.',
+    );
+  }
+
+  Future<void> _moveMoney(_Holding holding, {required bool moneyIn}) async {
+    final result = await showDialog<_MoveInput>(
+      context: context,
+      builder: (_) => _MoveMoneyDialog(
+        holding: holding,
+        moneyIn: moneyIn,
+        accounts: widget.accounts,
+      ),
+    );
+    if (result == null) return;
+    await _run(
+      () => _service.recordTransfer(
+        householdId: widget.householdId,
+        holdingAccountId: holding.id,
+        otherAccountId: result.accountId,
+        moneyIn: moneyIn,
+        amountMinor: result.amountMinor,
+        currency: holding.currency,
+        date: result.date,
+        description: moneyIn
+            ? 'Invested in ${holding.name}'
+            : 'Withdrawn from ${holding.name}',
+      ),
+      success: moneyIn ? 'Investment recorded.' : 'Withdrawal recorded.',
+    );
+  }
+
+  Future<void> _edit(_Holding holding) async {
+    final result = await showDialog<_EditInput>(
+      context: context,
+      builder: (_) => _EditDialog(holding: holding),
+    );
+    if (result == null) return;
+    await _run(
+      () => _service.saveDetails(
+        householdId: widget.householdId,
+        accountId: holding.id,
+        exists: holding.details != null,
+        assetType: result.assetType,
+        institution: result.institution,
+        notes: result.notes,
+      ),
+      success: 'Saved.',
+    );
+  }
+
+  Future<void> _openDetails(_Holding holding) async {
+    final outcome = await showDialog<_DetailsOutcome>(
+      context: context,
+      builder: (_) => _DetailsDialog(holding: holding, canEdit: _canEdit),
+    );
+    if (outcome == null || !mounted) return;
+    switch (outcome.action) {
+      case _DetailAction.update:
+        await _updateValue(holding);
+      case _DetailAction.invest:
+        await _moveMoney(holding, moneyIn: true);
+      case _DetailAction.withdraw:
+        await _moveMoney(holding, moneyIn: false);
+      case _DetailAction.edit:
+        await _edit(holding);
+      case _DetailAction.close:
+        if (holding.details == null) {
+          await _run(
+            () => _service.saveDetails(
+              householdId: widget.householdId,
+              accountId: holding.id,
+              exists: false,
+              assetType: holding.assetType,
+              institution: null,
+              notes: null,
+            ),
+          );
+        }
+        await _run(() => _service.setClosed(holding.id, true),
+            success: 'Marked as closed.');
+      case _DetailAction.reopen:
+        await _run(() => _service.setClosed(holding.id, false),
+            success: 'Reopened.');
+      case _DetailAction.deleteValue:
+        final date = outcome.date;
+        if (date != null) {
+          await _run(() => _service.deleteValuation(holding.id, date),
+              success: 'Value removed.');
+        }
+    }
+  }
+
+  // ---------------------------------------------------------------------
+  // Screen
+  // ---------------------------------------------------------------------
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.transparent,
+      floatingActionButton: _canEdit && !_loading && _error == null
+          ? FloatingActionButton.extended(
+              onPressed: _busy ? null : _add,
+              icon: const Icon(Icons.add),
+              label: const Text('Add investment'),
+            )
+          : null,
+      body: _buildBody(),
+    );
+  }
+
+  Widget _buildBody() {
+    if (_loading) return const Center(child: CircularProgressIndicator());
+    if (_error != null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.cloud_off_outlined, size: 40),
+              const SizedBox(height: 12),
+              Text(_error!, textAlign: TextAlign.center),
+              const SizedBox(height: 12),
+              FilledButton(onPressed: _load, child: const Text('Try again')),
+            ],
+          ),
+        ),
+      );
+    }
+
+    final all = _holdings();
+    final currencies = <String>{for (final h in all) h.currency}.toList()
+      ..sort();
+    final currency = currencies.contains(_currency)
+        ? _currency!
+        : (currencies.isEmpty ? 'INR' : currencies.first);
+    final inCurrency = [
+      for (final h in all)
+        if (h.currency == currency) h,
+    ];
+    final active = [
+      for (final h in inCurrency)
+        if (!h.isClosed) h,
+    ]..sort((a, b) => b.stats.currentMinor.compareTo(a.stats.currentMinor));
+    final closed = [
+      for (final h in inCurrency)
+        if (h.isClosed) h,
+    ];
+    final portfolio = combineStats([for (final h in active) h.stats]);
+
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 900),
+        child: RefreshIndicator(
+          onRefresh: _load,
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
+            children: [
+              Text(
+                'Stocks, mutual funds, FDs, gold, PPF and more. Add the money '
+                'you put in and update the value now and then. Money you move '
+                'into or out of an investment, including monthly SIPs from '
+                'Recurring, is picked up automatically.',
+                style: TextStyle(color: Colors.grey.shade700, fontSize: 13),
+              ),
+              const SizedBox(height: 14),
+              if (currencies.length > 1)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: DropdownButton<String>(
+                      value: currency,
+                      items: [
+                        for (final c in currencies)
+                          DropdownMenuItem(value: c, child: Text(c)),
+                      ],
+                      onChanged: (value) => setState(() => _currency = value),
+                    ),
+                  ),
+                ),
+              if (all.isEmpty)
+                _emptyCard()
+              else ...[
+                _summary(portfolio, currency),
+                const SizedBox(height: 12),
+                if (active.isNotEmpty) _allocation(active, currency),
+                const SizedBox(height: 8),
+                for (final h in active) _holdingCard(h),
+                if (closed.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  TextButton.icon(
+                    onPressed: () => setState(() => _showClosed = !_showClosed),
+                    icon: Icon(
+                        _showClosed ? Icons.expand_less : Icons.expand_more),
+                    label: Text(_showClosed
+                        ? 'Hide closed'
+                        : 'Show closed (${closed.length})'),
+                  ),
+                  if (_showClosed)
+                    for (final h in closed) _holdingCard(h),
+                ],
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _emptyCard() {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('No investments yet',
+                style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
+            const SizedBox(height: 8),
+            Text(
+              'Add a mutual fund, stocks, FD, gold or PPF. You will see what '
+              'it is worth, how much you have gained and your yearly return '
+              '(XIRR).',
+              style: TextStyle(color: Colors.grey.shade700),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _summary(PortfolioStats portfolio, String currency) {
+    Widget tile(String label, String value, {String? note, Color? color}) {
+      return SizedBox(
+        width: 205,
+        child: Card(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(label,
+                    style:
+                        TextStyle(color: Colors.grey.shade700, fontSize: 12)),
+                const SizedBox(height: 4),
+                Text(
+                  value,
+                  style: TextStyle(
+                      fontSize: 19, fontWeight: FontWeight.w800, color: color),
+                ),
+                if (note != null)
+                  Text(note,
+                      style:
+                          TextStyle(color: Colors.grey.shade600, fontSize: 11)),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    final fraction = portfolio.returnFraction;
+    final rate = portfolio.xirr;
+    return Wrap(
+      spacing: 12,
+      runSpacing: 4,
+      children: [
+        tile('Worth now', _money(portfolio.currentMinor, currency),
+            note: portfolio.unvaluedCount > 0
+                ? '${portfolio.unvaluedCount} without a value yet'
+                : null),
+        tile('Put in, net', _money(portfolio.netInvestedMinor, currency)),
+        tile(
+          'Gain or loss',
+          _signedMoney(portfolio.gainMinor, currency),
+          color: _gainColor(portfolio.gainMinor),
+          note: fraction == null ? null : percentLabel(fraction),
+        ),
+        tile('Yearly return', rate == null ? '-' : percentLabel(rate),
+            color: rate == null ? null : _gainColor((rate * 1000).round()),
+            note: 'XIRR'),
+      ],
+    );
+  }
+
+  Widget _allocation(List<_Holding> active, String currency) {
+    final byType = <String, int>{};
+    for (final h in active) {
+      byType[h.assetType] = (byType[h.assetType] ?? 0) + h.stats.currentMinor;
+    }
+    final total = byType.values.fold<int>(0, (a, b) => a + b);
+    if (total <= 0) return const SizedBox.shrink();
+    final entries = byType.entries.where((e) => e.value > 0).toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+    if (entries.isEmpty) return const SizedBox.shrink();
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('Where your money is',
+                style: TextStyle(fontWeight: FontWeight.w700)),
+            const SizedBox(height: 8),
+            for (final e in entries)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Row(
+                  children: [
+                    SizedBox(
+                      width: 130,
+                      child: Text(assetTypeLabel(e.key),
+                          style: const TextStyle(fontSize: 13)),
+                    ),
+                    Expanded(
+                      child: LinearProgressIndicator(
+                        value: e.value / total,
+                        color: _barColor,
+                        minHeight: 8,
+                      ),
+                    ),
+                    SizedBox(
+                      width: 56,
+                      child: Text(
+                        '${(e.value * 100 / total).round()}%',
+                        textAlign: TextAlign.right,
+                        style: const TextStyle(fontSize: 13),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  String _valueNote(_Holding h) {
+    final date = h.stats.valueDate;
+    if (date == null) return 'No value yet. Showing what you put in.';
+    final age = daysBetween(date, _today);
+    final parts = <String>['Value as of ${_date(date)}'];
+    if (h.stats.newerFlowsCount > 0) {
+      parts.add('${h.stats.newerFlowsCount} money '
+          '${h.stats.newerFlowsCount == 1 ? 'move' : 'moves'} since');
+    } else if (age > 30) {
+      parts.add('$age days old');
+    }
+    return parts.join(' · ');
+  }
+
+  bool _isStale(_Holding h) {
+    final date = h.stats.valueDate;
+    if (date == null) return !h.isClosed;
+    return h.stats.newerFlowsCount > 0 ||
+        daysBetween(date, _today) > 30 && !h.isClosed;
+  }
+
+  Widget _holdingCard(_Holding h) {
+    final stats = h.stats;
+    final gain = stats.gainMinor;
+    final lines = <String>[
+      if (gain != null) _signedMoney(gain, h.currency),
+      if (stats.returnFraction != null) percentLabel(stats.returnFraction!),
+      if (stats.xirr != null) '${percentLabel(stats.xirr!)} a year',
+    ];
+
+    return Card(
+      child: InkWell(
+        onTap: () => _openDetails(h),
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(_assetIcon(h.assetType), size: 20),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(h.name,
+                            style:
+                                const TextStyle(fontWeight: FontWeight.w700)),
+                        Text(
+                          [
+                            assetTypeLabel(h.assetType),
+                            if (h.institution != null) h.institution!,
+                          ].join(' · '),
+                          style: TextStyle(
+                              color: Colors.grey.shade700, fontSize: 12),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Text(
+                    _money(stats.currentMinor, h.currency),
+                    style: const TextStyle(
+                        fontWeight: FontWeight.w800, fontSize: 17),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              if (lines.isNotEmpty)
+                Text(
+                  lines.join(' · '),
+                  style: TextStyle(
+                    fontWeight: FontWeight.w600,
+                    fontSize: 13,
+                    color: _gainColor(gain),
+                  ),
+                ),
+              const SizedBox(height: 2),
+              Text(
+                _valueNote(h),
+                style: TextStyle(
+                  fontSize: 12,
+                  color: _isStale(h) ? _badColor : Colors.grey.shade700,
+                ),
+              ),
+              if (_canEdit && !h.isClosed)
+                Wrap(
+                  spacing: 4,
+                  children: [
+                    TextButton(
+                      onPressed: _busy ? null : () => _updateValue(h),
+                      child: const Text('Update value'),
+                    ),
+                    TextButton(
+                      onPressed:
+                          _busy ? null : () => _moveMoney(h, moneyIn: true),
+                      child: const Text('Invest'),
+                    ),
+                    TextButton(
+                      onPressed:
+                          _busy ? null : () => _moveMoney(h, moneyIn: false),
+                      child: const Text('Withdraw'),
+                    ),
+                  ],
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ===========================================================================
+// Add an investment
+// ===========================================================================
+
+class _NewInvestmentInput {
+  const _NewInvestmentInput({
+    required this.name,
+    required this.assetType,
+    required this.currency,
+    required this.investedMinor,
+    required this.since,
+    required this.institution,
+    required this.notes,
+    required this.valueMinor,
+    required this.valueDate,
+  });
+
+  final String name;
+  final String assetType;
+  final String currency;
+  final int investedMinor;
+  final DateTime since;
+  final String? institution;
+  final String? notes;
+  final int? valueMinor;
+  final DateTime valueDate;
+}
+
+class _AddInvestmentDialog extends StatefulWidget {
+  const _AddInvestmentDialog({required this.accounts});
+
+  final List<Map<String, dynamic>> accounts;
+
+  @override
+  State<_AddInvestmentDialog> createState() => _AddInvestmentDialogState();
+}
+
+class _AddInvestmentDialogState extends State<_AddInvestmentDialog> {
+  final _name = TextEditingController();
+  final _institution = TextEditingController();
+  final _invested = TextEditingController();
+  final _value = TextEditingController();
+  final _notes = TextEditingController();
+  String _type = 'mutual_funds';
+  late DateTime _since;
+  late DateTime _valueDate;
+  String _currency = 'INR';
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _valueDate = forecastDate(DateTime.now());
+    _since = DateTime(_valueDate.year - 1, _valueDate.month, _valueDate.day);
+    if (widget.accounts.isNotEmpty) {
+      _currency =
+          widget.accounts.first['currency_code']?.toString() ?? 'INR';
+    }
+  }
+
+  @override
+  void dispose() {
+    for (final c in [_name, _institution, _invested, _value, _notes]) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  void _save() {
+    final name = _name.text.trim();
+    final investedText = _invested.text.trim();
+    final invested = investedText.isEmpty ? 0 : parseMinorUnits(investedText);
+    final valueText = _value.text.trim();
+    final value = valueText.isEmpty ? null : parseMinorUnits(valueText);
+    String? fail;
+    if (name.isEmpty) {
+      fail = 'Give it a name, like "Nifty index fund".';
+    } else if (invested == null) {
+      fail = 'Enter the amount you have put in as a number.';
+    } else if (valueText.isNotEmpty && value == null) {
+      fail = 'Enter the current value as a number.';
+    } else if (invested == 0 && value == null) {
+      fail = 'Enter what you have put in so far, or its current value.';
+    }
+    if (fail != null) {
+      setState(() => _error = fail);
+      return;
+    }
+    Navigator.of(context).pop(_NewInvestmentInput(
+      name: name,
+      assetType: _type,
+      currency: _currency,
+      investedMinor: invested!,
+      since: _since,
+      institution:
+          _institution.text.trim().isEmpty ? null : _institution.text.trim(),
+      notes: _notes.text.trim().isEmpty ? null : _notes.text.trim(),
+      valueMinor: value,
+      valueDate: _valueDate,
+    ));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final currencies = <String>{
+      for (final a in widget.accounts) a['currency_code']?.toString() ?? 'INR',
+      'INR',
+    }.toList()
+      ..sort();
+
+    return AlertDialog(
+      title: const Text('Add investment'),
+      content: SizedBox(
+        width: 440,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _textField(_name, 'Name', maxLength: 80),
+              const SizedBox(height: 4),
+              _dropdown<String>(
+                label: 'Type',
+                value: _type,
+                items: [
+                  for (final t in assetTypes)
+                    DropdownMenuItem(value: t, child: Text(assetTypeLabel(t))),
+                ],
+                onChanged: (value) => setState(() => _type = value ?? _type),
+              ),
+              const SizedBox(height: 12),
+              _textField(_institution, 'Broker, bank or fund house (optional)',
+                  maxLength: 100),
+              const SizedBox(height: 4),
+              if (currencies.length > 1)
+                _dropdown<String>(
+                  label: 'Currency',
+                  value: _currency,
+                  items: [
+                    for (final c in currencies)
+                      DropdownMenuItem(value: c, child: Text(c)),
+                  ],
+                  onChanged: (value) =>
+                      setState(() => _currency = value ?? _currency),
+                ),
+              if (currencies.length > 1) const SizedBox(height: 12),
+              _textField(
+                _invested,
+                'Put in so far',
+                number: true,
+                helper:
+                    'Total you have invested till now. Later money you move in or out is added on its own.',
+              ),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                onPressed: () async {
+                  final picked = await _pickDate(context, _since);
+                  if (picked != null) setState(() => _since = picked);
+                },
+                icon: const Icon(Icons.event_outlined, size: 18),
+                label: Text('First invested around: ${_date(_since)}'),
+              ),
+              const SizedBox(height: 12),
+              _textField(_value, 'Worth today', number: true,
+                  helper: 'From your app or statement. You can update it later.'),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                onPressed: () async {
+                  final picked = await _pickDate(context, _valueDate);
+                  if (picked != null) setState(() => _valueDate = picked);
+                },
+                icon: const Icon(Icons.event_available_outlined, size: 18),
+                label: Text('Value as of: ${_date(_valueDate)}'),
+              ),
+              const SizedBox(height: 12),
+              _textField(_notes, 'Notes (optional)', maxLength: 500),
+              if (_error != null) ...[
+                const SizedBox(height: 8),
+                Text(_error!, style: const TextStyle(color: _badColor)),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(onPressed: _save, child: const Text('Add')),
+      ],
+    );
+  }
+}
+
+// ===========================================================================
+// Update the value
+// ===========================================================================
+
+class _ValueInput {
+  const _ValueInput(this.valueMinor, this.date);
+
+  final int valueMinor;
+  final DateTime date;
+}
+
+class _ValueDialog extends StatefulWidget {
+  const _ValueDialog({required this.holding});
+
+  final _Holding holding;
+
+  @override
+  State<_ValueDialog> createState() => _ValueDialogState();
+}
+
+class _ValueDialogState extends State<_ValueDialog> {
+  final _value = TextEditingController();
+  late DateTime _when;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _when = forecastDate(DateTime.now());
+    final latest = widget.holding.latest;
+    if (latest != null) _value.text = minorToInputText(latest.valueMinor);
+  }
+
+  @override
+  void dispose() {
+    _value.dispose();
+    super.dispose();
+  }
+
+  void _save() {
+    final value = parseMinorUnits(_value.text.trim());
+    if (value == null) {
+      setState(() => _error = 'Enter the value as a number.');
+      return;
+    }
+    Navigator.of(context).pop(_ValueInput(value, _when));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final h = widget.holding;
+    return AlertDialog(
+      title: Text('Update ${h.name}'),
+      content: SizedBox(
+        width: 400,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'What is it worth right now? Use the figure from your app or '
+                'statement.',
+                style: TextStyle(color: Colors.grey.shade700, fontSize: 13),
+              ),
+              const SizedBox(height: 12),
+              _textField(_value, 'Worth', number: true),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                onPressed: () async {
+                  final picked = await _pickDate(context, _when);
+                  if (picked != null) setState(() => _when = picked);
+                },
+                icon: const Icon(Icons.event_outlined, size: 18),
+                label: Text('As of: ${_date(_when)}'),
+              ),
+              if (_error != null) ...[
+                const SizedBox(height: 8),
+                Text(_error!, style: const TextStyle(color: _badColor)),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(onPressed: _save, child: const Text('Save')),
+      ],
+    );
+  }
+}
+
+// ===========================================================================
+// Put money in or take it out
+// ===========================================================================
+
+class _MoveInput {
+  const _MoveInput(this.accountId, this.amountMinor, this.date);
+
+  final String accountId;
+  final int amountMinor;
+  final DateTime date;
+}
+
+class _MoveMoneyDialog extends StatefulWidget {
+  const _MoveMoneyDialog({
+    required this.holding,
+    required this.moneyIn,
+    required this.accounts,
+  });
+
+  final _Holding holding;
+  final bool moneyIn;
+  final List<Map<String, dynamic>> accounts;
+
+  @override
+  State<_MoveMoneyDialog> createState() => _MoveMoneyDialogState();
+}
+
+class _MoveMoneyDialogState extends State<_MoveMoneyDialog> {
+  final _amount = TextEditingController();
+  String? _accountId;
+  late DateTime _when;
+  String? _error;
+
+  List<Map<String, dynamic>> get _eligible => [
+        for (final account in widget.accounts)
+          if (_holdingTypes.contains(account['account_type']) &&
+              account['currency_code'] == widget.holding.currency)
+            account,
+      ];
+
+  @override
+  void initState() {
+    super.initState();
+    _when = forecastDate(DateTime.now());
+    final eligible = _eligible;
+    _accountId = eligible.isEmpty ? null : eligible.first['id'].toString();
+  }
+
+  @override
+  void dispose() {
+    _amount.dispose();
+    super.dispose();
+  }
+
+  void _save() {
+    final amount = parseMinorUnits(_amount.text.trim());
+    String? fail;
+    if (amount == null || amount <= 0) {
+      fail = 'Enter the amount.';
+    } else if (_accountId == null) {
+      fail = 'Choose an account.';
+    }
+    if (fail != null) {
+      setState(() => _error = fail);
+      return;
+    }
+    Navigator.of(context).pop(_MoveInput(_accountId!, amount!, _when));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final h = widget.holding;
+    final eligible = _eligible;
+    return AlertDialog(
+      title: Text(widget.moneyIn ? 'Invest in ${h.name}' : 'Withdraw from ${h.name}'),
+      content: SizedBox(
+        width: 400,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _textField(_amount, 'Amount', number: true),
+              const SizedBox(height: 12),
+              if (eligible.isEmpty)
+                const Text('You need a bank, cash or wallet account first.',
+                    style: TextStyle(color: _badColor))
+              else
+                _dropdown<String?>(
+                  label: widget.moneyIn ? 'Paid from' : 'Received in',
+                  value: _accountId,
+                  items: [
+                    for (final a in eligible)
+                      DropdownMenuItem(
+                        value: a['id'].toString(),
+                        child: Text(a['name']?.toString() ?? 'Account'),
+                      ),
+                  ],
+                  onChanged: (value) => setState(() => _accountId = value),
+                ),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                onPressed: () async {
+                  final picked = await _pickDate(context, _when);
+                  if (picked != null) setState(() => _when = picked);
+                },
+                icon: const Icon(Icons.event_outlined, size: 18),
+                label: Text('Date: ${_date(_when)}'),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                widget.moneyIn
+                    ? 'This moves the money out of the account above, so its balance goes down.'
+                    : 'This adds the money to the account above, so its balance goes up.',
+                style: TextStyle(color: Colors.grey.shade700, fontSize: 12),
+              ),
+              if (_error != null) ...[
+                const SizedBox(height: 8),
+                Text(_error!, style: const TextStyle(color: _badColor)),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(onPressed: _save, child: const Text('Save')),
+      ],
+    );
+  }
+}
+
+// ===========================================================================
+// Edit
+// ===========================================================================
+
+class _EditInput {
+  const _EditInput(this.assetType, this.institution, this.notes);
+
+  final String assetType;
+  final String? institution;
+  final String? notes;
+}
+
+class _EditDialog extends StatefulWidget {
+  const _EditDialog({required this.holding});
+
+  final _Holding holding;
+
+  @override
+  State<_EditDialog> createState() => _EditDialogState();
+}
+
+class _EditDialogState extends State<_EditDialog> {
+  late String _type;
+  late final TextEditingController _institution;
+  late final TextEditingController _notes;
+
+  @override
+  void initState() {
+    super.initState();
+    _type = widget.holding.assetType;
+    if (!assetTypes.contains(_type)) _type = 'other';
+    _institution =
+        TextEditingController(text: widget.holding.institution ?? '');
+    _notes = TextEditingController(text: widget.holding.notes ?? '');
+  }
+
+  @override
+  void dispose() {
+    _institution.dispose();
+    _notes.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text('Edit ${widget.holding.name}'),
+      content: SizedBox(
+        width: 400,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _dropdown<String>(
+                label: 'Type',
+                value: _type,
+                items: [
+                  for (final t in assetTypes)
+                    DropdownMenuItem(value: t, child: Text(assetTypeLabel(t))),
+                ],
+                onChanged: (value) => setState(() => _type = value ?? _type),
+              ),
+              const SizedBox(height: 12),
+              _textField(_institution, 'Broker, bank or fund house',
+                  maxLength: 100),
+              const SizedBox(height: 4),
+              _textField(_notes, 'Notes', maxLength: 500),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(_EditInput(
+            _type,
+            _institution.text.trim().isEmpty ? null : _institution.text.trim(),
+            _notes.text.trim().isEmpty ? null : _notes.text.trim(),
+          )),
+          child: const Text('Save'),
+        ),
+      ],
+    );
+  }
+}
+
+// ===========================================================================
+// Details
+// ===========================================================================
+
+enum _DetailAction {
+  update,
+  invest,
+  withdraw,
+  edit,
+  close,
+  reopen,
+  deleteValue,
+}
+
+class _DetailsOutcome {
+  const _DetailsOutcome(this.action, [this.date]);
+
+  final _DetailAction action;
+  final DateTime? date;
+}
+
+class _DetailsDialog extends StatelessWidget {
+  const _DetailsDialog({required this.holding, required this.canEdit});
+
+  final _Holding holding;
+  final bool canEdit;
+
+  Widget _fact(String label, String value, {Color? color}) {
+    return SizedBox(
+      width: 150,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label,
+              style: TextStyle(color: Colors.grey.shade700, fontSize: 12)),
+          const SizedBox(height: 2),
+          Text(value,
+              style: TextStyle(fontWeight: FontWeight.w700, color: color)),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final h = holding;
+    final s = h.stats;
+    final gain = s.gainMinor;
+
+    return AlertDialog(
+      title: Text(h.name),
+      content: SizedBox(
+        width: 520,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                [
+                  assetTypeLabel(h.assetType),
+                  if (h.institution != null) h.institution!,
+                ].join(' · '),
+                style: TextStyle(color: Colors.grey.shade700, fontSize: 13),
+              ),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 12,
+                runSpacing: 12,
+                children: [
+                  _fact('Worth now', _money(s.currentMinor, h.currency)),
+                  _fact('Put in', _money(s.investedMinor, h.currency)),
+                  _fact('Taken out', _money(s.withdrawnMinor, h.currency)),
+                  if (gain != null)
+                    _fact('Gain or loss', _signedMoney(gain, h.currency),
+                        color: _gainColor(gain)),
+                  if (s.returnFraction != null)
+                    _fact('Total return', percentLabel(s.returnFraction!),
+                        color: _gainColor(gain)),
+                  _fact('Yearly return (XIRR)',
+                      s.xirr == null ? '-' : percentLabel(s.xirr!),
+                      color: s.xirr == null
+                          ? null
+                          : _gainColor((s.xirr! * 1000).round())),
+                ],
+              ),
+              if (s.xirr == null && s.hasValue) ...[
+                const SizedBox(height: 8),
+                Text(
+                  'Yearly return needs money put in at least a month before the value date.',
+                  style: TextStyle(color: Colors.grey.shade700, fontSize: 12),
+                ),
+              ],
+              if (s.newerFlowsCount > 0) ...[
+                const SizedBox(height: 12),
+                Text(
+                  '${s.newerFlowsCount} money '
+                  '${s.newerFlowsCount == 1 ? 'move' : 'moves'} since the '
+                  'last value (net ${_signedMoney(s.newerNetMinor, h.currency)}). '
+                  'Update the value to include '
+                  '${s.newerFlowsCount == 1 ? 'it' : 'them'} in the returns.',
+                  style: const TextStyle(color: _badColor, fontSize: 13),
+                ),
+              ],
+              if (h.notes != null) ...[
+                const SizedBox(height: 12),
+                Text(h.notes!,
+                    style: TextStyle(color: Colors.grey.shade800, fontSize: 13)),
+              ],
+              const SizedBox(height: 16),
+              const Text('Value history',
+                  style: TextStyle(fontWeight: FontWeight.w700)),
+              const SizedBox(height: 4),
+              if (h.history.isEmpty)
+                Text('No values yet.',
+                    style: TextStyle(color: Colors.grey.shade700, fontSize: 13))
+              else
+                for (final v in h.history.take(12))
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 2),
+                    child: Row(
+                      children: [
+                        Expanded(child: Text(_date(v.date))),
+                        Text(_money(v.valueMinor, h.currency),
+                            style:
+                                const TextStyle(fontWeight: FontWeight.w600)),
+                        if (canEdit)
+                          IconButton(
+                            tooltip: 'Remove this value',
+                            visualDensity: VisualDensity.compact,
+                            icon: const Icon(Icons.delete_outline, size: 18),
+                            onPressed: () => Navigator.of(context).pop(
+                                _DetailsOutcome(
+                                    _DetailAction.deleteValue, v.date)),
+                          ),
+                      ],
+                    ),
+                  ),
+              const SizedBox(height: 12),
+              Text(
+                'To invest every month (a SIP), add a monthly transfer from '
+                'your bank to "${h.name}" under Recurring. It is counted '
+                'automatically.',
+                style: TextStyle(color: Colors.grey.shade700, fontSize: 12),
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Close'),
+        ),
+        if (canEdit) ...[
+          if (h.isClosed)
+            TextButton(
+              onPressed: () => Navigator.of(context)
+                  .pop(const _DetailsOutcome(_DetailAction.reopen)),
+              child: const Text('Reopen'),
+            )
+          else
+            TextButton(
+              onPressed: () => Navigator.of(context)
+                  .pop(const _DetailsOutcome(_DetailAction.close)),
+              child: const Text('Mark closed'),
+            ),
+          TextButton(
+            onPressed: () => Navigator.of(context)
+                .pop(const _DetailsOutcome(_DetailAction.edit)),
+            child: const Text('Edit'),
+          ),
+          if (!h.isClosed)
+            FilledButton(
+              onPressed: () => Navigator.of(context)
+                  .pop(const _DetailsOutcome(_DetailAction.update)),
+              child: const Text('Update value'),
+            ),
+        ],
+      ],
+    );
+  }
+}
