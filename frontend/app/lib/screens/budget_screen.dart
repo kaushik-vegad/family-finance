@@ -1,4 +1,6 @@
+import '../models/money_format.dart';
 import 'package:intl/intl.dart';
+import '../theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -39,10 +41,10 @@ class BudgetScreen extends StatefulWidget {
 class _BudgetScreenState extends State<BudgetScreen> {
   final SupabaseClient _client = Supabase.instance.client;
 
-  static const _primaryColor = Color(0xFF246BFD);
-  static const _incomeColor = Color(0xFF159C67);
+  static const _primaryColor = AppColors.violet;
+  static const _incomeColor = AppColors.positive;
   static const _warningColor = Color(0xFFE0A12B);
-  static const _expenseColor = Color(0xFFE16A48);
+  static const _expenseColor = AppColors.pinkText;
 
   late DateTime _month;
   late String _currency;
@@ -497,7 +499,7 @@ class _BudgetScreenState extends State<BudgetScreen> {
   String _money(int minor) {
     final value = minor / 100;
     try {
-      return NumberFormat.currency(name: _currency, decimalDigits: 2)
+      return moneyFormat(_currency, decimalDigits: 2)
           .format(value);
     } catch (_) {
       return '$_currency ${value.toStringAsFixed(2)}';

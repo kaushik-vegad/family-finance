@@ -1,3 +1,4 @@
+import '../theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 
 class SetupScreen extends StatelessWidget {
@@ -18,7 +19,7 @@ class SetupScreen extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Icon(Icons.account_balance_wallet_rounded, size: 44, color: Color(0xFF246BFD)),
+                    const Icon(Icons.account_balance_wallet_rounded, size: 44, color: AppColors.violet),
                     const SizedBox(height: 18),
                     Text('Family Finance', style: Theme.of(context).textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.bold)),
                     const SizedBox(height: 8),

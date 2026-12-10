@@ -1,3 +1,4 @@
+import '../theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 
 enum FinanceSection {
@@ -224,7 +225,7 @@ class FinanceSidebar extends StatelessWidget {
                         compact ? 4 : 12,
                         8,
                       ),
-                      child: const Divider(height: 1, color: Color(0xFFE9EDF4)),
+                      child: const Divider(height: 1, color: AppColors.outline),
                     ),
                   _NavigationItem(
                     section: _sections[index],

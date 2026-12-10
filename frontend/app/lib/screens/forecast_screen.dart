@@ -1,4 +1,6 @@
+import '../models/money_format.dart';
 import 'package:intl/intl.dart';
+import '../theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../models/cash_forecast.dart';
@@ -10,9 +12,9 @@ import '../services/loan_service.dart';
 import '../services/recurring_transaction_service.dart';
 
 const _spendableTypes = {'bank', 'cash', 'wallet'};
-const _goodColor = Color(0xFF159C67);
-const _badColor = Color(0xFFD64545);
-const _lineColor = Color(0xFF246BFD);
+const _goodColor = AppColors.positive;
+const _badColor = AppColors.negative;
+const _lineColor = AppColors.violet;
 
 String _date(DateTime value) => DateFormat('d MMM').format(value);
 String _dateLong(DateTime value) => DateFormat('EEE, d MMM yyyy').format(value);
@@ -136,7 +138,7 @@ class _ForecastScreenState extends State<ForecastScreen> {
     final value = minor.abs() / 100;
     String text;
     try {
-      text = NumberFormat.currency(name: currency, decimalDigits: 2)
+      text = moneyFormat(currency, decimalDigits: 2)
           .format(value);
     } catch (_) {
       text = '$currency ${value.toStringAsFixed(2)}';

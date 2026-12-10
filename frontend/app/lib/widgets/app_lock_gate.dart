@@ -1,4 +1,5 @@
 import 'package:flutter/services.dart';
+import '../theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -154,7 +155,7 @@ class _LockScreenState extends State<LockScreen> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 const Icon(Icons.lock_outline,
-                    size: 44, color: Color(0xFF246BFD)),
+                    size: 44, color: AppColors.violet),
                 const SizedBox(height: 12),
                 const Text('Family Finance is locked',
                     style:
@@ -184,7 +185,7 @@ class _LockScreenState extends State<LockScreen> {
                   Text(_message!,
                       textAlign: TextAlign.center,
                       style: const TextStyle(
-                          color: Color(0xFFD64545), fontSize: 13)),
+                          color: AppColors.negative, fontSize: 13)),
                 ],
                 const SizedBox(height: 16),
                 SizedBox(

@@ -1,4 +1,5 @@
 import 'package:flutter/services.dart';
+import '../theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../models/app_lock.dart';
@@ -108,7 +109,7 @@ class _AppLockSettingsCardState extends State<AppLockSettingsCard> {
           children: [
             const Row(
               children: [
-                Icon(Icons.lock_outline, color: Color(0xFF246BFD), size: 22),
+                Icon(Icons.lock_outline, color: AppColors.violet, size: 22),
                 SizedBox(width: 10),
                 Expanded(
                   child: Text('App lock',
@@ -262,7 +263,7 @@ class _PinDialogState extends State<_PinDialog> {
               const SizedBox(height: 10),
               Text(_error!,
                   style: const TextStyle(
-                      color: Color(0xFFD64545), fontSize: 13)),
+                      color: AppColors.negative, fontSize: 13)),
             ],
           ],
         ),

@@ -1,4 +1,5 @@
 import 'package:intl/intl.dart';
+import '../theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../models/credit_card_statement.dart' show minorToInputText;
@@ -118,14 +119,14 @@ class _TransactionDialogState extends State<TransactionDialog> {
                     width: double.infinity,
                     padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
-                      color: const Color(0xFF246BFD).withValues(alpha: 0.08),
+                      color: AppColors.violet.withValues(alpha: 0.08),
                       borderRadius: BorderRadius.circular(10),
                     ),
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         const Icon(Icons.document_scanner_outlined,
-                            size: 20, color: Color(0xFF246BFD)),
+                            size: 20, color: AppColors.violet),
                         const SizedBox(width: 10),
                         Expanded(child: Text(widget.prefill!.notice)),
                       ],

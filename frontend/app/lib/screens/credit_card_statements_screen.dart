@@ -1,4 +1,6 @@
+import '../models/money_format.dart';
 import 'package:intl/intl.dart';
+import '../theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../models/credit_card_math.dart';
@@ -9,7 +11,7 @@ import '../services/credit_card_statement_service.dart';
 String _formatMoney(int minor, String currency) {
   final value = minor / 100;
   try {
-    return NumberFormat.currency(name: currency, decimalDigits: 2)
+    return moneyFormat(currency, decimalDigits: 2)
         .format(value);
   } catch (_) {
     return '$currency ${value.toStringAsFixed(2)}';
@@ -26,13 +28,13 @@ int _openingBalanceOf(Map<String, dynamic> account) {
 Color _statusColor(StatementStatus status) {
   switch (status) {
     case StatementStatus.paid:
-      return const Color(0xFF159C67);
+      return AppColors.positive;
     case StatementStatus.overdue:
       return Colors.red.shade700;
     case StatementStatus.partiallyPaid:
       return Colors.orange.shade800;
     case StatementStatus.unpaid:
-      return const Color(0xFF3F5E8C);
+      return AppColors.skyText;
   }
 }
 
@@ -696,10 +698,10 @@ class _CreditCardStatementsScreenState
                 child: LinearProgressIndicator(
                   value: utilization > 1 ? 1 : utilization,
                   minHeight: 8,
-                  backgroundColor: const Color(0xFFE9EDF3),
+                  backgroundColor: AppColors.outline,
                   color: utilization > 1
                       ? Colors.red.shade700
-                      : const Color(0xFF3F5E8C),
+                      : AppColors.skyText,
                 ),
               ),
               const SizedBox(height: 4),
@@ -1003,7 +1005,7 @@ class _CreditCardStatementsScreenState
                   fontSize: 11,
                   fontWeight: FontWeight.w700,
                   color: statement.minimumPaid
-                      ? const Color(0xFF159C67)
+                      ? AppColors.positive
                       : Colors.grey.shade600,
                 ),
               ),
@@ -1035,7 +1037,7 @@ class _CreditCardStatementsScreenState
               child: LinearProgressIndicator(
                 value: statement.paidFraction,
                 minHeight: 8,
-                backgroundColor: const Color(0xFFE9EDF3),
+                backgroundColor: AppColors.outline,
                 color: _statusColor(statement.status),
               ),
             ),
@@ -1178,7 +1180,7 @@ class _CreditCardStatementsScreenState
       if (entry.description != null && entry.description!.isNotEmpty)
         entry.description!,
     ].join(' · ');
-    final color = isCharge ? Colors.red.shade400 : const Color(0xFF159C67);
+    final color = isCharge ? Colors.red.shade400 : AppColors.positive;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 6),
       child: Row(

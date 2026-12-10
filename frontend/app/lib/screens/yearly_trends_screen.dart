@@ -1,6 +1,8 @@
+import '../models/money_format.dart';
 import 'dart:math' as math;
 
 import 'package:intl/intl.dart';
+import '../theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -28,9 +30,9 @@ class YearlyTrendsScreen extends StatefulWidget {
 }
 
 class _YearlyTrendsScreenState extends State<YearlyTrendsScreen> {
-  static const _incomeColor = Color(0xFF159C67);
-  static const _expenseColor = Color(0xFFE16A48);
-  static const _primaryColor = Color(0xFF246BFD);
+  static const _incomeColor = AppColors.positive;
+  static const _expenseColor = AppColors.pinkText;
+  static const _primaryColor = AppColors.violet;
 
   final SupabaseClient _client = Supabase.instance.client;
 
@@ -245,7 +247,7 @@ class _YearlyTrendsScreenState extends State<YearlyTrendsScreen> {
   String _money(int minor) {
     final amount = minor / 100;
     try {
-      return NumberFormat.currency(name: _currency, decimalDigits: 2)
+      return moneyFormat(_currency, decimalDigits: 2)
           .format(amount);
     } catch (_) {
       return '$_currency ${amount.toStringAsFixed(2)}';
@@ -599,7 +601,7 @@ class _YearlyTrendsScreenState extends State<YearlyTrendsScreen> {
       child: Container(
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
-          border: Border.all(color: const Color(0xFFE8ECF3)),
+          border: Border.all(color: AppColors.outline),
           borderRadius: BorderRadius.circular(14),
         ),
         child: Column(
@@ -751,7 +753,7 @@ class _YearlyTrendsScreenState extends State<YearlyTrendsScreen> {
                   ),
                   const SizedBox(height: 9),
                   if (item != months.last)
-                    const Divider(height: 1, color: Color(0xFFE8ECF3)),
+                    const Divider(height: 1, color: AppColors.outline),
                 ],
               ),
             );
