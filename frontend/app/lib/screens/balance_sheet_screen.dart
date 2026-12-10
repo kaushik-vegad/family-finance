@@ -25,7 +25,6 @@ class BalanceSheetScreen extends StatefulWidget {
 }
 
 class _BalanceSheetScreenState extends State<BalanceSheetScreen> {
-  static const _primaryColor = Color(0xFF246BFD);
   static const _assetColor = Color(0xFF159C67);
   static const _liabilityColor = Color(0xFFE16A48);
   static const _netWorthColor = Color(0xFF159C67);
