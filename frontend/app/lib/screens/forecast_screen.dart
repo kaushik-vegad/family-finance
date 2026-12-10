@@ -49,6 +49,7 @@ class _ForecastScreenState extends State<ForecastScreen> {
 
   String? _currency;
   int _horizon = 60;
+  int? _picked; // index of the day the user hovers or taps on the chart
   String _until = 'month';
   bool _includeIncome = true;
 
@@ -478,24 +479,57 @@ class _ForecastScreenState extends State<ForecastScreen> {
                     child: ChoiceChip(
                       label: Text('${days}d'),
                       selected: _horizon == days,
-                      onSelected: (_) => setState(() => _horizon = days),
+                      onSelected: (_) => setState(() {
+                        _horizon = days;
+                        _picked = null;
+                      }),
                     ),
                   ),
               ],
             ),
             const SizedBox(height: 12),
+            _readout(shown, lowest),
+            const SizedBox(height: 10),
             SizedBox(
-              height: 200,
+              height: 220,
               width: double.infinity,
-              child: CustomPaint(
-                painter: _BalanceChartPainter(
-                  balances: [for (final d in shown) d.balanceMinor],
-                  lowestIndex: shown.indexOf(lowest),
-                ),
-              ),
+              child: LayoutBuilder(builder: (context, c) {
+                void pick(Offset p) {
+                  const gutter = _BalanceChartPainter.gutter;
+                  final w = c.maxWidth - gutter;
+                  if (w <= 0 || shown.length < 2) return;
+                  final i = (((p.dx - gutter) / w) * (shown.length - 1))
+                      .round()
+                      .clamp(0, shown.length - 1);
+                  if (i != _picked) setState(() => _picked = i);
+                }
+
+                return MouseRegion(
+                  onHover: (e) => pick(e.localPosition),
+                  onExit: (_) => setState(() => _picked = null),
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTapDown: (d) => pick(d.localPosition),
+                    onHorizontalDragUpdate: (d) => pick(d.localPosition),
+                    child: CustomPaint(
+                      painter: _BalanceChartPainter(
+                        balances: [for (final d in shown) d.balanceMinor],
+                        changed: [
+                          for (final d in shown) d.changeMinor != 0,
+                        ],
+                        lowestIndex: shown.indexOf(lowest),
+                        pickedIndex: _picked,
+                        label: _compact,
+                      ),
+                    ),
+                  ),
+                );
+              }),
             ),
             const SizedBox(height: 8),
-            Row(
+            Padding(
+              padding: const EdgeInsets.only(left: _BalanceChartPainter.gutter),
+              child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Text(_date(shown.first.date),
@@ -503,6 +537,7 @@ class _ForecastScreenState extends State<ForecastScreen> {
                 Text(_date(shown.last.date),
                     style: TextStyle(color: AppColors.inkSoft, fontSize: 12)),
               ],
+            ),
             ),
             const SizedBox(height: 8),
             Text(
@@ -517,6 +552,61 @@ class _ForecastScreenState extends State<ForecastScreen> {
           ],
         ),
       ),
+    );
+  }
+
+  /// Short amount for the chart axis, e.g. 5.4 L or 1.2 Cr.
+  String _compact(int minor) {
+    final v = minor.abs() / 100;
+    final sign = minor < 0 ? '-' : '';
+    final code = _currency ?? 'INR';
+    final sym = currencySymbol(code);
+    String n(double x) {
+      final t = x.toStringAsFixed(x >= 100 ? 0 : (x >= 10 ? 1 : 2));
+      return t.contains('.') ? t.replaceAll(RegExp(r'0+$'), '').replaceAll(RegExp(r'\.$'), '') : t;
+    }
+    if (code == 'INR') {
+      if (v >= 10000000) return '$sign$sym${n(v / 10000000)} Cr';
+      if (v >= 100000) return '$sign$sym${n(v / 100000)} L';
+    } else {
+      if (v >= 1000000) return '$sign$sym${n(v / 1000000)}M';
+    }
+    if (v >= 1000) return '$sign$sym${n(v / 1000)}K';
+    return '$sign$sym${v.round()}';
+  }
+
+  /// Plain-words line above the chart: the day under the pointer, or a hint.
+  Widget _readout(List<ForecastDay> shown, ForecastDay lowest) {
+    final i = _picked;
+    if (i == null || i >= shown.length) {
+      return const Text(
+        'Hover or tap the chart to see your balance on any day. '
+        'Each dot is a day with money in or out.',
+        style: TextStyle(color: AppColors.inkSoft, fontSize: 12.5),
+      );
+    }
+    final d = shown[i];
+    final change = d.changeMinor;
+    return Wrap(
+      spacing: 14,
+      runSpacing: 4,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        Text(_dateLong(d.date),
+            style: const TextStyle(
+                fontWeight: FontWeight.w700, color: AppColors.ink)),
+        Text('Balance ${_money(d.balanceMinor)}',
+            style: TextStyle(
+                fontWeight: FontWeight.w700,
+                color: d.balanceMinor < 0 ? _badColor : _lineColor)),
+        if (change != 0)
+          Text(
+            '${change > 0 ? 'In' : 'Out'} ${_money(change.abs())}',
+            style: TextStyle(
+                fontWeight: FontWeight.w600,
+                color: change > 0 ? _goodColor : _badColor),
+          ),
+      ],
     );
   }
 
@@ -659,14 +749,37 @@ class _ForecastScreenState extends State<ForecastScreen> {
 }
 
 class _BalanceChartPainter extends CustomPainter {
-  _BalanceChartPainter({required this.balances, required this.lowestIndex});
+  _BalanceChartPainter({
+    required this.balances,
+    required this.changed,
+    required this.lowestIndex,
+    required this.pickedIndex,
+    required this.label,
+  });
+
+  /// Space on the left for the amount labels.
+  static const double gutter = 58;
 
   final List<int> balances;
+  final List<bool> changed;
   final int lowestIndex;
+  final int? pickedIndex;
+  final String Function(int minor) label;
+
+  void _text(Canvas canvas, String text, Offset at,
+      {Color color = AppColors.inkSoft, bool rightAlign = true}) {
+    final tp = TextPainter(
+      text: TextSpan(text: text, style: TextStyle(color: color, fontSize: 11)),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    tp.paint(canvas, Offset(rightAlign ? at.dx - tp.width : at.dx, at.dy - tp.height / 2));
+  }
 
   @override
   void paint(Canvas canvas, Size size) {
-    if (balances.length < 2 || size.width <= 0 || size.height <= 0) return;
+    if (balances.length < 2 || size.width <= gutter || size.height <= 0) {
+      return;
+    }
 
     var minValue = balances.first;
     var maxValue = balances.first;
@@ -674,9 +787,8 @@ class _BalanceChartPainter extends CustomPainter {
       if (value < minValue) minValue = value;
       if (value > maxValue) maxValue = value;
     }
-    // Zoom to the data so small moves are visible, with some headroom.
     if (maxValue == minValue) {
-      final bump = maxValue.abs() ~/ 10 + 1;
+      final bump = maxValue.abs() ~/ 10 + 100;
       maxValue += bump;
       minValue -= bump;
     } else {
@@ -686,24 +798,30 @@ class _BalanceChartPainter extends CustomPainter {
     }
     final span = (maxValue - minValue).toDouble();
     const pad = 12.0;
-    final width = size.width;
+    final width = size.width - gutter;
     final height = size.height - pad * 2;
 
-    double x(int i) => width * i / (balances.length - 1);
+    double x(int i) => gutter + width * i / (balances.length - 1);
     double y(int value) => pad + height * (1 - (value - minValue) / span);
 
+    // Grid lines with the amount at each.
     final grid = Paint()
       ..color = const Color(0xFFE6E5F6)
       ..strokeWidth = 1;
     for (var g = 0; g < 4; g++) {
       final gy = pad + height * g / 3;
-      canvas.drawLine(Offset(0, gy), Offset(width, gy), grid);
+      canvas.drawLine(Offset(gutter, gy), Offset(size.width, gy), grid);
+      final value = (maxValue - span * g / 3).round();
+      _text(canvas, label(value), Offset(gutter - 8, gy));
     }
     if (minValue < 0 && maxValue > 0) {
-      final zeroPaint = Paint()
-        ..color = _badColor.withValues(alpha: 0.5)
-        ..strokeWidth = 1.2;
-      canvas.drawLine(Offset(0, y(0)), Offset(width, y(0)), zeroPaint);
+      canvas.drawLine(
+        Offset(gutter, y(0)),
+        Offset(size.width, y(0)),
+        Paint()
+          ..color = _badColor.withValues(alpha: 0.5)
+          ..strokeWidth = 1.2,
+      );
     }
 
     final path = Path()..moveTo(x(0), y(balances[0]));
@@ -714,8 +832,8 @@ class _BalanceChartPainter extends CustomPainter {
     }
 
     final area = Path.from(path)
-      ..lineTo(width, size.height - pad)
-      ..lineTo(0, size.height - pad)
+      ..lineTo(size.width, size.height - pad)
+      ..lineTo(gutter, size.height - pad)
       ..close();
     canvas.drawPath(
       area,
@@ -727,32 +845,56 @@ class _BalanceChartPainter extends CustomPainter {
             _lineColor.withValues(alpha: 0.22),
             _lineColor.withValues(alpha: 0.02),
           ],
-        ).createShader(Rect.fromLTWH(0, 0, width, size.height)),
+        ).createShader(Rect.fromLTWH(gutter, 0, width, size.height)),
     );
 
-    final line = Paint()
-      ..color = _lineColor
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.5
-      ..strokeJoin = StrokeJoin.round;
-    canvas.drawPath(path, line);
-
-    final marker = Paint()
-      ..color = balances[lowestIndex] < 0 ? _badColor : _lineColor;
-    canvas.drawCircle(
-      Offset(x(lowestIndex), y(balances[lowestIndex])),
-      7,
-      Paint()..color = Colors.white,
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = _lineColor
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.5
+        ..strokeJoin = StrokeJoin.round,
     );
+
+    // A dot on every day money moves.
+    for (var i = 0; i < balances.length; i++) {
+      if (i < changed.length && changed[i]) {
+        final at = Offset(x(i), y(balances[i]));
+        canvas.drawCircle(at, 4.5, Paint()..color = Colors.white);
+        canvas.drawCircle(at, 3, Paint()..color = _lineColor);
+      }
+    }
+
+    // The lowest point.
+    final low = Offset(x(lowestIndex), y(balances[lowestIndex]));
+    canvas.drawCircle(low, 7, Paint()..color = Colors.white);
     canvas.drawCircle(
-      Offset(x(lowestIndex), y(balances[lowestIndex])),
+      low,
       5,
-      marker,
+      Paint()..color = balances[lowestIndex] < 0 ? _badColor : _lineColor,
     );
+
+    // Pointer guide.
+    final p = pickedIndex;
+    if (p != null && p >= 0 && p < balances.length) {
+      final at = Offset(x(p), y(balances[p]));
+      canvas.drawLine(
+        Offset(at.dx, pad),
+        Offset(at.dx, size.height - pad),
+        Paint()
+          ..color = _lineColor.withValues(alpha: 0.35)
+          ..strokeWidth = 1,
+      );
+      canvas.drawCircle(at, 7, Paint()..color = Colors.white);
+      canvas.drawCircle(at, 5, Paint()..color = _lineColor);
+    }
   }
 
   @override
-  bool shouldRepaint(covariant _BalanceChartPainter oldDelegate) =>
-      oldDelegate.balances != balances ||
-      oldDelegate.lowestIndex != lowestIndex;
+  bool shouldRepaint(covariant _BalanceChartPainter old) =>
+      old.balances != balances ||
+      old.changed != changed ||
+      old.lowestIndex != lowestIndex ||
+      old.pickedIndex != pickedIndex;
 }
