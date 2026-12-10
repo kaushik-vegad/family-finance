@@ -5,6 +5,7 @@ import 'screens/dashboard_screen.dart';
 import 'screens/household_setup_screen.dart';
 import 'screens/login_screen.dart';
 import 'screens/setup_screen.dart';
+import 'widgets/app_lock_gate.dart';
 
 class FamilyFinanceApp extends StatelessWidget {
   const FamilyFinanceApp({super.key, required this.supabaseConfigured});
@@ -64,7 +65,7 @@ class _AuthenticationGate extends StatelessWidget {
       builder: (context, snapshot) {
         final session = client.auth.currentSession;
         if (session == null) return const LoginScreen();
-        return const _WorkspaceGate();
+        return const AppLockGate(child: _WorkspaceGate());
       },
     );
   }
