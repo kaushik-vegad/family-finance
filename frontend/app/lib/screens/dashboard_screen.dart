@@ -1717,8 +1717,23 @@ class _DashboardScreenState extends State<DashboardScreen> {
             style: TextStyle(fontWeight: FontWeight.bold)),
         actions: [
           if (_households.length > 1)
-            DropdownButtonHideUnderline(
+            Container(
+              margin: const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
+              padding: const EdgeInsets.only(left: 14, right: 8),
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.85),
+                borderRadius: BorderRadius.circular(99),
+                border: Border.all(color: AppColors.outline),
+              ),
+              child: DropdownButtonHideUnderline(
               child: DropdownButton<String>(
+                focusColor: Colors.transparent,
+                borderRadius: BorderRadius.circular(18),
+                dropdownColor: Colors.white,
+                style: const TextStyle(
+                    color: AppColors.ink,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600),
                 value: _households
                         .any((item) => item['id'] == _selectedHouseholdId)
                     ? _selectedHouseholdId
@@ -1746,6 +1761,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   _refresh();
                 },
               ),
+            ),
             )
           else if (household != null && !isPhone)
             Padding(
