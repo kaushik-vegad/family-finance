@@ -312,54 +312,61 @@ class _YearlyTrendsScreenState extends State<YearlyTrendsScreen> {
     required Color color,
     String? footnote,
   }) {
-    return SizedBox(
-      width: 245,
-      child: Card(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Row(
-            children: [
-              Container(
-                width: 42,
-                height: 42,
-                decoration: BoxDecoration(
-                  color: color.withValues(alpha: 0.11),
-                  borderRadius: BorderRadius.circular(13),
-                ),
-                child: Icon(icon, color: color),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(label,
-                        style: TextStyle(
-                            color: AppColors.inkSoft, fontSize: 12)),
-                    const SizedBox(height: 5),
-                    Text(
-                      value,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                    if (footnote != null) ...[
-                      const SizedBox(height: 2),
-                      Text(footnote,
-                          style: TextStyle(
-                              color: AppColors.inkSoft, fontSize: 10)),
-                    ],
-                  ],
-                ),
-              ),
-            ],
+    return SoftCard(
+      padding: const EdgeInsets.all(16),
+      child: Row(
+        children: [
+          Container(
+            width: 44,
+            height: 44,
+            decoration: BoxDecoration(
+              color: color.withValues(alpha: 0.11),
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Icon(icon, color: color),
           ),
-        ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(label,
+                    style: const TextStyle(
+                        color: AppColors.inkSoft, fontSize: 12)),
+                const SizedBox(height: 4),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(value,
+                      maxLines: 1,
+                      style: const TextStyle(
+                          fontSize: 19, fontWeight: FontWeight.w700)),
+                ),
+                if (footnote != null) ...[
+                  const SizedBox(height: 2),
+                  Text(footnote,
+                      style: const TextStyle(
+                          color: AppColors.inkSoft, fontSize: 11)),
+                ],
+              ],
+            ),
+          ),
+        ],
       ),
     );
+  }
+
+  Widget _metricRow(List<Widget> cards) {
+    return LayoutBuilder(builder: (context, c) {
+      const gap = 14.0;
+      final cols = c.maxWidth >= 900 ? 4 : 2;
+      final w = (c.maxWidth - gap * (cols - 1)) / cols;
+      return Wrap(
+        spacing: gap,
+        runSpacing: gap,
+        children: [for (final card in cards) SizedBox(width: w, child: card)],
+      );
+    });
   }
 
   Widget _sectionCard({
@@ -367,29 +374,27 @@ class _YearlyTrendsScreenState extends State<YearlyTrendsScreen> {
     required IconData icon,
     required Widget child,
   }) {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(18),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(icon, color: _primaryColor, size: 20),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(title,
-                      style: const TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w800,
-                      )),
-                ),
-              ],
-            ),
-            const SizedBox(height: 16),
-            child,
-          ],
-        ),
+    return SoftCard(
+      padding: const EdgeInsets.all(20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(icon, color: AppColors.violet, size: 20),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(title,
+                    style: const TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w700,
+                    )),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          child,
+        ],
       ),
     );
   }
@@ -450,11 +455,17 @@ class _YearlyTrendsScreenState extends State<YearlyTrendsScreen> {
               child: Center(child: Text('No monthly activity for this year.')),
             )
           else
-            SingleChildScrollView(
+            LayoutBuilder(builder: (context, constraints) {
+              return SingleChildScrollView(
               scrollDirection: Axis.horizontal,
-              child: SizedBox(
-                width: math.max(560.0, months.length * 78.0),
-                height: 220,
+              child: Container(
+                width: math.max(constraints.maxWidth, months.length * 62.0),
+                height: 230,
+                padding: const EdgeInsets.only(top: 8),
+                decoration: BoxDecoration(
+                  color: AppColors.background.withValues(alpha: 0.6),
+                  borderRadius: BorderRadius.circular(16),
+                ),
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: months.map((item) {
@@ -503,7 +514,8 @@ class _YearlyTrendsScreenState extends State<YearlyTrendsScreen> {
                   }).toList(),
                 ),
               ),
-            ),
+            );
+            }),
         ],
       ),
     );
@@ -569,9 +581,9 @@ class _YearlyTrendsScreenState extends State<YearlyTrendsScreen> {
                   borderRadius: BorderRadius.circular(20),
                   child: LinearProgressIndicator(
                     value: (percentage / 100).clamp(0.0, 1.0),
-                    minHeight: 7,
+                    minHeight: 9,
                     color: color,
-                    backgroundColor: color.withValues(alpha: 0.10),
+                    backgroundColor: AppColors.outline,
                   ),
                 ),
               ],
@@ -596,40 +608,49 @@ class _YearlyTrendsScreenState extends State<YearlyTrendsScreen> {
             ? _incomeColor
             : _expenseColor);
 
-    return SizedBox(
-      width: 245,
-      child: Container(
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          border: Border.all(color: AppColors.outline),
-          borderRadius: BorderRadius.circular(14),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(label,
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: AppColors.background,
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label,
+              style: const TextStyle(
+                  color: AppColors.inkSoft,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600)),
+          const SizedBox(height: 6),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(_money(current),
                 style: TextStyle(
-                    color: AppColors.inkSoft,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700)),
-            const SizedBox(height: 8),
-            Text(_money(current),
-                style: TextStyle(
-                    color: color, fontSize: 18, fontWeight: FontWeight.w800)),
-            const SizedBox(height: 3),
-            Text('Previous year: ${_money(previous)}',
-                style: TextStyle(color: AppColors.inkSoft, fontSize: 11)),
-            const SizedBox(height: 6),
-            Text(
-              'Change: ${difference < 0 ? '−' : '+'}${_money(difference.abs())}',
+                    color: color, fontSize: 20, fontWeight: FontWeight.w700)),
+          ),
+          const SizedBox(height: 4),
+          Text('Previous year: ${_money(previous)}',
+              style:
+                  const TextStyle(color: AppColors.inkSoft, fontSize: 12)),
+          const SizedBox(height: 10),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+            decoration: BoxDecoration(
+              color: differenceColor.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(99),
+            ),
+            child: Text(
+              '${difference < 0 ? '−' : '+'}${_money(difference.abs())}',
               style: TextStyle(
                 color: differenceColor,
-                fontSize: 11,
+                fontSize: 12,
                 fontWeight: FontWeight.w700,
               ),
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
@@ -649,10 +670,7 @@ class _YearlyTrendsScreenState extends State<YearlyTrendsScreen> {
             style: TextStyle(color: AppColors.inkSoft, fontSize: 11),
           ),
           const SizedBox(height: 12),
-          Wrap(
-            spacing: 12,
-            runSpacing: 12,
-            children: [
+          _comparisonRow([
               _yearComparisonTile(
                 label: 'Income',
                 current: _incomeTotal,
@@ -674,11 +692,23 @@ class _YearlyTrendsScreenState extends State<YearlyTrendsScreen> {
                 color: _netTotal < 0 ? _expenseColor : _incomeColor,
                 increaseIsPositive: true,
               ),
-            ],
-          ),
+          ]),
         ],
       ),
     );
+  }
+
+  Widget _comparisonRow(List<Widget> cards) {
+    return LayoutBuilder(builder: (context, c) {
+      const gap = 12.0;
+      final cols = c.maxWidth >= 640 ? cards.length : 1;
+      final w = (c.maxWidth - gap * (cols - 1)) / cols;
+      return Wrap(
+        spacing: gap,
+        runSpacing: gap,
+        children: [for (final card in cards) SizedBox(width: w, child: card)],
+      );
+    });
   }
 
   String get yearLabel => _year == DateTime.now().year
@@ -708,56 +738,102 @@ class _YearlyTrendsScreenState extends State<YearlyTrendsScreen> {
             ],
           ),
           const SizedBox(height: 8),
-          ...months.map((item) {
-            final net = item.income - item.expenses;
-            final netColor = net < 0 ? _expenseColor : _incomeColor;
-            return Padding(
-              padding: const EdgeInsets.symmetric(vertical: 9),
+          const SizedBox(height: 4),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(16),
+            child: Container(
+              decoration: BoxDecoration(
+                border: Border.all(color: AppColors.outline),
+                borderRadius: BorderRadius.circular(16),
+              ),
               child: Column(
                 children: [
-                  Row(
-                    children: [
-                      SizedBox(
-                        width: 58,
-                        child: Text(
-                          DateFormat('MMM').format(item.month),
-                          style: const TextStyle(fontWeight: FontWeight.w700),
-                        ),
-                      ),
-                      Expanded(
-                        child: Wrap(
-                          spacing: 14,
-                          runSpacing: 4,
-                          alignment: WrapAlignment.end,
-                          children: [
-                            _miniAmount('In', item.income, _incomeColor),
-                            _miniAmount('Out', item.expenses, _expenseColor),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      SizedBox(
-                        width: 145,
-                        child: Text(
-                          '${net < 0 ? '−' : '+'}${_money(net.abs())}',
-                          textAlign: TextAlign.end,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: netColor,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                      ),
-                    ],
+                  Container(
+                    color: AppColors.background,
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 14, vertical: 10),
+                    child: const Row(
+                      children: [
+                        Expanded(
+                            flex: 2,
+                            child: Text('Month',
+                                style: TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 13))),
+                        Expanded(
+                            flex: 3,
+                            child: Text('Income',
+                                textAlign: TextAlign.right,
+                                style: TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 13))),
+                        Expanded(
+                            flex: 3,
+                            child: Text('Expenses',
+                                textAlign: TextAlign.right,
+                                style: TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 13))),
+                        Expanded(
+                            flex: 3,
+                            child: Text('Net',
+                                textAlign: TextAlign.right,
+                                style: TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 13))),
+                      ],
+                    ),
                   ),
-                  const SizedBox(height: 9),
-                  if (item != months.last)
-                    const Divider(height: 1, color: AppColors.outline),
+                  for (var i = 0; i < months.length; i++)
+                    _breakdownRow(months[i], i.isOdd),
                 ],
               ),
-            );
-          }),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _breakdownRow(_YearMonth item, bool shaded) {
+    final net = item.income - item.expenses;
+    final idle = item.income == 0 && item.expenses == 0;
+    final netColor = idle
+        ? AppColors.inkSoft
+        : (net < 0 ? _expenseColor : _incomeColor);
+    Widget cell(String text, int flex, {Color? color, bool bold = false}) =>
+        Expanded(
+          flex: flex,
+          child: Text(
+            text,
+            textAlign: TextAlign.right,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: bold ? FontWeight.w700 : FontWeight.w400,
+              color: idle ? AppColors.inkSoft.withValues(alpha: 0.6) : color,
+            ),
+          ),
+        );
+    return Container(
+      color: shaded ? AppColors.background.withValues(alpha: 0.5) : Colors.white,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+      child: Row(
+        children: [
+          Expanded(
+            flex: 2,
+            child: Text(
+              DateFormat('MMM').format(item.month),
+              style: TextStyle(
+                  fontWeight: FontWeight.w600,
+                  color: idle ? AppColors.inkSoft : AppColors.ink),
+            ),
+          ),
+          cell(_money(item.income), 3, color: _incomeColor),
+          cell(_money(item.expenses), 3, color: _expenseColor),
+          cell('${net < 0 ? '−' : '+'}${_money(net.abs())}', 3,
+              color: netColor, bold: true),
         ],
       ),
     );
@@ -879,10 +955,7 @@ class _YearlyTrendsScreenState extends State<YearlyTrendsScreen> {
                   ),
                 )
               else ...[
-                Wrap(
-                  spacing: 12,
-                  runSpacing: 12,
-                  children: [
+                _metricRow([
                     _metricCard(
                       label: 'Yearly income',
                       value: _money(_incomeTotal),
@@ -914,16 +987,29 @@ class _YearlyTrendsScreenState extends State<YearlyTrendsScreen> {
                       color: _savingsRate < 0 ? _expenseColor : _primaryColor,
                       footnote: 'Net savings ÷ income',
                     ),
-                  ],
-                ),
+                ]),
                 const SizedBox(height: 16),
                 _monthlyChart(),
                 const SizedBox(height: 16),
                 _yearOverYearSection(),
                 const SizedBox(height: 16),
-                _categorySection('expense'),
-                const SizedBox(height: 16),
-                _categorySection('income'),
+                LayoutBuilder(builder: (context, c) {
+                  if (c.maxWidth < 900) {
+                    return Column(children: [
+                      _categorySection('expense'),
+                      const SizedBox(height: 16),
+                      _categorySection('income'),
+                    ]);
+                  }
+                  return Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(child: _categorySection('expense')),
+                      const SizedBox(width: 16),
+                      Expanded(child: _categorySection('income')),
+                    ],
+                  );
+                }),
                 const SizedBox(height: 16),
                 _monthlyBreakdown(),
                 const SizedBox(height: 12),
