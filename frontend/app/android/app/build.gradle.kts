@@ -51,6 +51,14 @@ android {
         }
     }
 
+    lint {
+        // Android lint checks Java and Kotlin sources, which here means only
+        // the plugins' own code. It tells us nothing about this app and has
+        // crashed on plugin sources, so it must not stop a release build.
+        checkReleaseBuilds = false
+        abortOnError = false
+    }
+
     buildTypes {
         release {
             signingConfig = if (keystoreProperties.getProperty("storeFile") != null) {
