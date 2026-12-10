@@ -545,9 +545,12 @@ class _CreditCardStatementsScreenState
   Widget build(BuildContext context) {
     final period = _loading ? null : _period;
     final viewed = period == null ? null : _storedFor(period);
-    return Scaffold(
+    return GradientBackdrop(
+        child: Scaffold(
+      backgroundColor: Colors.transparent,
       appBar: AppBar(
-        title: Text(_accountName),
+        title: Text(_accountName,
+            style: const TextStyle(fontWeight: FontWeight.w600)),
         actions: [
           if (widget.canManageStatements)
             PopupMenuButton<String>(
@@ -576,7 +579,7 @@ class _CreditCardStatementsScreenState
         ],
       ),
       body: _buildBody(),
-    );
+    ));
   }
 
   Widget _buildBody() {
@@ -659,83 +662,134 @@ class _CreditCardStatementsScreenState
     final utilization = (limit != null && limit > 0) ? used / limit : null;
     final overdue = due?.status == StatementStatus.overdue;
 
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text('Overview',
-                style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
-            const SizedBox(height: 12),
-            Wrap(
-              spacing: 16,
-              runSpacing: 14,
-              children: [
-                _stat(
-                  'Amount due',
-                  due == null
-                      ? _formatMoney(0, _currency)
-                      : _formatMoney(due.remainingMinor, due.currencyCode),
-                  color: overdue ? AppColors.negative : null,
-                ),
-                _stat(
-                  'Due date',
-                  due == null ? '—' : _formatDate(due.dueDate),
-                  color: overdue ? AppColors.negative : null,
-                ),
-                _stat('Total limit',
-                    limit == null ? 'Not set' : _formatMoney(limit, _currency)),
-                _stat('Limit used', _formatMoney(used, _currency)),
-                _stat('Available limit',
-                    available == null ? '—' : _formatMoney(available, _currency)),
-              ],
-            ),
-            if (utilization != null) ...[
-              const SizedBox(height: 14),
-              ClipRRect(
-                borderRadius: BorderRadius.circular(8),
-                child: LinearProgressIndicator(
-                  value: utilization > 1 ? 1 : utilization,
-                  minHeight: 8,
-                  backgroundColor: AppColors.outline,
-                  color: utilization > 1
-                      ? AppColors.negative
-                      : AppColors.skyText,
-                ),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                '${(utilization * 100).toStringAsFixed(0)}% of the limit used'
-                '${utilization > 1 ? ' — over the limit' : ''}',
-                style: TextStyle(
-                    color: utilization > 1
-                        ? AppColors.negative
-                        : AppColors.inkSoft,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600),
-              ),
-            ],
-            if (overpaid > 0)
-              Padding(
-                padding: const EdgeInsets.only(top: 6),
-                child: Text(
-                  'Credit balance (overpaid): '
-                  '${_formatMoney(overpaid, _currency)}',
-                  style: TextStyle(color: AppColors.inkSoft, fontSize: 12),
-                ),
-              ),
-            if (due == null)
-              Padding(
-                padding: const EdgeInsets.only(top: 6),
-                child: Text(
-                  'No payment is due right now.',
-                  style: TextStyle(color: AppColors.inkSoft, fontSize: 12),
-                ),
-              ),
-          ],
-        ),
+    final dueText = due == null
+        ? _formatMoney(0, _currency)
+        : _formatMoney(due.remainingMinor, due.currencyCode);
+
+    final hero = Container(
+      padding: const EdgeInsets.all(22),
+      decoration: BoxDecoration(
+        gradient: AppGradients.heroDeep,
+        borderRadius: BorderRadius.circular(28),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x406366F1),
+            blurRadius: 30,
+            offset: Offset(0, 14),
+          ),
+        ],
       ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  _accountName,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600),
+                ),
+              ),
+              const Icon(Icons.credit_card, color: Colors.white, size: 22),
+            ],
+          ),
+          const SizedBox(height: 20),
+          const Text('Amount due',
+              style: TextStyle(color: Colors.white, fontSize: 13)),
+          const SizedBox(height: 4),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              dueText,
+              style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 36,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: -0.4),
+            ),
+          ),
+          const SizedBox(height: 14),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+            decoration: BoxDecoration(
+              color: overdue
+                  ? AppColors.negative
+                  : Colors.white.withValues(alpha: 0.2),
+              borderRadius: BorderRadius.circular(99),
+            ),
+            child: Text(
+              due == null
+                  ? 'No payment is due right now'
+                  : '${overdue ? 'Overdue · ' : 'Due '}${_formatDate(due.dueDate)}',
+              style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    final limitCard = SoftCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const CardTitle('Credit limit'),
+          const SizedBox(height: 14),
+          Wrap(
+            spacing: 16,
+            runSpacing: 14,
+            children: [
+              _stat('Total limit',
+                  limit == null ? 'Not set' : _formatMoney(limit, _currency)),
+              _stat('Limit used', _formatMoney(used, _currency),
+                  color: (utilization ?? 0) > 1 ? AppColors.negative : null),
+              _stat('Available limit',
+                  available == null ? '—' : _formatMoney(available, _currency)),
+            ],
+          ),
+          if (utilization != null) ...[
+            const SizedBox(height: 16),
+            LinearProgressIndicator(
+              value: utilization > 1 ? 1 : utilization,
+              minHeight: 10,
+              color:
+                  utilization > 1 ? AppColors.negative : AppColors.violetSoft,
+            ),
+            const SizedBox(height: 6),
+            Text(
+              '${(utilization * 100).toStringAsFixed(0)}% of the limit used'
+              '${utilization > 1 ? ' — over the limit' : ''}',
+              style: TextStyle(
+                  color:
+                      utilization > 1 ? AppColors.negative : AppColors.inkSoft,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600),
+            ),
+          ],
+          if (overpaid > 0)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                'Credit balance (overpaid): '
+                '${_formatMoney(overpaid, _currency)}',
+                style: const TextStyle(color: AppColors.inkSoft, fontSize: 12),
+              ),
+            ),
+        ],
+      ),
+    );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [hero, const SizedBox(height: 14), limitCard],
     );
   }
 
