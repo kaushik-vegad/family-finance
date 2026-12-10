@@ -291,3 +291,33 @@ class _CategoryPickerDialogState extends State<_CategoryPickerDialog> {
     );
   }
 }
+
+/// The result of [pickCategory].
+class CategoryPick {
+  const CategoryPick(this.name, {this.isNew = false});
+  final String name;
+
+  /// True when the person typed a name that is not in the list yet.
+  final bool isNew;
+}
+
+/// Opens the searchable category picker and returns the choice, or null when
+/// it is cancelled. Creating the category is left to the caller.
+Future<CategoryPick?> pickCategory(
+  BuildContext context, {
+  required List<FinanceCategory> categories,
+  required String kind,
+  String selected = '',
+  bool canCreate = true,
+}) async {
+  final choice = await showDialog<_PickerChoice>(
+    context: context,
+    builder: (_) => _CategoryPickerDialog(
+      categories: categoriesOfKind(categories, kind),
+      selected: selected,
+      canCreate: canCreate,
+    ),
+  );
+  if (choice == null) return null;
+  return CategoryPick(choice.name, isNew: choice.isNew);
+}

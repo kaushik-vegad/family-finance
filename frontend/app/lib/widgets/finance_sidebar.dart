@@ -4,6 +4,7 @@ enum FinanceSection {
   dashboard,
   accounts,
   transactions,
+  importStatement,
   recurring,
   categories,
   budget,
@@ -21,6 +22,7 @@ extension FinanceSectionDetails on FinanceSection {
         FinanceSection.dashboard => 'Dashboard',
         FinanceSection.accounts => 'Accounts',
         FinanceSection.transactions => 'Transactions',
+        FinanceSection.importStatement => 'Import statements',
         FinanceSection.recurring => 'Recurring',
         FinanceSection.categories => 'Categories',
         FinanceSection.budget => 'Budget',
@@ -40,6 +42,8 @@ extension FinanceSectionDetails on FinanceSection {
           'Manage personal and shared household accounts.',
         FinanceSection.transactions =>
           'Search, filter and review household transactions.',
+        FinanceSection.importStatement =>
+          'Bring in a bank or credit-card statement from a CSV file.',
         FinanceSection.recurring =>
           'Rent, EMIs, subscriptions, salary and bills that repeat.',
         FinanceSection.categories =>
@@ -65,6 +69,7 @@ extension FinanceSectionDetails on FinanceSection {
         FinanceSection.dashboard => Icons.dashboard_outlined,
         FinanceSection.accounts => Icons.account_balance_wallet_outlined,
         FinanceSection.transactions => Icons.swap_horiz_rounded,
+        FinanceSection.importStatement => Icons.upload_file_outlined,
         FinanceSection.recurring => Icons.event_repeat_outlined,
         FinanceSection.categories => Icons.category_outlined,
         FinanceSection.budget => Icons.pie_chart_outline_rounded,
@@ -81,6 +86,7 @@ extension FinanceSectionDetails on FinanceSection {
       this == FinanceSection.dashboard ||
       this == FinanceSection.accounts ||
       this == FinanceSection.transactions ||
+      this == FinanceSection.importStatement ||
       this == FinanceSection.recurring ||
       this == FinanceSection.categories ||
       this == FinanceSection.budget ||
@@ -110,6 +116,7 @@ class FinanceSidebar extends StatelessWidget {
     FinanceSection.dashboard,
     FinanceSection.accounts,
     FinanceSection.transactions,
+    FinanceSection.importStatement,
     FinanceSection.recurring,
     FinanceSection.categories,
     FinanceSection.budget,

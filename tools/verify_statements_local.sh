@@ -83,4 +83,7 @@ fi
 if [ -f "$ROOT/verify_budget_rollover_income.sql" ]; then
   run_checks verify_budget_rollover_income.sql "rollover and income plan checks" "ALL ROLLOVER AND INCOME PLAN CHECKS PASSED"
 fi
+if [ -f "$ROOT/verify_statement_import.sql" ]; then
+  run_checks verify_statement_import.sql "statement import checks" "ALL STATEMENT IMPORT CHECKS PASSED"
+fi
 echo "OK: all checks passed (throwaway database removed)."

@@ -6,6 +6,7 @@ import 'transactions_screen.dart';
 import 'credit_card_statements_screen.dart';
 import 'recurring_screen.dart';
 import 'categories_screen.dart';
+import 'statement_import_screen.dart';
 import '../models/finance_category.dart';
 import '../services/category_service.dart';
 import '../widgets/category_field.dart';
@@ -891,6 +892,18 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
     if (_activeSection == FinanceSection.accounts) {
       return _accountsContent(isWide: isWide);
+    }
+
+    if (_activeSection == FinanceSection.importStatement) {
+      final household = _household;
+      if (household == null) return const SizedBox.shrink();
+
+      return StatementImportScreen(
+        householdId: household['id'] as String,
+        accounts: List<Map<String, dynamic>>.from(_accounts),
+        role: _role ?? 'viewer',
+        onImported: _refresh,
+      );
     }
 
     if (_activeSection == FinanceSection.recurring) {
