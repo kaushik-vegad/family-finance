@@ -464,13 +464,17 @@ class _CombinedFlowPainter extends CustomPainter {
     final stemH = math.max(26.0, usable);
     final stemTop = (size.height - stemH) / 2;
     final stemRect = Rect.fromLTWH(cx - half, stemTop, half * 2, stemH);
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(stemRect, const Radius.circular(12)),
+    // Square edges where the ribbons meet it, so the join is seamless.
+    canvas.drawRect(
+      stemRect,
       Paint()
-        ..shader = const LinearGradient(
+        ..shader = LinearGradient(
           begin: Alignment.centerLeft,
           end: Alignment.centerRight,
-          colors: [AppColors.positive, AppColors.pinkText],
+          colors: [
+            _incomePalette.first.withValues(alpha: 0.62),
+            _expensePalette.first.withValues(alpha: 0.62),
+          ],
         ).createShader(stemRect),
     );
 
@@ -488,7 +492,7 @@ class _CombinedFlowPainter extends CustomPainter {
       final stackH = total * scale;
       var stackY = (size.height - stackH) / 2;
       final xEdge = left ? xLeft : xRight;
-      final xStem = left ? cx - half : cx + half;
+      final xStem = left ? cx - half + 1 : cx + half - 1;
 
       for (var i = 0; i < n; i++) {
         final share = values[i] / total;
@@ -511,11 +515,13 @@ class _CombinedFlowPainter extends CustomPainter {
           path,
           Paint()
             ..shader = LinearGradient(
-              begin: left ? Alignment.centerLeft : Alignment.centerRight,
-              end: left ? Alignment.centerRight : Alignment.centerLeft,
+              // Strongest where it meets the middle block, lighter at the
+              // category end, so the two read as one shape.
+              begin: left ? Alignment.centerRight : Alignment.centerLeft,
+              end: left ? Alignment.centerLeft : Alignment.centerRight,
               colors: [
-                color.withValues(alpha: 0.55),
-                color.withValues(alpha: 0.18),
+                color.withValues(alpha: 0.62),
+                color.withValues(alpha: 0.30),
               ],
             ).createShader(
                 Rect.fromLTWH(xLeft, 0, xRight - xLeft, size.height)),
