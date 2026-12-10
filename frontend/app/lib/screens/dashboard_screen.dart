@@ -2673,25 +2673,6 @@ final utilization = creditLimitMinor != null && creditLimitMinor > 0
         _ => 'Other account',
       };
 
-  Widget _transactionStatusBadge(String label, Color color) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(7),
-      ),
-      child: Text(
-        label,
-        style: TextStyle(
-          color: color,
-          fontSize: 10,
-          fontWeight: FontWeight.w800,
-          letterSpacing: 0.3,
-        ),
-      ),
-    );
-  }
-
   IconData _accountIcon(String type) => switch (type) {
         'bank' => Icons.account_balance_outlined,
         'cash' => Icons.payments_outlined,
