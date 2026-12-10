@@ -349,7 +349,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                     Text(
                       'Transactions shown',
                       style:
-                          TextStyle(color: Colors.grey.shade700, fontSize: 12),
+                          TextStyle(color: AppColors.inkSoft, fontSize: 12),
                     ),
                     const SizedBox(height: 4),
                     Text(
@@ -392,7 +392,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                   children: [
                     Text('$label · ${currencyLabel(currency)}',
                         style: TextStyle(
-                            color: Colors.grey.shade700, fontSize: 12)),
+                            color: AppColors.inkSoft, fontSize: 12)),
                     const SizedBox(height: 4),
                     Text(_money(amount, currency),
                         maxLines: 1,
@@ -735,7 +735,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
         children: [
           SizedBox(
             width: 125,
-            child: Text(label, style: TextStyle(color: Colors.grey.shade700)),
+            child: Text(label, style: TextStyle(color: AppColors.inkSoft)),
           ),
           Expanded(child: SelectableText(value)),
         ],
@@ -1085,13 +1085,13 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                                           .textTheme
                                           .titleMedium
                                           ?.copyWith(
-                                              color: Colors.grey.shade700),
+                                              color: AppColors.inkSoft),
                                     ),
                                     const SizedBox(height: 4),
                                     Text(
                                       'Review, filter and export your household financial activity.',
                                       style: TextStyle(
-                                          color: Colors.grey.shade600),
+                                          color: AppColors.inkSoft),
                                     ),
                                     const SizedBox(height: 20),
                                     Wrap(
@@ -1343,7 +1343,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                                         Text(
                                           '${filtered.length} shown',
                                           style: TextStyle(
-                                              color: Colors.grey.shade600),
+                                              color: AppColors.inkSoft),
                                         ),
                                       ],
                                     ),
@@ -1355,7 +1355,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                                         child: Text(
                                           'The table and summary include loaded rows only. Load older transactions to include more history.',
                                           style: TextStyle(
-                                              color: Colors.grey.shade600,
+                                              color: AppColors.inkSoft,
                                               fontSize: 12),
                                         ),
                                       ),
@@ -1426,7 +1426,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                                           'Viewer access: transactions are read-only.',
                                           textAlign: TextAlign.center,
                                           style: TextStyle(
-                                              color: Colors.grey.shade600,
+                                              color: AppColors.inkSoft,
                                               fontSize: 12),
                                         ),
                                       ),

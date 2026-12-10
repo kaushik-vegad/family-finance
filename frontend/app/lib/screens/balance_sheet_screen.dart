@@ -160,7 +160,7 @@ class _BalanceSheetScreenState extends State<BalanceSheetScreen> {
                     Text(
                       label,
                       style: TextStyle(
-                        color: Colors.grey.shade700,
+                        color: AppColors.inkSoft,
                         fontSize: 12,
                       ),
                     ),
@@ -179,7 +179,7 @@ class _BalanceSheetScreenState extends State<BalanceSheetScreen> {
                       Text(
                         footnote,
                         style: TextStyle(
-                          color: Colors.grey.shade600,
+                          color: AppColors.inkSoft,
                           fontSize: 10,
                         ),
                       ),
@@ -224,7 +224,7 @@ class _BalanceSheetScreenState extends State<BalanceSheetScreen> {
                 Text(
                   '${accounts.length} ${accounts.length == 1 ? 'account' : 'accounts'}',
                   style: TextStyle(
-                    color: Colors.grey.shade600,
+                    color: AppColors.inkSoft,
                     fontSize: 12,
                   ),
                 ),
@@ -237,7 +237,7 @@ class _BalanceSheetScreenState extends State<BalanceSheetScreen> {
                 child: Center(
                   child: Text(
                     emptyMessage,
-                    style: TextStyle(color: Colors.grey.shade600),
+                    style: TextStyle(color: AppColors.inkSoft),
                   ),
                 ),
               )
@@ -316,7 +316,7 @@ class _BalanceSheetScreenState extends State<BalanceSheetScreen> {
             Icon(
               Icons.account_balance_wallet_outlined,
               size: 42,
-              color: Colors.grey.shade500,
+              color: AppColors.inkSoft,
             ),
             const SizedBox(height: 12),
             const Text(
@@ -327,7 +327,7 @@ class _BalanceSheetScreenState extends State<BalanceSheetScreen> {
             Text(
               'Add an account to start building your balance sheet.',
               textAlign: TextAlign.center,
-              style: TextStyle(color: Colors.grey.shade600),
+              style: TextStyle(color: AppColors.inkSoft),
             ),
           ],
         ),
@@ -360,7 +360,7 @@ class _BalanceSheetScreenState extends State<BalanceSheetScreen> {
               const SizedBox(height: 4),
               Text(
                 '${widget.householdName} · Assets, liabilities and household net worth.',
-                style: TextStyle(color: Colors.grey.shade700),
+                style: TextStyle(color: AppColors.inkSoft),
               ),
               const SizedBox(height: 18),
               Wrap(
@@ -397,7 +397,7 @@ class _BalanceSheetScreenState extends State<BalanceSheetScreen> {
                     child: Text(
                       'As of ${DateFormat('d MMM yyyy').format(DateTime.now())}',
                       style: TextStyle(
-                        color: Colors.grey.shade600,
+                        color: AppColors.inkSoft,
                         fontSize: 12,
                       ),
                     ),
@@ -459,7 +459,7 @@ class _BalanceSheetScreenState extends State<BalanceSheetScreen> {
                 Text(
                   'Reporting note: this view uses the current balances of accounts visible to your household role. Positive balances are classified as assets; negative balances are classified as liabilities. Record amounts owed on credit cards as negative balances. Currency totals are kept separate and are not converted using exchange rates.',
                   style: TextStyle(
-                    color: Colors.grey.shade600,
+                    color: AppColors.inkSoft,
                     fontSize: 11,
                   ),
                 ),

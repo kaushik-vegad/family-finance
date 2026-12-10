@@ -162,7 +162,7 @@ class _LockScreenState extends State<LockScreen> {
                         TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
                 const SizedBox(height: 4),
                 Text('Enter your PIN to continue.',
-                    style: TextStyle(color: Colors.grey.shade700)),
+                    style: TextStyle(color: AppColors.inkSoft)),
                 const SizedBox(height: 20),
                 TextField(
                   controller: _pin,

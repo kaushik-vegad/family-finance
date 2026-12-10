@@ -115,7 +115,7 @@ class _LoginScreenState extends State<LoginScreen> {
               children: [
                 Text(_register ? 'Create your account' : 'Welcome back', style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.bold)),
                 const SizedBox(height: 8),
-                Text(_register ? 'Start your private finance workspace.' : 'Sign in to view your household finances.', style: const TextStyle(color: Colors.black54)),
+                Text(_register ? 'Start your private finance workspace.' : 'Sign in to view your household finances.', style: const TextStyle(color: AppColors.inkSoft)),
                 const SizedBox(height: 24),
                 if (_register) ...[
                   TextFormField(

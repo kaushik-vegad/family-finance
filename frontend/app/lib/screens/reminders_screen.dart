@@ -139,7 +139,7 @@ class _RemindersScreenState extends State<RemindersScreen> {
                 'Credit-card bills, loan EMIs and recurring payments that are '
                 'overdue or coming up. A card or loan that already has a '
                 'recurring payment is shown once, as that payment.',
-                style: TextStyle(color: Colors.grey.shade700, fontSize: 13),
+                style: TextStyle(color: AppColors.inkSoft, fontSize: 13),
               ),
               const SizedBox(height: 12),
               Wrap(

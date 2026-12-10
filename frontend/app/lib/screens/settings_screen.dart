@@ -176,7 +176,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             const SizedBox(height: 6),
             Text(
               description,
-              style: TextStyle(color: Colors.grey.shade600, fontSize: 13),
+              style: TextStyle(color: AppColors.inkSoft, fontSize: 13),
             ),
             const SizedBox(height: 20),
             ...children,
@@ -207,7 +207,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             const SizedBox(height: 6),
             Text(
               'Manage your profile, household and access.',
-              style: TextStyle(color: Colors.grey.shade600),
+              style: TextStyle(color: AppColors.inkSoft),
             ),
             const SizedBox(height: 22),
             _sectionCard(
@@ -283,7 +283,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   Text(
                     'Only household owners and admins can change these settings.',
                     style: TextStyle(
-                      color: Colors.grey.shade600,
+                      color: AppColors.inkSoft,
                       fontSize: 12,
                     ),
                   ),

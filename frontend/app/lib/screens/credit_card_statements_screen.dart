@@ -30,7 +30,7 @@ Color _statusColor(StatementStatus status) {
     case StatementStatus.paid:
       return AppColors.positive;
     case StatementStatus.overdue:
-      return Colors.red.shade700;
+      return AppColors.negative;
     case StatementStatus.partiallyPaid:
       return Colors.orange.shade800;
     case StatementStatus.unpaid:
@@ -80,7 +80,7 @@ class _MetricRow extends StatelessWidget {
           Expanded(
             child: Text(
               label,
-              style: TextStyle(color: Colors.grey.shade700, fontSize: 13),
+              style: TextStyle(color: AppColors.inkSoft, fontSize: 13),
             ),
           ),
           if (trailing != null) ...[trailing!, const SizedBox(width: 8)],
@@ -638,7 +638,7 @@ class _CreditCardStatementsScreenState
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(label,
-              style: TextStyle(color: Colors.grey.shade700, fontSize: 12)),
+              style: TextStyle(color: AppColors.inkSoft, fontSize: 12)),
           const SizedBox(height: 2),
           Text(value,
               style: TextStyle(
@@ -677,12 +677,12 @@ class _CreditCardStatementsScreenState
                   due == null
                       ? _formatMoney(0, _currency)
                       : _formatMoney(due.remainingMinor, due.currencyCode),
-                  color: overdue ? Colors.red.shade700 : null,
+                  color: overdue ? AppColors.negative : null,
                 ),
                 _stat(
                   'Due date',
                   due == null ? '—' : _formatDate(due.dueDate),
-                  color: overdue ? Colors.red.shade700 : null,
+                  color: overdue ? AppColors.negative : null,
                 ),
                 _stat('Total limit',
                     limit == null ? 'Not set' : _formatMoney(limit, _currency)),
@@ -700,7 +700,7 @@ class _CreditCardStatementsScreenState
                   minHeight: 8,
                   backgroundColor: AppColors.outline,
                   color: utilization > 1
-                      ? Colors.red.shade700
+                      ? AppColors.negative
                       : AppColors.skyText,
                 ),
               ),
@@ -710,8 +710,8 @@ class _CreditCardStatementsScreenState
                 '${utilization > 1 ? ' — over the limit' : ''}',
                 style: TextStyle(
                     color: utilization > 1
-                        ? Colors.red.shade700
-                        : Colors.grey.shade700,
+                        ? AppColors.negative
+                        : AppColors.inkSoft,
                     fontSize: 12,
                     fontWeight: FontWeight.w600),
               ),
@@ -722,7 +722,7 @@ class _CreditCardStatementsScreenState
                 child: Text(
                   'Credit balance (overpaid): '
                   '${_formatMoney(overpaid, _currency)}',
-                  style: TextStyle(color: Colors.grey.shade700, fontSize: 12),
+                  style: TextStyle(color: AppColors.inkSoft, fontSize: 12),
                 ),
               ),
             if (due == null)
@@ -730,7 +730,7 @@ class _CreditCardStatementsScreenState
                 padding: const EdgeInsets.only(top: 6),
                 child: Text(
                   'No payment is due right now.',
-                  style: TextStyle(color: Colors.grey.shade700, fontSize: 12),
+                  style: TextStyle(color: AppColors.inkSoft, fontSize: 12),
                 ),
               ),
           ],
@@ -757,7 +757,7 @@ class _CreditCardStatementsScreenState
         child: Padding(
           padding: const EdgeInsets.all(16),
           child: Text('No earlier statements.',
-              style: TextStyle(color: Colors.grey.shade700)),
+              style: TextStyle(color: AppColors.inkSoft)),
         ),
       ));
       return widgets;
@@ -769,7 +769,7 @@ class _CreditCardStatementsScreenState
         'Statement period: ${_formatDate(period.start)} – '
         '${_formatDate(period.end)}',
         style: TextStyle(
-            color: Colors.grey.shade800,
+            color: AppColors.ink,
             fontWeight: FontWeight.w700,
             fontSize: 13),
       ),
@@ -975,7 +975,7 @@ class _CreditCardStatementsScreenState
                 child: Text(
                   'Next payment due ${_formatDate(statement.dueDate)}',
                   style: TextStyle(
-                      color: Colors.grey.shade700,
+                      color: AppColors.inkSoft,
                       fontSize: 12,
                       fontWeight: FontWeight.w700),
                 ),
@@ -1006,7 +1006,7 @@ class _CreditCardStatementsScreenState
                   fontWeight: FontWeight.w700,
                   color: statement.minimumPaid
                       ? AppColors.positive
-                      : Colors.grey.shade600,
+                      : AppColors.inkSoft,
                 ),
               ),
             ),
@@ -1058,14 +1058,14 @@ class _CreditCardStatementsScreenState
               child: Text(
                 'Figures come from your transactions and update by '
                 'themselves. Payments to the card are matched automatically.',
-                style: TextStyle(color: Colors.grey.shade600, fontSize: 11),
+                style: TextStyle(color: AppColors.inkSoft, fontSize: 11),
               ),
             ),
             if (statement.notes != null && statement.notes!.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.only(top: 8),
                 child: Text(statement.notes!,
-                    style: TextStyle(color: Colors.grey.shade700)),
+                    style: TextStyle(color: AppColors.inkSoft)),
               ),
           ],
         ),
@@ -1085,7 +1085,7 @@ class _CreditCardStatementsScreenState
                 style:
                     const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
             Text(subtitle,
-                style: TextStyle(color: Colors.grey.shade700, fontSize: 12)),
+                style: TextStyle(color: AppColors.inkSoft, fontSize: 12)),
             const SizedBox(height: 10),
             _MetricRow('Purchases', _formatMoney(figures.purchasesMinor, _currency)),
             _MetricRow('Refunds and credits',
@@ -1132,7 +1132,7 @@ class _CreditCardStatementsScreenState
               all.isEmpty
                   ? 'No transactions found.'
                   : 'Showing ${shown.length} of ${all.length}',
-              style: TextStyle(color: Colors.grey.shade700, fontSize: 12),
+              style: TextStyle(color: AppColors.inkSoft, fontSize: 12),
             ),
             const Divider(height: 20),
             for (final entry in shown) _buildEntryRow(entry),
@@ -1203,7 +1203,7 @@ class _CreditCardStatementsScreenState
                     style: const TextStyle(fontWeight: FontWeight.w700)),
                 Text(detail,
                     style:
-                        TextStyle(color: Colors.grey.shade700, fontSize: 12)),
+                        TextStyle(color: AppColors.inkSoft, fontSize: 12)),
               ],
             ),
           ),
@@ -1406,7 +1406,7 @@ class _StatementFormDialogState extends State<StatementFormDialog> {
                 : 'Calculated from ${figures.entryCount} recorded transactions. '
                     'The minimum due is an estimate (5%). If your bank shows '
                     'different figures, type the bank\'s numbers.',
-            style: TextStyle(fontSize: 11, color: Colors.grey.shade700),
+            style: TextStyle(fontSize: 11, color: AppColors.inkSoft),
           ),
         ],
       ),
@@ -1530,7 +1530,7 @@ class _StatementFormDialogState extends State<StatementFormDialog> {
                   padding: const EdgeInsets.only(top: 8),
                   child: Text(
                     _error!,
-                    style: TextStyle(color: Colors.red.shade700, fontSize: 12),
+                    style: TextStyle(color: AppColors.negative, fontSize: 12),
                   ),
                 ),
             ],

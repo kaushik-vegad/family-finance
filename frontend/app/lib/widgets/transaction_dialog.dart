@@ -191,7 +191,7 @@ class _TransactionDialogState extends State<TransactionDialog> {
                     alignment: Alignment.centerLeft,
                     child: Text('Other amounts on the bill:',
                         style: TextStyle(
-                            color: Colors.grey.shade700, fontSize: 12)),
+                            color: AppColors.inkSoft, fontSize: 12)),
                   ),
                   const SizedBox(height: 4),
                   Align(

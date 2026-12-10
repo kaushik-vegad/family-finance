@@ -1,3 +1,4 @@
+import '../theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../models/finance_category.dart';
@@ -257,7 +258,7 @@ class _CategoryPickerDialogState extends State<_CategoryPickerDialog> {
                       child: Text(
                         group.key.toUpperCase(),
                         style: TextStyle(
-                          color: Colors.grey.shade600,
+                          color: AppColors.inkSoft,
                           fontSize: 11,
                           fontWeight: FontWeight.w800,
                           letterSpacing: 0.6,

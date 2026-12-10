@@ -541,7 +541,7 @@ class _GoalsScreenState extends State<GoalsScreen> {
                   children: [
                     Text(label,
                         style: TextStyle(
-                            color: Colors.grey.shade700, fontSize: 12)),
+                            color: AppColors.inkSoft, fontSize: 12)),
                     const SizedBox(height: 4),
                     Text(
                       value,
@@ -554,7 +554,7 @@ class _GoalsScreenState extends State<GoalsScreen> {
                       const SizedBox(height: 3),
                       Text(footnote,
                           style: TextStyle(
-                              color: Colors.grey.shade600, fontSize: 10)),
+                              color: AppColors.inkSoft, fontSize: 10)),
                     ],
                   ],
                 ),
@@ -630,14 +630,14 @@ class _GoalsScreenState extends State<GoalsScreen> {
                         const SizedBox(height: 4),
                         Text(
                           goal['description'].toString(),
-                          style: TextStyle(color: Colors.grey.shade700),
+                          style: TextStyle(color: AppColors.inkSoft),
                         ),
                       ],
                       const SizedBox(height: 4),
                       Text(
                         'Target date: ${_dateLabel(targetDate)}',
                         style: TextStyle(
-                          color: Colors.grey.shade600,
+                          color: AppColors.inkSoft,
                           fontSize: 11,
                         ),
                       ),
@@ -656,7 +656,7 @@ class _GoalsScreenState extends State<GoalsScreen> {
                 _goalStat(
                     'Saved', _money(saved, currency: currency), _successColor),
                 _goalStat('Target', _money(target, currency: currency),
-                    Colors.black87),
+                    AppColors.ink),
                 _goalStat(
                   aboveTarget
                       ? 'Above target'
@@ -684,7 +684,7 @@ class _GoalsScreenState extends State<GoalsScreen> {
             const SizedBox(height: 5),
             Text(
               '${percent.toStringAsFixed(1)}% funded',
-              style: TextStyle(color: Colors.grey.shade600, fontSize: 11),
+              style: TextStyle(color: AppColors.inkSoft, fontSize: 11),
             ),
             const SizedBox(height: 12),
             Wrap(
@@ -743,7 +743,7 @@ class _GoalsScreenState extends State<GoalsScreen> {
                 padding: const EdgeInsets.only(top: 9),
                 child: Text(
                   'No milestones yet. Add checkpoints to break this goal into steps.',
-                  style: TextStyle(color: Colors.grey.shade600, fontSize: 12),
+                  style: TextStyle(color: AppColors.inkSoft, fontSize: 12),
                 ),
               )
             else
@@ -800,7 +800,7 @@ class _GoalsScreenState extends State<GoalsScreen> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(label,
-            style: TextStyle(color: Colors.grey.shade600, fontSize: 11)),
+            style: TextStyle(color: AppColors.inkSoft, fontSize: 11)),
         const SizedBox(height: 3),
         Text(value,
             style: TextStyle(fontWeight: FontWeight.w800, color: color)),
@@ -838,7 +838,7 @@ class _GoalsScreenState extends State<GoalsScreen> {
                 ),
                 Text(
                   '${_money(target, currency: currency)}$milestoneDateSuffix',
-                  style: TextStyle(color: Colors.grey.shade600, fontSize: 11),
+                  style: TextStyle(color: AppColors.inkSoft, fontSize: 11),
                 ),
               ],
             ),
@@ -922,7 +922,7 @@ class _GoalsScreenState extends State<GoalsScreen> {
                         const SizedBox(height: 4),
                         Text(
                           'Plan savings targets and track each step for ${widget.householdName}.',
-                          style: TextStyle(color: Colors.grey.shade700),
+                          style: TextStyle(color: AppColors.inkSoft),
                         ),
                       ],
                     ),
@@ -992,7 +992,7 @@ class _GoalsScreenState extends State<GoalsScreen> {
                   ),
                   Text(
                     '${goals.length} ${goals.length == 1 ? 'goal' : 'goals'} · $_activeGoalCount active',
-                    style: TextStyle(color: Colors.grey.shade600, fontSize: 12),
+                    style: TextStyle(color: AppColors.inkSoft, fontSize: 12),
                   ),
                 ],
               ),
@@ -1038,7 +1038,7 @@ class _GoalsScreenState extends State<GoalsScreen> {
                   ),
                   Text(
                     '${goals.length} ${goals.length == 1 ? 'goal' : 'goals'}',
-                    style: TextStyle(color: Colors.grey.shade600),
+                    style: TextStyle(color: AppColors.inkSoft),
                   ),
                 ],
               ),
@@ -1079,7 +1079,7 @@ class _GoalsScreenState extends State<GoalsScreen> {
                           _canWrite
                               ? 'Create a goal to start tracking your progress.'
                               : 'A household member can create a savings goal.',
-                          style: TextStyle(color: Colors.grey.shade600),
+                          style: TextStyle(color: AppColors.inkSoft),
                           textAlign: TextAlign.center,
                         ),
                         if (_canWrite) ...[
@@ -1099,7 +1099,7 @@ class _GoalsScreenState extends State<GoalsScreen> {
               const SizedBox(height: 10),
               Text(
                 'Reporting note: goal contributions are recorded in the goal history and do not change account balances or create income/expense transactions. Each currency is tracked separately. Viewers can read goals; owners, admins and members can create and update them.',
-                style: TextStyle(color: Colors.grey.shade600, fontSize: 11),
+                style: TextStyle(color: AppColors.inkSoft, fontSize: 11),
               ),
             ],
           ),
