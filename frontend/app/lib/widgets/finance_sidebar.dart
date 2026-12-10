@@ -8,6 +8,7 @@ enum FinanceSection {
   recurring,
   categories,
   budget,
+  forecast,
   cashFlow,
   balanceSheet,
   reports,
@@ -26,6 +27,7 @@ extension FinanceSectionDetails on FinanceSection {
         FinanceSection.recurring => 'Recurring',
         FinanceSection.categories => 'Categories',
         FinanceSection.budget => 'Budget',
+        FinanceSection.forecast => 'Safe to spend',
         FinanceSection.cashFlow => 'Cash Flow',
         FinanceSection.balanceSheet => 'Balance Sheet',
         FinanceSection.reports => 'Reports',
@@ -49,6 +51,8 @@ extension FinanceSectionDetails on FinanceSection {
         FinanceSection.categories =>
           'Organise expense and income categories used everywhere.',
         FinanceSection.budget => 'Plan monthly spending limits by category.',
+        FinanceSection.forecast =>
+          'See what is safe to spend and how your balance will move.',
         FinanceSection.cashFlow =>
           'Understand money coming in and going out over time.',
         FinanceSection.balanceSheet =>
@@ -73,6 +77,7 @@ extension FinanceSectionDetails on FinanceSection {
         FinanceSection.recurring => Icons.event_repeat_outlined,
         FinanceSection.categories => Icons.category_outlined,
         FinanceSection.budget => Icons.pie_chart_outline_rounded,
+        FinanceSection.forecast => Icons.savings_outlined,
         FinanceSection.cashFlow => Icons.show_chart_rounded,
         FinanceSection.balanceSheet => Icons.account_balance_outlined,
         FinanceSection.reports => Icons.description_outlined,
@@ -90,6 +95,7 @@ extension FinanceSectionDetails on FinanceSection {
       this == FinanceSection.recurring ||
       this == FinanceSection.categories ||
       this == FinanceSection.budget ||
+      this == FinanceSection.forecast ||
       this == FinanceSection.balanceSheet ||
       this == FinanceSection.reports ||
       this == FinanceSection.yearlyTrends ||
@@ -120,6 +126,7 @@ class FinanceSidebar extends StatelessWidget {
     FinanceSection.recurring,
     FinanceSection.categories,
     FinanceSection.budget,
+    FinanceSection.forecast,
     FinanceSection.cashFlow,
     FinanceSection.balanceSheet,
     FinanceSection.reports,
