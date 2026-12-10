@@ -91,6 +91,126 @@ class _RemindersScreenState extends State<RemindersScreen> {
     }
   }
 
+  Color _toneOf(Reminder r) => r.isOverdue
+      ? _badColor
+      : r.isUrgent
+          ? _warnColor
+          : AppColors.skyText;
+
+  Widget _overview(List<Reminder> reminders) {
+    final overdue = reminders.where((r) => r.isOverdue).length;
+    final urgent =
+        reminders.where((r) => !r.isOverdue && r.isUrgent).length;
+    final later = reminders.length - overdue - urgent;
+
+    Widget tile(String label, int count, Color color) => Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('$count',
+                  style: TextStyle(
+                      fontSize: 22,
+                      fontWeight: FontWeight.w700,
+                      color: count == 0 ? AppColors.inkSoft : color)),
+              const SizedBox(height: 2),
+              Text(label,
+                  style: const TextStyle(
+                      color: AppColors.inkSoft, fontSize: 12)),
+            ],
+          ),
+        );
+
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        gradient: AppGradients.heroSoft,
+        borderRadius: BorderRadius.circular(22),
+        boxShadow: appCardShadow,
+      ),
+      child: Row(
+        children: [
+          tile('Overdue', overdue, _badColor),
+          tile('Due soon', urgent, _warnColor),
+          tile('Later', later, AppColors.skyText),
+        ],
+      ),
+    );
+  }
+
+  Widget _reminderCard(Reminder r, DateFormat dateFormat) {
+    final tone = _toneOf(r);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: SoftCard(
+        padding: const EdgeInsets.all(16),
+        child: Row(
+          children: [
+            Container(
+              width: 46,
+              height: 46,
+              decoration: BoxDecoration(
+                color: tone.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(15),
+              ),
+              child: Icon(_icon(r.kind), color: tone, size: 22),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(r.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          fontWeight: FontWeight.w600, fontSize: 15)),
+                  const SizedBox(height: 3),
+                  Text(
+                    [
+                      dateFormat.format(r.date),
+                      if (r.detail != null) r.detail!,
+                    ].join(' · '),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                        color: AppColors.inkSoft, fontSize: 12),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 10),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Text(
+                  _money(r.amountMinor, r.currencyCode),
+                  style: const TextStyle(
+                      fontWeight: FontWeight.w700, fontSize: 15),
+                ),
+                const SizedBox(height: 6),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: tone.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(99),
+                  ),
+                  child: Text(
+                    _when(r),
+                    style: TextStyle(
+                        color: tone,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(backgroundColor: Colors.transparent, body: _body());
@@ -157,43 +277,37 @@ class _RemindersScreenState extends State<RemindersScreen> {
                     ),
                 ],
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 16),
               if (reminders.isEmpty)
-                const Card(
-                  child: Padding(
-                    padding: EdgeInsets.all(20),
-                    child: Text('Nothing is due. You are all caught up.'),
+                SoftCard(
+                  padding: const EdgeInsets.all(28),
+                  child: Column(
+                    children: [
+                      Container(
+                        width: 52,
+                        height: 52,
+                        decoration: BoxDecoration(
+                          color: AppColors.positive.withValues(alpha: 0.10),
+                          borderRadius: BorderRadius.circular(18),
+                        ),
+                        child: const Icon(Icons.check_circle_outline,
+                            color: AppColors.positive),
+                      ),
+                      const SizedBox(height: 12),
+                      const Text('Nothing is due',
+                          style: TextStyle(
+                              fontWeight: FontWeight.w700, fontSize: 16)),
+                      const SizedBox(height: 4),
+                      const Text('You are all caught up.',
+                          style: TextStyle(color: AppColors.inkSoft)),
+                    ],
                   ),
                 )
-              else
-                for (final r in reminders)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: Card(
-                      child: ListTile(
-                        leading: Icon(
-                          _icon(r.kind),
-                          color: r.isOverdue
-                              ? _badColor
-                              : r.isUrgent
-                                  ? _warnColor
-                                  : null,
-                        ),
-                        title: Text(r.title,
-                            style:
-                                const TextStyle(fontWeight: FontWeight.w600)),
-                        subtitle: Text([
-                          _when(r),
-                          dateFormat.format(r.date),
-                          if (r.detail != null) r.detail!,
-                        ].join(' · ')),
-                        trailing: Text(
-                          _money(r.amountMinor, r.currencyCode),
-                          style: const TextStyle(fontWeight: FontWeight.w700),
-                        ),
-                      ),
-                    ),
-                  ),
+              else ...[
+                _overview(reminders),
+                const SizedBox(height: 16),
+                for (final r in reminders) _reminderCard(r, dateFormat),
+              ],
             ],
           ),
         ),
