@@ -548,8 +548,35 @@ class _CombinedFlowPainter extends CustomPainter {
     final usable = size.height * 0.84;
     final scale = usable / biggest;
 
-    // The trunk in the middle is drawn by each ribbon carrying on into it, so
-    // there is no seam where they meet.
+    // One pipe in the middle. Its left face is as tall as everything coming
+    // in, its right face as tall as everything going out, so a month that
+    // spends more than it earns has a pipe that widens.
+    final trunkLeft = cx - half;
+    final trunkRight = cx + half;
+    final inH = math.max(4.0, inTotal * scale);
+    final outH = math.max(4.0, outTotal * scale);
+    final inTop = (size.height - inH) / 2;
+    final outTop = (size.height - outH) / 2;
+    const pipeIn = Color(0xFF3E9E7A);
+    const pipeOut = Color(0xFFC44BA6);
+
+    final pipe = Path()
+      ..moveTo(trunkLeft, inTop)
+      ..cubicTo(cx, inTop, cx, outTop, trunkRight, outTop)
+      ..lineTo(trunkRight, outTop + outH)
+      ..cubicTo(cx, outTop + outH, cx, inTop + inH, trunkLeft, inTop + inH)
+      ..close();
+    canvas.drawPath(
+      pipe,
+      Paint()
+        ..shader = const LinearGradient(
+          begin: Alignment.centerLeft,
+          end: Alignment.centerRight,
+          colors: [pipeIn, Color(0xFF8B5CF6), pipeOut],
+          stops: [0.0, 0.5, 1.0],
+        ).createShader(Rect.fromLTRB(
+            trunkLeft, 0, trunkRight, size.height)),
+    );
 
     void side({
       required List<double> values,
@@ -562,10 +589,9 @@ class _CombinedFlowPainter extends CustomPainter {
       if (values.isEmpty || total <= 0) return;
       final n = values.length;
       final slot = size.height / n;
-      final stackH = total * scale;
-      var stackY = (size.height - stackH) / 2;
       final xEdge = left ? xLeft : xRight;
-      final xStem = left ? cx - half : cx + half;
+      final xStem = left ? trunkLeft + 0.5 : trunkRight - 0.5;
+      var stackY = left ? inTop : outTop;
 
       for (var i = 0; i < n; i++) {
         final share = values[i] / total;
@@ -584,13 +610,10 @@ class _CombinedFlowPainter extends CustomPainter {
 
         // The curve from the category to the edge of the trunk, then the
         // straight part inside the trunk: one path, so there is no join.
-        // The curve meets the straight part inside the trunk, and the two
-        // sides overlap by half a pixel so no hairline shows in the middle.
+        // Each ribbon runs from its category to the face of the pipe.
         final path = left
-            ? (_ribbon(xEdge, e0, e1, xStem, s0, s1)
-              ..addRect(Rect.fromLTRB(xStem, s0, cx + 0.5, s1)))
-            : (_ribbon(xStem, s0, s1, xEdge, e0, e1)
-              ..addRect(Rect.fromLTRB(cx - 0.5, s0, xStem, s1)));
+            ? _ribbon(xEdge, e0, e1, xStem, s0, s1)
+            : _ribbon(xStem, s0, s1, xEdge, e0, e1);
         (left ? incomePaths : expensePaths).add(path);
 
         final dim = highlightIndex != null &&
@@ -600,23 +623,27 @@ class _CombinedFlowPainter extends CustomPainter {
           path,
           Paint()
             ..shader = LinearGradient(
-              // Deepest in the trunk, lighter out at the category, so each
-              // ribbon reads as one piece.
-              begin: left ? Alignment.centerRight : Alignment.centerLeft,
-              end: left ? Alignment.centerLeft : Alignment.centerRight,
-              colors: dim
+              // Its own colour at the category, the pipe's colour where it
+              // joins, so the strands melt into one pipe.
+              begin: Alignment.centerLeft,
+              end: Alignment.centerRight,
+              colors: left
                   ? [
-                      color.withValues(alpha: 0.16),
-                      color.withValues(alpha: 0.08),
+                      color.withValues(
+                          alpha: dim ? 0.12 : (strong ? 0.8 : 0.55)),
+                      pipeIn.withValues(
+                          alpha: dim ? 0.12 : (strong ? 1.0 : 0.85)),
                     ]
                   : [
-                      color.withValues(alpha: strong ? 0.85 : 0.62),
-                      color.withValues(alpha: strong ? 0.5 : 0.34),
+                      pipeOut.withValues(
+                          alpha: dim ? 0.12 : (strong ? 1.0 : 0.85)),
+                      color.withValues(
+                          alpha: dim ? 0.12 : (strong ? 0.8 : 0.55)),
                     ],
             ).createShader(
               left
-                  ? Rect.fromLTRB(xEdge, 0, cx, size.height)
-                  : Rect.fromLTRB(cx, 0, xEdge, size.height),
+                  ? Rect.fromLTRB(xEdge, 0, xStem, size.height)
+                  : Rect.fromLTRB(xStem, 0, xEdge, size.height),
             ),
         );
 
