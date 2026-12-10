@@ -129,6 +129,67 @@ class _CategoriesScreenState extends State<CategoriesScreen> {
     });
   }
 
+  Widget _categoryRow(FinanceCategory category, bool last) {
+    final on = category.isActive;
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      decoration: BoxDecoration(
+        border: last
+            ? null
+            : const Border(bottom: BorderSide(color: AppColors.outline)),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 40,
+            height: 40,
+            decoration: BoxDecoration(
+              color: on ? AppColors.background : Colors.transparent,
+              borderRadius: BorderRadius.circular(13),
+              border: on ? null : Border.all(color: AppColors.outline),
+            ),
+            child: Icon(categoryIcon(category.icon),
+                size: 20,
+                color: on ? AppColors.violet : AppColors.inkSoft),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              category.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w600,
+                color: on ? AppColors.ink : AppColors.inkSoft,
+              ),
+            ),
+          ),
+          if (!on)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+              decoration: BoxDecoration(
+                color: AppColors.background,
+                borderRadius: BorderRadius.circular(99),
+              ),
+              child: const Text('Hidden',
+                  style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.inkSoft)),
+            ),
+          if (_canEdit)
+            Switch(
+              value: on,
+              onChanged: _busy
+                  ? null
+                  : (value) => _run(() => _service.setActive(category.id, value)),
+            ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final visible = searchCategories(
@@ -212,9 +273,10 @@ class _CategoriesScreenState extends State<CategoriesScreen> {
                 child: Center(child: CircularProgressIndicator()),
               )
             else if (_error != null)
-              Card(
+              SoftCard(
+                padding: const EdgeInsets.all(20),
                 child: Padding(
-                  padding: const EdgeInsets.all(20),
+                  padding: EdgeInsets.zero,
                   child: Column(
                     children: [
                       const Icon(Icons.cloud_off_outlined, size: 36),
@@ -231,59 +293,72 @@ class _CategoriesScreenState extends State<CategoriesScreen> {
                 ),
               )
             else if (visible.isEmpty)
-              const Padding(
-                padding: EdgeInsets.all(32),
-                child: Center(child: Text('No categories found.')),
+              SoftCard(
+                padding: const EdgeInsets.all(32),
+                child: const Center(
+                  child: Text('No categories found.',
+                      style: TextStyle(color: AppColors.inkSoft)),
+                ),
               )
             else
               for (final group in groups) ...[
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(4, 14, 4, 6),
-                  child: Text(
-                    group.key.toUpperCase(),
-                    style: TextStyle(
-                      color: AppColors.inkSoft,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: 0.6,
-                    ),
-                  ),
-                ),
-                Card(
-                  child: Column(
+                  padding: const EdgeInsets.fromLTRB(4, 18, 4, 10),
+                  child: Row(
                     children: [
-                      for (final category in group.value)
-                        ListTile(
-                          dense: true,
-                          leading: Icon(categoryIcon(category.icon), size: 20),
-                          title: Text(
-                            category.name,
-                            style: TextStyle(
-                              color: category.isActive
-                                  ? null
-                                  : AppColors.inkSoft,
-                            ),
-                          ),
-                          subtitle: category.isActive ? null : const Text('Hidden'),
-                          trailing: _canEdit
-                              ? Switch(
-                                  value: category.isActive,
-                                  onChanged: _busy
-                                      ? null
-                                      : (value) => _run(() => _service
-                                          .setActive(category.id, value)),
-                                )
-                              : null,
+                      CardTitle(group.key),
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 9, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(99),
+                          border: Border.all(color: AppColors.outline),
                         ),
+                        child: Text('${group.value.length}',
+                            style: const TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                                color: AppColors.inkSoft)),
+                      ),
                     ],
                   ),
                 ),
+                SoftCard(
+                  padding: const EdgeInsets.symmetric(horizontal: 18),
+                  child: Column(
+                    children: [
+                      for (var i = 0; i < group.value.length; i++)
+                        _categoryRow(
+                            group.value[i], i == group.value.length - 1),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 4),
               ],
-            const SizedBox(height: 16),
-            Text(
-              'Hidden categories stay on past transactions and budgets but are not offered when adding new ones. '
-              'Categories are never renamed or deleted, so your history stays intact.',
-              style: TextStyle(color: AppColors.inkSoft, fontSize: 11),
+            const SizedBox(height: 20),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.6),
+                borderRadius: BorderRadius.circular(18),
+              ),
+              child: const Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(Icons.info_outline, size: 15, color: AppColors.inkSoft),
+                  SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Hidden categories stay on past transactions and budgets but are not offered when adding new ones. '
+                      'Categories are never renamed or deleted, so your history stays intact.',
+                      style: TextStyle(color: AppColors.inkSoft, fontSize: 12),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ],
         ),
