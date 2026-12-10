@@ -839,21 +839,6 @@ class _YearlyTrendsScreenState extends State<YearlyTrendsScreen> {
     );
   }
 
-  Widget _miniAmount(String label, int amount, Color color) {
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Text('$label ',
-            style: TextStyle(color: AppColors.inkSoft, fontSize: 11)),
-        Text(
-          _money(amount),
-          style: TextStyle(
-              color: color, fontSize: 11, fontWeight: FontWeight.w700),
-        ),
-      ],
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final dateLabel = yearLabel;

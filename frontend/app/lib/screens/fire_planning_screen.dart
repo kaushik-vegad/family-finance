@@ -780,7 +780,7 @@ class _FirePlanningScreenState extends State<FirePlanningScreen> {
                                   SizedBox(
                                     width: 125,
                                     child: DropdownButtonFormField<String>(
-                                      value: _selectedCurrency,
+                                      initialValue: _selectedCurrency,
                                       isExpanded: true,
                                       decoration: const InputDecoration(
                                         labelText: 'Currency',
@@ -802,7 +802,7 @@ class _FirePlanningScreenState extends State<FirePlanningScreen> {
                                     SizedBox(
                                       width: 125,
                                       child: DropdownButtonFormField<String>(
-                                        value: _planScope,
+                                        initialValue: _planScope,
                                         isExpanded: true,
                                         decoration: const InputDecoration(
                                           labelText: 'Plan scope',

@@ -30,7 +30,7 @@ class _InviteDialogState extends State<InviteDialog> {
               decoration: const InputDecoration(labelText: 'Email address')),
           const SizedBox(height: 12),
           DropdownButtonFormField<String>(
-              value: _role,
+              initialValue: _role,
               decoration: const InputDecoration(labelText: 'Role'),
               items: const [
                 DropdownMenuItem(

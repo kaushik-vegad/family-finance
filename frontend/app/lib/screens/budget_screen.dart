@@ -1224,7 +1224,7 @@ class _BudgetScreenState extends State<BudgetScreen> {
                 SizedBox(
                   width: 220,
                   child: DropdownButtonFormField<String>(
-                    value: _planScope,
+                    initialValue: _planScope,
                     decoration: const InputDecoration(labelText: 'Plan scope'),
                     items: const [
                       DropdownMenuItem(
@@ -1598,7 +1598,7 @@ class _BudgetDialogState extends State<_BudgetDialog> {
               if (widget.canChoosePlanScope) ...[
                 const SizedBox(height: 12),
                 DropdownButtonFormField<String>(
-                  value: _planScope,
+                  initialValue: _planScope,
                   decoration:
                       const InputDecoration(labelText: 'Who owns this budget?'),
                   items: const [

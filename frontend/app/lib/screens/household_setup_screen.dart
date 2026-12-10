@@ -168,7 +168,7 @@ class _HouseholdSetupScreenState extends State<HouseholdSetupScreen> {
                     hintText: 'e.g. Patel Family')),
             const SizedBox(height: 12),
             DropdownButtonFormField<String>(
-              value: _currency,
+              initialValue: _currency,
               decoration: const InputDecoration(labelText: 'Default currency'),
               items: _currencies
                   .map((currency) =>

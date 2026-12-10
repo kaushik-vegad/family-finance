@@ -189,7 +189,7 @@ class _AccountDialogState extends State<AccountDialog> {
                     children: [
                       Expanded(
                         child: DropdownButtonFormField<int>(
-                          value: _statementClosingDay,
+                          initialValue: _statementClosingDay,
                           decoration: const InputDecoration(
                             labelText: 'Statement closing day',
                           ),
@@ -208,7 +208,7 @@ class _AccountDialogState extends State<AccountDialog> {
                       const SizedBox(width: 12),
                       Expanded(
                         child: DropdownButtonFormField<int>(
-                          value: _paymentDueDay,
+                          initialValue: _paymentDueDay,
                           decoration: const InputDecoration(
                             labelText: 'Payment due day',
                           ),
@@ -566,7 +566,7 @@ class _CreditCardSettingsDialogState extends State<CreditCardSettingsDialog> {
                 ),
                 const SizedBox(height: 12),
                 DropdownButtonFormField<int>(
-                  value: _statementClosingDay,
+                  initialValue: _statementClosingDay,
                   decoration: const InputDecoration(
                     labelText: 'Statement closing day',
                   ),
@@ -583,7 +583,7 @@ class _CreditCardSettingsDialogState extends State<CreditCardSettingsDialog> {
                 ),
                 const SizedBox(height: 12),
                 DropdownButtonFormField<int>(
-                  value: _paymentDueDay,
+                  initialValue: _paymentDueDay,
                   decoration: const InputDecoration(
                     labelText: 'Payment due day',
                   ),

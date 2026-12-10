@@ -135,7 +135,7 @@ class _TransactionDialogState extends State<TransactionDialog> {
                   const SizedBox(height: 12),
                 ],
                 DropdownButtonFormField<String>(
-                    value: _type,
+                    initialValue: _type,
                     decoration:
                         const InputDecoration(labelText: 'Transaction type'),
                     items: const [
@@ -151,7 +151,7 @@ class _TransactionDialogState extends State<TransactionDialog> {
                         })),
                 const SizedBox(height: 12),
                 DropdownButtonFormField<String>(
-                    value: _accountId,
+                    initialValue: _accountId,
                     decoration:
                         const InputDecoration(labelText: 'From account'),
                     items: widget.accounts
@@ -167,7 +167,7 @@ class _TransactionDialogState extends State<TransactionDialog> {
                 if (transfer) ...[
                   const SizedBox(height: 12),
                   DropdownButtonFormField<String>(
-                      value: _targetId,
+                      initialValue: _targetId,
                       decoration:
                           const InputDecoration(labelText: 'To account'),
                       items: _eligibleTargets
