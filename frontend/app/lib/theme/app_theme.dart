@@ -156,6 +156,12 @@ ThemeData buildAppTheme() {
       indicatorShape: pill,
     ),
     dividerTheme: const DividerThemeData(color: AppColors.outline),
+    progressIndicatorTheme: const ProgressIndicatorThemeData(
+      color: AppColors.violetSoft,
+      linearTrackColor: Color(0xFFEEEDFB),
+      linearMinHeight: 8,
+      borderRadius: BorderRadius.all(Radius.circular(99)),
+    ),
     snackBarTheme: SnackBarThemeData(
       behavior: SnackBarBehavior.floating,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
