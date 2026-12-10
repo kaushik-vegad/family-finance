@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:intl/intl.dart';
 import '../theme/app_theme.dart';
+import '../widgets/category_breakdown_card.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -521,79 +522,6 @@ class _YearlyTrendsScreenState extends State<YearlyTrendsScreen> {
     );
   }
 
-  Widget _categorySection(String type) {
-    final items = _categoryTotals(type);
-    final total = type == 'income' ? _incomeTotal : _expenseTotal;
-    final color = type == 'income' ? _incomeColor : _expenseColor;
-    final label =
-        type == 'income' ? 'Top income categories' : 'Top expense categories';
-
-    if (items.isEmpty) {
-      return _sectionCard(
-        title: label,
-        icon: Icons.pie_chart_outline_rounded,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 18),
-          child: Center(
-            child: Text(
-                'No ${type == 'income' ? 'income' : 'expense'} records for this year.'),
-          ),
-        ),
-      );
-    }
-
-    return _sectionCard(
-      title: label,
-      icon: Icons.pie_chart_outline_rounded,
-      child: Column(
-        children: items.map((item) {
-          final percentage = total == 0 ? 0.0 : item.amount / total * 100;
-          return Padding(
-            padding: const EdgeInsets.only(bottom: 14),
-            child: Column(
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        item.category,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontWeight: FontWeight.w600),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        Text(_money(item.amount),
-                            style:
-                                const TextStyle(fontWeight: FontWeight.w700)),
-                        Text('${percentage.toStringAsFixed(1)}%',
-                            style: TextStyle(
-                                color: AppColors.inkSoft, fontSize: 11)),
-                      ],
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 7),
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(20),
-                  child: LinearProgressIndicator(
-                    value: (percentage / 100).clamp(0.0, 1.0),
-                    minHeight: 9,
-                    color: color,
-                    backgroundColor: AppColors.outline,
-                  ),
-                ),
-              ],
-            ),
-          );
-        }).toList(),
-      ),
-    );
-  }
-
   Widget _yearComparisonTile({
     required String label,
     required int current,
@@ -993,23 +921,18 @@ class _YearlyTrendsScreenState extends State<YearlyTrendsScreen> {
                 const SizedBox(height: 16),
                 _yearOverYearSection(),
                 const SizedBox(height: 16),
-                LayoutBuilder(builder: (context, c) {
-                  if (c.maxWidth < 900) {
-                    return Column(children: [
-                      _categorySection('expense'),
-                      const SizedBox(height: 16),
-                      _categorySection('income'),
-                    ]);
-                  }
-                  return Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(child: _categorySection('expense')),
-                      const SizedBox(width: 16),
-                      Expanded(child: _categorySection('income')),
-                    ],
-                  );
-                }),
+                CategoryBreakdownCard(
+                  income: [
+                    for (final i in _categoryTotals('income'))
+                      BreakdownItem(i.category, i.amount),
+                  ],
+                  expenses: [
+                    for (final i in _categoryTotals('expense'))
+                      BreakdownItem(i.category, i.amount),
+                  ],
+                  money: (v) => _money(v),
+                  periodLabel: yearLabel,
+                ),
                 const SizedBox(height: 16),
                 _monthlyBreakdown(),
                 const SizedBox(height: 12),
