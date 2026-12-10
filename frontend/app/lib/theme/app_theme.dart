@@ -1,0 +1,301 @@
+import 'package:material_ui/material_ui.dart';
+
+/// Colours for the soft-gradient look: sky blue, violet and pink on white.
+///
+/// Text colours were chosen to keep at least 4.5:1 contrast on white. The
+/// brighter cyan and pink are for large numbers, gradients and shapes only.
+class AppColors {
+  const AppColors._();
+
+  static const Color background = Color(0xFFF3F4FF);
+  static const Color ink = Color(0xFF1B1840);
+  static const Color inkSoft = Color(0xFF4B4A74);
+  static const Color outline = Color(0xFFE6E5F6);
+
+  static const Color sky = Color(0xFF38BDF8);
+  static const Color skyText = Color(0xFF0C7FB0);
+  static const Color violet = Color(0xFF6D28D9);
+  static const Color violetSoft = Color(0xFF8B5CF6);
+  static const Color lilac = Color(0xFFC084FC);
+  static const Color pink = Color(0xFFEC4899);
+  static const Color pinkText = Color(0xFFC026A3);
+
+  static const Color positive = Color(0xFF15803D);
+  static const Color negative = Color(0xFFB91C1C);
+}
+
+class AppGradients {
+  const AppGradients._();
+
+  /// Buttons, active navigation and the hero card.
+  static const LinearGradient primary = LinearGradient(
+    begin: Alignment.centerLeft,
+    end: Alignment.centerRight,
+    colors: [AppColors.lilac, Color(0xFF6D8BFF), AppColors.sky],
+    stops: [0, 0.55, 1],
+  );
+
+  static const LinearGradient hero = LinearGradient(
+    begin: Alignment.topLeft,
+    end: Alignment.bottomRight,
+    colors: [AppColors.sky, Color(0xFF7C8CFF), AppColors.lilac],
+    stops: [0, 0.55, 1],
+  );
+}
+
+/// Soft shadow shared by cards.
+const List<BoxShadow> appCardShadow = [
+  BoxShadow(
+    color: Color(0x1A6366F1),
+    blurRadius: 28,
+    offset: Offset(0, 10),
+  ),
+];
+
+ThemeData buildAppTheme() {
+  final scheme = ColorScheme.fromSeed(
+    seedColor: AppColors.violetSoft,
+    brightness: Brightness.light,
+  ).copyWith(
+    primary: AppColors.violet,
+    secondary: AppColors.skyText,
+    tertiary: AppColors.pinkText,
+    surface: Colors.white,
+    onSurface: AppColors.ink,
+    error: AppColors.negative,
+  );
+
+  const pill = StadiumBorder();
+
+  return ThemeData(
+    useMaterial3: true,
+    colorScheme: scheme,
+    scaffoldBackgroundColor: AppColors.background,
+    appBarTheme: const AppBarTheme(
+      backgroundColor: Colors.transparent,
+      surfaceTintColor: Colors.transparent,
+      elevation: 0,
+      scrolledUnderElevation: 0,
+      foregroundColor: AppColors.ink,
+    ),
+    cardTheme: CardThemeData(
+      color: Colors.white,
+      surfaceTintColor: Colors.transparent,
+      elevation: 0,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+      margin: EdgeInsets.zero,
+    ),
+    dialogTheme: DialogThemeData(
+      backgroundColor: Colors.white,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
+    ),
+    bottomSheetTheme: const BottomSheetThemeData(
+      backgroundColor: Colors.white,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+    ),
+    filledButtonTheme: FilledButtonThemeData(
+      style: FilledButton.styleFrom(
+        minimumSize: const Size(64, 48),
+        shape: pill,
+        textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+      ),
+    ),
+    outlinedButtonTheme: OutlinedButtonThemeData(
+      style: OutlinedButton.styleFrom(
+        minimumSize: const Size(64, 48),
+        shape: pill,
+        foregroundColor: AppColors.violet,
+        side: const BorderSide(color: Color(0xFFA78BFA), width: 1.5),
+        textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+      ),
+    ),
+    textButtonTheme: TextButtonThemeData(
+      style: TextButton.styleFrom(
+        shape: pill,
+        foregroundColor: AppColors.violet,
+      ),
+    ),
+    floatingActionButtonTheme: const FloatingActionButtonThemeData(
+      backgroundColor: AppColors.violet,
+      foregroundColor: Colors.white,
+      shape: StadiumBorder(),
+    ),
+    chipTheme: ChipThemeData(
+      shape: const StadiumBorder(),
+      side: const BorderSide(color: Color(0xFFD4D3F0)),
+      backgroundColor: Colors.white,
+      selectedColor: const Color(0xFFF5F0FF),
+      labelStyle: const TextStyle(color: AppColors.inkSoft),
+    ),
+    inputDecorationTheme: InputDecorationTheme(
+      filled: true,
+      fillColor: const Color(0xFFF8F8FF),
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(16),
+        borderSide: BorderSide.none,
+      ),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(16),
+        borderSide: const BorderSide(color: AppColors.outline),
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(16),
+        borderSide: const BorderSide(color: AppColors.violetSoft, width: 1.6),
+      ),
+    ),
+    navigationBarTheme: NavigationBarThemeData(
+      backgroundColor: Colors.white,
+      surfaceTintColor: Colors.transparent,
+      indicatorColor: const Color(0xFFEDE9FE),
+      indicatorShape: pill,
+    ),
+    dividerTheme: const DividerThemeData(color: AppColors.outline),
+    snackBarTheme: SnackBarThemeData(
+      behavior: SnackBarBehavior.floating,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+    ),
+  );
+}
+
+/// The sky-blue and lilac glow behind a screen. Put it around a Scaffold body.
+class GradientBackdrop extends StatelessWidget {
+  const GradientBackdrop({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return DecoratedBox(
+      decoration: const BoxDecoration(
+        color: AppColors.background,
+        gradient: RadialGradient(
+          center: Alignment.topLeft,
+          radius: 1.1,
+          colors: [Color(0xFFD5F1FF), AppColors.background],
+        ),
+      ),
+      child: DecoratedBox(
+        decoration: const BoxDecoration(
+          gradient: RadialGradient(
+            center: Alignment.bottomRight,
+            radius: 1.0,
+            colors: [Color(0x66F3D9FF), Color(0x00F3D9FF)],
+          ),
+        ),
+        child: child,
+      ),
+    );
+  }
+}
+
+/// A rounded white card with the soft shadow, used on the dashboard.
+class SoftCard extends StatelessWidget {
+  const SoftCard({
+    super.key,
+    required this.child,
+    this.padding = const EdgeInsets.all(20),
+  });
+
+  final Widget child;
+  final EdgeInsetsGeometry padding;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: padding,
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(24),
+        boxShadow: appCardShadow,
+      ),
+      child: child,
+    );
+  }
+}
+
+/// Small uppercase title used at the top of a card.
+class CardTitle extends StatelessWidget {
+  const CardTitle(this.text, {super.key});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Text(
+      text.toUpperCase(),
+      style: const TextStyle(
+        fontSize: 12,
+        fontWeight: FontWeight.w700,
+        letterSpacing: 0.8,
+        color: AppColors.inkSoft,
+      ),
+    );
+  }
+}
+
+/// A pill button filled with the main gradient.
+class GradientButton extends StatelessWidget {
+  const GradientButton({
+    super.key,
+    required this.label,
+    required this.onPressed,
+    this.icon,
+  });
+
+  final String label;
+  final VoidCallback? onPressed;
+  final IconData? icon;
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = onPressed != null;
+    return Opacity(
+      opacity: enabled ? 1 : 0.5,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: AppGradients.primary,
+          borderRadius: BorderRadius.circular(999),
+          boxShadow: const [
+            BoxShadow(
+              color: Color(0x477C5CFF),
+              blurRadius: 20,
+              offset: Offset(0, 8),
+            ),
+          ],
+        ),
+        child: Material(
+          color: Colors.transparent,
+          shape: const StadiumBorder(),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onPressed,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 13),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (icon != null) ...[
+                    Icon(icon, size: 18, color: Colors.white),
+                    const SizedBox(width: 8),
+                  ],
+                  Text(
+                    label,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
