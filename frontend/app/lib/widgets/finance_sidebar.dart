@@ -11,6 +11,7 @@ enum FinanceSection {
   categories,
   budget,
   forecast,
+  reminders,
   cashFlow,
   balanceSheet,
   netWorth,
@@ -33,6 +34,7 @@ extension FinanceSectionDetails on FinanceSection {
         FinanceSection.categories => 'Categories',
         FinanceSection.budget => 'Budget',
         FinanceSection.forecast => 'Safe to spend',
+        FinanceSection.reminders => 'Reminders',
         FinanceSection.cashFlow => 'Cash Flow',
         FinanceSection.balanceSheet => 'Balance Sheet',
         FinanceSection.netWorth => 'Net Worth',
@@ -61,6 +63,8 @@ extension FinanceSectionDetails on FinanceSection {
         FinanceSection.categories =>
           'Organise expense and income categories used everywhere.',
         FinanceSection.budget => 'Plan monthly spending limits by category.',
+        FinanceSection.reminders =>
+          'Card bills, EMIs and recurring payments that are due soon.',
         FinanceSection.forecast =>
           'See what is safe to spend and how your balance will move.',
         FinanceSection.cashFlow =>
@@ -92,6 +96,7 @@ extension FinanceSectionDetails on FinanceSection {
         FinanceSection.categories => Icons.category_outlined,
         FinanceSection.budget => Icons.pie_chart_outline_rounded,
         FinanceSection.forecast => Icons.savings_outlined,
+        FinanceSection.reminders => Icons.notifications_none_rounded,
         FinanceSection.cashFlow => Icons.show_chart_rounded,
         FinanceSection.balanceSheet => Icons.account_balance_outlined,
         FinanceSection.netWorth => Icons.area_chart_outlined,
@@ -113,6 +118,7 @@ extension FinanceSectionDetails on FinanceSection {
       this == FinanceSection.categories ||
       this == FinanceSection.budget ||
       this == FinanceSection.forecast ||
+      this == FinanceSection.reminders ||
       this == FinanceSection.balanceSheet ||
       this == FinanceSection.netWorth ||
       this == FinanceSection.reports ||
@@ -147,6 +153,7 @@ class FinanceSidebar extends StatelessWidget {
     FinanceSection.categories,
     FinanceSection.budget,
     FinanceSection.forecast,
+    FinanceSection.reminders,
     FinanceSection.cashFlow,
     FinanceSection.balanceSheet,
     FinanceSection.netWorth,

@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# Runs tools/security_audit.sql on a THROWAWAY local PostgreSQL built from the migrations.
+# No Docker, no Supabase, no hosted project: nothing leaves this machine.
+#
+# Usage (from the repository root, as a normal user, not root):
+#   bash tools/security_audit_local.sh
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+if [ "$(id -u)" = "0" ]; then
+  echo "Run this as a normal user (PostgreSQL refuses to start as root)." >&2
+  exit 1
+fi
+
+PGBIN="${PGBIN:-$(ls -d /usr/lib/postgresql/*/bin 2>/dev/null | sort -V | tail -1 || true)}"
+if [ -z "$PGBIN" ] || [ ! -x "$PGBIN/initdb" ]; then
+  echo "PostgreSQL server not found. Install it with: sudo apt install postgresql" >&2
+  exit 1
+fi
+PSQL_BIN="$PGBIN/psql"
+[ -x "$PSQL_BIN" ] || PSQL_BIN="$(command -v psql)"
+
+WORK="$(mktemp -d)"
+PORT="${PGPORT:-55432}"
+cleanup() {
+  "$PGBIN/pg_ctl" -D "$WORK/data" stop -m fast >/dev/null 2>&1 || true
+  rm -rf "$WORK"
+}
+trap cleanup EXIT
+
+"$PGBIN/initdb" -D "$WORK/data" -A trust -U postgres >/dev/null
+"$PGBIN/pg_ctl" -D "$WORK/data" -o "-p $PORT -k $WORK" -l "$WORK/log" -w start >/dev/null
+
+run() { "$PSQL_BIN" -h "$WORK" -p "$PORT" -U postgres -v ON_ERROR_STOP=1 -q "$@"; }
+
+run -c "create database ff"
+
+# Minimal stand-in for the Supabase pieces the migrations rely on.
+run -d ff <<'SQL'
+create schema extensions;
+create schema auth;
+create role anon nologin;
+create role authenticated nologin;
+create role service_role nologin;
+create role supabase_admin nologin;
+grant usage on schema public, extensions to anon, authenticated, service_role;
+create table auth.users(id uuid primary key default gen_random_uuid(), email text, raw_user_meta_data jsonb);
+create function auth.uid() returns uuid language sql stable as
+  $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
+grant usage on schema auth to authenticated, anon, service_role;
+alter default privileges in schema public grant all on tables to anon, authenticated, service_role;
+alter default privileges in schema public grant execute on functions to anon, authenticated, service_role;
+SQL
+
+echo "Applying migrations..."
+for f in $(ls "$ROOT"/supabase/migrations/*.sql | sort); do
+  echo "  $(basename "$f")"
+  run -d ff -f "$f" >/dev/null
+done
+
+
+echo
+echo "=== Security audit (rows below need a look; see tools/security_audit.sql) ==="
+run -d ff -f "$ROOT/tools/security_audit.sql" -P pager=off -P format=aligned
