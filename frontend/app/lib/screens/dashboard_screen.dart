@@ -1321,7 +1321,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 )
               else
                 SoftCard(
-                  padding: EdgeInsets.zero,
+                  padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
                   child: Column(
                     children:
                         _transactions.take(10).map(_transactionTile).toList(),
@@ -2222,8 +2222,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
           if (institution.isNotEmpty) institution,
           if (lastFour.isNotEmpty) '•••• $lastFour',
         ].join(' · ');
-        final tint =
-            isShared ? const Color(0xFF7B61A8) : const Color(0xFF246BFD);
+        final tint = isShared ? AppColors.violet : AppColors.skyText;
 
         final balanceValue = account['current_balance_minor'];
         final balanceMinor = balanceValue is num
@@ -2254,9 +2253,10 @@ final utilization = creditLimitMinor != null && creditLimitMinor > 0
 
         return Card(
           clipBehavior: Clip.antiAlias,
+          elevation: 3,
+          shadowColor: const Color(0x336366F1),
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(18),
-            side: const BorderSide(color: Color(0xFFE8ECF3)),
+            borderRadius: BorderRadius.circular(24),
           ),
           child: Padding(
             padding: const EdgeInsets.all(16),
@@ -2513,39 +2513,54 @@ final utilization = creditLimitMinor != null && creditLimitMinor > 0
         : type == 'expense'
             ? '−'
             : '';
-    return ListTile(
-      leading: CircleAvatar(
-        backgroundColor:
-            (positive ? const Color(0xFF159C67) : const Color(0xFF68758A))
-                .withValues(alpha: 0.12),
-        child: Icon(
-            type == 'income'
-                ? Icons.south_west
-                : type == 'expense'
-                    ? Icons.north_east
-                    : Icons.swap_horiz,
-            color:
-                positive ? const Color(0xFF159C67) : const Color(0xFF68758A)),
+    final accent = positive
+        ? AppColors.positive
+        : type == 'expense'
+            ? AppColors.pinkText
+            : AppColors.violet;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        border: Border.all(color: AppColors.outline),
+        borderRadius: BorderRadius.circular(16),
       ),
-      title: Wrap(
-        spacing: 8,
-        runSpacing: 4,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: [
-          Text(row['category_name'] as String,
-              style: const TextStyle(fontWeight: FontWeight.w600)),
-          if (isReversal)
-            _transactionStatusBadge('REVERSAL', const Color(0xFF7B61A8))
-          else if (isReversed)
-            _transactionStatusBadge('REVERSED', const Color(0xFF68758A)),
-        ],
+      child: ListTile(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        leading: CircleAvatar(
+          backgroundColor: accent.withValues(alpha: 0.12),
+          child: Icon(
+              type == 'income'
+                  ? Icons.south_west
+                  : type == 'expense'
+                      ? Icons.north_east
+                      : Icons.swap_horiz,
+              color: accent),
+        ),
+        title: Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(row['category_name'] as String,
+                style: const TextStyle(fontWeight: FontWeight.w600)),
+            if (isReversal)
+              _transactionStatusBadge('REVERSAL', AppColors.violet)
+            else if (isReversed)
+              _transactionStatusBadge('REVERSED', AppColors.inkSoft),
+          ],
+        ),
+        subtitle: Text(
+            '${row['description'] ?? accountName} · ${date == null ? '' : DateFormat('d MMM yyyy').format(date)}'),
+        trailing: Text('$sign${_money(amount, currency)}',
+            style: TextStyle(
+                fontWeight: FontWeight.bold,
+                color: positive
+                    ? AppColors.positive
+                    : type == 'expense'
+                        ? AppColors.negative
+                        : AppColors.ink)),
       ),
-      subtitle: Text(
-          '${row['description'] ?? accountName} · ${date == null ? '' : DateFormat('d MMM yyyy').format(date)}'),
-      trailing: Text('$sign${_money(amount, currency)}',
-          style: TextStyle(
-              fontWeight: FontWeight.bold,
-              color: positive ? const Color(0xFF159C67) : Colors.black87)),
     );
   }
 
