@@ -9,6 +9,7 @@ import 'categories_screen.dart';
 import 'forecast_screen.dart';
 import 'investments_screen.dart';
 import 'loans_screen.dart';
+import 'net_worth_screen.dart';
 import 'statement_import_screen.dart';
 import '../models/finance_category.dart';
 import '../services/category_service.dart';
@@ -941,6 +942,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
         householdId: household['id'] as String,
         role: _role ?? 'viewer',
       );
+    }
+
+    if (_activeSection == FinanceSection.netWorth) {
+      final household = _household;
+      if (household == null) return const SizedBox.shrink();
+
+      return NetWorthScreen(householdId: household['id'] as String);
     }
 
     if (_activeSection == FinanceSection.investments) {
