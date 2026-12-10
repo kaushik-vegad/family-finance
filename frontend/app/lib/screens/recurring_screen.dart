@@ -384,11 +384,11 @@ class _RecurringScreenState extends State<RecurringScreen> {
           child: ListView(
             padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
             children: [
-              Text(
-                'Rent, EMIs, SIPs, subscriptions, salary and bills. Items set '
+              ScreenTitle(
+                title: 'Recurring',
+                subtitle: 'Rent, EMIs, SIPs, subscriptions, salary and bills. Items set '
                 'to post automatically are added when you open the app; '
                 'others wait here for you to confirm.',
-                style: TextStyle(color: AppColors.inkSoft, fontSize: 13),
               ),
               const SizedBox(height: 16),
               if (_items.isEmpty)

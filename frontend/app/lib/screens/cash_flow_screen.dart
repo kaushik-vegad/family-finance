@@ -716,16 +716,7 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
             key: const PageStorageKey<String>('cash-flow-page-list'),
             padding: const EdgeInsets.fromLTRB(20, 28, 20, 40),
             children: [
-              Text('Cash Flow',
-                  style: Theme.of(context)
-                      .textTheme
-                      .headlineMedium
-                      ?.copyWith(fontWeight: FontWeight.w600)),
-              const SizedBox(height: 4),
-              Text(
-                'Understand money coming in and going out of ${widget.householdName}.',
-                style: TextStyle(color: AppColors.inkSoft),
-              ),
+              ScreenTitle(title: 'Cash Flow', subtitle: 'Understand money coming in and going out of ${widget.householdName}.'),
               const SizedBox(height: 18),
               Wrap(
                 spacing: 12,
