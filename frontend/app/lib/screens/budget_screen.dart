@@ -706,52 +706,63 @@ class _BudgetScreenState extends State<BudgetScreen> {
     required Color color,
     String? footnote,
   }) {
-    return SizedBox(
-      width: 230,
-      child: Card(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Row(
-            children: [
-              Container(
-                width: 42,
-                height: 42,
-                decoration: BoxDecoration(
-                  color: color.withValues(alpha: 0.11),
-                  borderRadius: BorderRadius.circular(13),
-                ),
-                child: Icon(icon, color: color),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(label,
-                        style: TextStyle(
-                            color: AppColors.inkSoft, fontSize: 12)),
-                    const SizedBox(height: 5),
-                    Text(
-                      value,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                          fontSize: 17, fontWeight: FontWeight.w800),
-                    ),
-                    if (footnote != null) ...[
-                      const SizedBox(height: 2),
-                      Text(footnote,
-                          style: TextStyle(
-                              color: AppColors.inkSoft, fontSize: 10)),
-                    ],
-                  ],
-                ),
-              ),
-            ],
+    return SoftCard(
+      padding: const EdgeInsets.all(16),
+      child: Row(
+        children: [
+          Container(
+            width: 44,
+            height: 44,
+            decoration: BoxDecoration(
+              color: color.withValues(alpha: 0.11),
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Icon(icon, color: color),
           ),
-        ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(label,
+                    style: const TextStyle(
+                        color: AppColors.inkSoft, fontSize: 12)),
+                const SizedBox(height: 4),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    value,
+                    maxLines: 1,
+                    style: const TextStyle(
+                        fontSize: 19, fontWeight: FontWeight.w700),
+                  ),
+                ),
+                if (footnote != null) ...[
+                  const SizedBox(height: 2),
+                  Text(footnote,
+                      style: const TextStyle(
+                          color: AppColors.inkSoft, fontSize: 11)),
+                ],
+              ],
+            ),
+          ),
+        ],
       ),
     );
+  }
+
+  Widget _summaryRow(List<Widget> cards) {
+    return LayoutBuilder(builder: (context, c) {
+      const gap = 14.0;
+      final cols = c.maxWidth >= 720 ? cards.length : 1;
+      final w = (c.maxWidth - gap * (cols - 1)) / cols;
+      return Wrap(
+        spacing: gap,
+        runSpacing: gap,
+        children: [for (final card in cards) SizedBox(width: w, child: card)],
+      );
+    });
   }
 
   Widget _sectionCard({
@@ -760,30 +771,28 @@ class _BudgetScreenState extends State<BudgetScreen> {
     IconData? icon,
     Widget? trailing,
   }) {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(18),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                if (icon != null) ...[
-                  Icon(icon, color: _primaryColor, size: 20),
-                  const SizedBox(width: 8),
-                ],
-                Expanded(
-                  child: Text(title,
-                      style: const TextStyle(
-                          fontSize: 16, fontWeight: FontWeight.w800)),
-                ),
-                if (trailing != null) trailing,
+    return SoftCard(
+      padding: const EdgeInsets.all(20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              if (icon != null) ...[
+                Icon(icon, color: AppColors.violet, size: 20),
+                const SizedBox(width: 8),
               ],
-            ),
-            const SizedBox(height: 16),
-            child,
-          ],
-        ),
+              Expanded(
+                child: Text(title,
+                    style: const TextStyle(
+                        fontSize: 16, fontWeight: FontWeight.w700)),
+              ),
+              if (trailing != null) trailing,
+            ],
+          ),
+          const SizedBox(height: 16),
+          child,
+        ],
       ),
     );
   }
@@ -820,7 +829,12 @@ class _BudgetScreenState extends State<BudgetScreen> {
             : 'On track';
     final remaining = available - spent;
 
-    return Card(
+    return Container(
+      margin: const EdgeInsets.only(bottom: 14),
+      decoration: BoxDecoration(
+        border: Border.all(color: AppColors.outline),
+        borderRadius: BorderRadius.circular(20),
+      ),
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
@@ -840,7 +854,7 @@ class _BudgetScreenState extends State<BudgetScreen> {
                       const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
                   decoration: BoxDecoration(
                     color: color.withValues(alpha: 0.11),
-                    borderRadius: BorderRadius.circular(8),
+                    borderRadius: BorderRadius.circular(99),
                   ),
                   child: Text(
                     status,
@@ -869,10 +883,18 @@ class _BudgetScreenState extends State<BudgetScreen> {
                   ),
               ],
             ),
-            const SizedBox(height: 12),
-            Wrap(
-              spacing: 18,
-              runSpacing: 8,
+            const SizedBox(height: 14),
+            Container(
+              width: double.infinity,
+              padding:
+                  const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              decoration: BoxDecoration(
+                color: AppColors.background,
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Wrap(
+              spacing: 28,
+              runSpacing: 10,
               children: [
                 _amountLabel('Spent', _money(spent)),
                 _amountLabel('Budget', _money(limit)),
@@ -888,23 +910,27 @@ class _BudgetScreenState extends State<BudgetScreen> {
                   valueColor: remaining < 0 ? _expenseColor : _incomeColor,
                 ),
               ],
+              ),
             ),
-            const SizedBox(height: 11),
+            const SizedBox(height: 14),
             ClipRRect(
               borderRadius: BorderRadius.circular(20),
               child: LinearProgressIndicator(
                 value: ratio.clamp(0.0, 1.0).toDouble(),
-                minHeight: 9,
+                minHeight: 10,
                 color: color,
-                backgroundColor: const Color(0xFFEFF1F5),
+                backgroundColor: AppColors.outline,
               ),
             ),
-            const SizedBox(height: 6),
+            const SizedBox(height: 8),
             Text(
               available <= 0
                   ? 'No budget left after last month\'s overspend'
                   : '${percentage.toStringAsFixed(1)}% used',
-              style: TextStyle(color: AppColors.inkSoft, fontSize: 11),
+              style: const TextStyle(
+                  color: AppColors.inkSoft,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600),
             ),
             if (pace != null && !isOver) ...[
               const SizedBox(height: 6),
@@ -1113,9 +1139,13 @@ class _BudgetScreenState extends State<BudgetScreen> {
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 14),
-      child: Card(
+      child: Container(
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.08),
+          borderRadius: BorderRadius.circular(20),
+        ),
         child: Padding(
-          padding: const EdgeInsets.all(14),
+          padding: const EdgeInsets.all(16),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -1298,10 +1328,7 @@ class _BudgetScreenState extends State<BudgetScreen> {
                   ),
                 )
               else ...[
-                Wrap(
-                  spacing: 12,
-                  runSpacing: 12,
-                  children: [
+                _summaryRow([
                     _summaryCard(
                       label: 'Total budgeted',
                       value: _money(_totalBudgeted),
@@ -1325,8 +1352,7 @@ class _BudgetScreenState extends State<BudgetScreen> {
                           ? 'Across all categories'
                           : 'Spent above total limits',
                     ),
-                  ],
-                ),
+                ]),
                 const SizedBox(height: 14),
                 _alertSummary(),
                 if (_incomeAvailable) ...[
