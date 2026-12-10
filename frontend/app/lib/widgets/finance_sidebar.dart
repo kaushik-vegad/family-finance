@@ -1,6 +1,8 @@
 import '../theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../theme/app_theme.dart';
+
 enum FinanceSection {
   dashboard,
   accounts,
@@ -243,13 +245,13 @@ class FinanceSidebar extends StatelessWidget {
               child: Row(
                 children: [
                   Icon(Icons.shield_outlined,
-                      size: 16, color: Colors.grey.shade500),
+                      size: 16, color: AppColors.inkSoft),
                   const SizedBox(width: 7),
                   Expanded(
                     child: Text(
                       'Private household workspace',
                       style: TextStyle(
-                        color: Colors.grey.shade600,
+                        color: AppColors.inkSoft,
                         fontSize: 11,
                       ),
                     ),
@@ -280,17 +282,20 @@ class _NavigationItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const primary = Color(0xFF6D28D9);
-    final foreground = selected ? primary : const Color(0xFF4B4A74);
-    final background = selected ? const Color(0xFFEDE9FE) : Colors.transparent;
+    final foreground = selected ? Colors.white : AppColors.inkSoft;
 
     final item = Material(
-      color: background,
-      borderRadius: BorderRadius.circular(10),
+      color: Colors.transparent,
+      borderRadius: BorderRadius.circular(16),
       child: InkWell(
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(16),
         onTap: onTap,
-        child: Container(
+        child: Ink(
+          decoration: BoxDecoration(
+            gradient: selected ? AppGradients.primary : null,
+            borderRadius: BorderRadius.circular(16),
+          ),
+          child: Container(
           constraints: const BoxConstraints(minHeight: 44),
           padding: EdgeInsets.symmetric(
             horizontal: compact ? 0 : 12,
@@ -326,7 +331,7 @@ class _NavigationItem extends StatelessWidget {
                         child: Text(
                           'Soon',
                           style: TextStyle(
-                            color: Colors.grey.shade600,
+                            color: AppColors.inkSoft,
                             fontSize: 9,
                             fontWeight: FontWeight.w600,
                           ),
@@ -334,6 +339,7 @@ class _NavigationItem extends StatelessWidget {
                       ),
                   ],
                 ),
+          ),
         ),
       ),
     );

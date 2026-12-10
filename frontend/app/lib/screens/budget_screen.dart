@@ -729,7 +729,7 @@ class _BudgetScreenState extends State<BudgetScreen> {
                   children: [
                     Text(label,
                         style: TextStyle(
-                            color: Colors.grey.shade700, fontSize: 12)),
+                            color: AppColors.inkSoft, fontSize: 12)),
                     const SizedBox(height: 5),
                     Text(
                       value,
@@ -742,7 +742,7 @@ class _BudgetScreenState extends State<BudgetScreen> {
                       const SizedBox(height: 2),
                       Text(footnote,
                           style: TextStyle(
-                              color: Colors.grey.shade600, fontSize: 10)),
+                              color: AppColors.inkSoft, fontSize: 10)),
                     ],
                   ],
                 ),
@@ -904,14 +904,14 @@ class _BudgetScreenState extends State<BudgetScreen> {
               available <= 0
                   ? 'No budget left after last month\'s overspend'
                   : '${percentage.toStringAsFixed(1)}% used',
-              style: TextStyle(color: Colors.grey.shade600, fontSize: 11),
+              style: TextStyle(color: AppColors.inkSoft, fontSize: 11),
             ),
             if (pace != null && !isOver) ...[
               const SizedBox(height: 6),
               Text(
                 '${pace.daysLeft} ${pace.daysLeft == 1 ? 'day' : 'days'} left · '
                 'you can spend ${_money(pace.dailyAllowance)} a day',
-                style: TextStyle(color: Colors.grey.shade700, fontSize: 11),
+                style: TextStyle(color: AppColors.inkSoft, fontSize: 11),
               ),
               if (pace.willOverspend)
                 Padding(
@@ -930,11 +930,11 @@ class _BudgetScreenState extends State<BudgetScreen> {
               const SizedBox(height: 4),
               Row(
                 children: [
-                  Icon(Icons.autorenew, size: 13, color: Colors.grey.shade600),
+                  Icon(Icons.autorenew, size: 13, color: AppColors.inkSoft),
                   const SizedBox(width: 4),
                   Text(
                     'What is left (or overspent) carries into next month',
-                    style: TextStyle(color: Colors.grey.shade600, fontSize: 11),
+                    style: TextStyle(color: AppColors.inkSoft, fontSize: 11),
                   ),
                 ],
               ),
@@ -944,7 +944,7 @@ class _BudgetScreenState extends State<BudgetScreen> {
               Text(
                 'Last 3 months average: ${_money(average)}'
                 '${limit < average ? ' (your limit is lower)' : ''}',
-                style: TextStyle(color: Colors.grey.shade600, fontSize: 11),
+                style: TextStyle(color: AppColors.inkSoft, fontSize: 11),
               ),
             ],
           ],
@@ -958,7 +958,7 @@ class _BudgetScreenState extends State<BudgetScreen> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(label,
-            style: TextStyle(color: Colors.grey.shade600, fontSize: 11)),
+            style: TextStyle(color: AppColors.inkSoft, fontSize: 11)),
         const SizedBox(height: 3),
         Text(value,
             style: TextStyle(
@@ -1056,7 +1056,7 @@ class _BudgetScreenState extends State<BudgetScreen> {
       child: planned == null
           ? Text(
               'Enter the income you expect this month to see how much of it is still unplanned.',
-              style: TextStyle(color: Colors.grey.shade700, fontSize: 13),
+              style: TextStyle(color: AppColors.inkSoft, fontSize: 13),
             )
           : Wrap(
               spacing: 28,
@@ -1168,12 +1168,12 @@ class _BudgetScreenState extends State<BudgetScreen> {
                           style: Theme.of(context)
                               .textTheme
                               .headlineMedium
-                              ?.copyWith(fontWeight: FontWeight.w800),
+                              ?.copyWith(fontWeight: FontWeight.w600),
                         ),
                         const SizedBox(height: 4),
                         Text(
                           'Plan category limits and keep track of household spending.',
-                          style: TextStyle(color: Colors.grey.shade700),
+                          style: TextStyle(color: AppColors.inkSoft),
                         ),
                       ],
                     ),
@@ -1349,7 +1349,7 @@ class _BudgetScreenState extends State<BudgetScreen> {
                   icon: Icons.pie_chart_outline_rounded,
                   trailing: Text(
                     '${_currencyBudgets.length} ${_currencyBudgets.length == 1 ? 'category' : 'categories'}',
-                    style: TextStyle(color: Colors.grey.shade600, fontSize: 12),
+                    style: TextStyle(color: AppColors.inkSoft, fontSize: 12),
                   ),
                   child: _currencyBudgets.isEmpty
                       ? Padding(
@@ -1358,7 +1358,7 @@ class _BudgetScreenState extends State<BudgetScreen> {
                             child: Column(
                               children: [
                                 Icon(Icons.savings_outlined,
-                                    size: 34, color: Colors.grey.shade500),
+                                    size: 34, color: AppColors.inkSoft),
                                 const SizedBox(height: 8),
                                 const Text('No budgets for this month yet.'),
                                 if (_canEdit) ...[
@@ -1382,7 +1382,7 @@ class _BudgetScreenState extends State<BudgetScreen> {
                 const SizedBox(height: 12),
                 Text(
                   'Reporting note: actual spending uses expense transactions visible to your household role. Transfers, reversal entries and the original transactions they reverse are excluded. Amounts are not converted between currencies.',
-                  style: TextStyle(color: Colors.grey.shade600, fontSize: 11),
+                  style: TextStyle(color: AppColors.inkSoft, fontSize: 11),
                 ),
               ],
             ],
@@ -1546,7 +1546,7 @@ class _BudgetDialogState extends State<_BudgetDialog> {
                 const SizedBox(height: 4),
                 Text('Use an existing expense category',
                     style:
-                        TextStyle(color: Colors.grey.shade600, fontSize: 11)),
+                        TextStyle(color: AppColors.inkSoft, fontSize: 11)),
                 const SizedBox(height: 7),
                 Wrap(
                   spacing: 6,

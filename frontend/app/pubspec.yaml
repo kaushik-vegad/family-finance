@@ -31,3 +31,9 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+
+  fonts:
+    # Outfit (SIL Open Font License, see assets/fonts/Outfit-OFL.txt).
+    - family: Outfit
+      fonts:
+        - asset: assets/fonts/Outfit.ttf

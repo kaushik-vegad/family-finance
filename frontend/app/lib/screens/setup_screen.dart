@@ -29,7 +29,7 @@ class SetupScreen extends StatelessWidget {
                     const SizedBox(height: 10),
                     const _ConfigLine(label: 'SUPABASE_PUBLISHABLE_KEY', example: 'sb_publishable_...'),
                     const SizedBox(height: 18),
-                    const Text('These values are supplied at build/run time. Never use the service_role key in a mobile or web app.', style: TextStyle(color: Colors.black54, fontSize: 12)),
+                    const Text('These values are supplied at build/run time. Never use the service_role key in a mobile or web app.', style: TextStyle(color: AppColors.inkSoft, fontSize: 12)),
                   ],
                 ),
               ),
@@ -53,7 +53,7 @@ class _ConfigLine extends StatelessWidget {
       children: [
         Text(label, style: const TextStyle(fontWeight: FontWeight.w700)),
         const SizedBox(height: 4),
-        SelectableText(example, style: const TextStyle(fontFamily: 'monospace', color: Colors.black54)),
+        SelectableText(example, style: const TextStyle(fontFamily: 'monospace', color: AppColors.inkSoft)),
       ],
     );
   }

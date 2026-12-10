@@ -401,7 +401,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                   children: [
                     Text(label,
                         style: TextStyle(
-                            color: Colors.grey.shade700, fontSize: 12)),
+                            color: AppColors.inkSoft, fontSize: 12)),
                     const SizedBox(height: 5),
                     Text(
                       value,
@@ -416,7 +416,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                       const SizedBox(height: 2),
                       Text(footnote,
                           style: TextStyle(
-                              color: Colors.grey.shade600, fontSize: 10)),
+                              color: AppColors.inkSoft, fontSize: 10)),
                     ],
                   ],
                 ),
@@ -509,7 +509,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                                 const TextStyle(fontWeight: FontWeight.w700)),
                         Text('${percentage.toStringAsFixed(1)}%',
                             style: TextStyle(
-                                color: Colors.grey.shade600, fontSize: 11)),
+                                color: AppColors.inkSoft, fontSize: 11)),
                       ],
                     ),
                   ],
@@ -599,7 +599,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                               const SizedBox(height: 9),
                               Text(DateFormat('MMM yy').format(item.month),
                                   style: TextStyle(
-                                      color: Colors.grey.shade700,
+                                      color: AppColors.inkSoft,
                                       fontSize: 11)),
                             ],
                           ),
@@ -637,7 +637,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
         ),
         const SizedBox(width: 7),
         Text(label,
-            style: TextStyle(color: Colors.grey.shade700, fontSize: 12)),
+            style: TextStyle(color: AppColors.inkSoft, fontSize: 12)),
       ],
     );
   }
@@ -776,11 +776,11 @@ class _ReportsScreenState extends State<ReportsScreen> {
                   style: Theme.of(context)
                       .textTheme
                       .headlineMedium
-                      ?.copyWith(fontWeight: FontWeight.w800)),
+                      ?.copyWith(fontWeight: FontWeight.w600)),
               const SizedBox(height: 4),
               Text(
                 'Review income, expenses and spending patterns for ${widget.householdName}.',
-                style: TextStyle(color: Colors.grey.shade700),
+                style: TextStyle(color: AppColors.inkSoft),
               ),
               const SizedBox(height: 18),
               Wrap(
@@ -828,7 +828,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                     padding: const EdgeInsets.symmetric(vertical: 8),
                     child: Text(rangeLabel,
                         style: TextStyle(
-                            color: Colors.grey.shade600, fontSize: 12)),
+                            color: AppColors.inkSoft, fontSize: 12)),
                   ),
                 ],
               ),
@@ -924,7 +924,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                 const SizedBox(height: 12),
                 Text(
                   'Reporting note: Transfers are excluded. Reversal entries and the original transactions they reverse are excluded. Eligible income and expense transactions are converted into the household base currency using the latest available exchange rate on or before the transaction date. Transactions without a sufficiently recent rate are excluded from converted totals, but their original amounts remain visible. Data is limited to transactions visible under your household role.',
-                  style: TextStyle(color: Colors.grey.shade600, fontSize: 11),
+                  style: TextStyle(color: AppColors.inkSoft, fontSize: 11),
                 ),
               ],
             ],

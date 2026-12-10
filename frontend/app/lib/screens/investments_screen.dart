@@ -605,7 +605,7 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
                 'you put in and update the value now and then. Money you move '
                 'into or out of an investment, including monthly SIPs from '
                 'Recurring, is picked up automatically.',
-                style: TextStyle(color: Colors.grey.shade700, fontSize: 13),
+                style: TextStyle(color: AppColors.inkSoft, fontSize: 13),
               ),
               const SizedBox(height: 14),
               if (_canEdit &&
@@ -683,7 +683,7 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
               'Add a mutual fund, stocks, FD, gold or PPF. You will see what '
               'it is worth, how much you have gained and your yearly return '
               '(XIRR).',
-              style: TextStyle(color: Colors.grey.shade700),
+              style: TextStyle(color: AppColors.inkSoft),
             ),
           ],
         ),
@@ -703,7 +703,7 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
               children: [
                 Text(label,
                     style:
-                        TextStyle(color: Colors.grey.shade700, fontSize: 12)),
+                        TextStyle(color: AppColors.inkSoft, fontSize: 12)),
                 const SizedBox(height: 4),
                 Text(
                   value,
@@ -713,7 +713,7 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
                 if (note != null)
                   Text(note,
                       style:
-                          TextStyle(color: Colors.grey.shade600, fontSize: 11)),
+                          TextStyle(color: AppColors.inkSoft, fontSize: 11)),
               ],
             ),
           ),
@@ -860,7 +860,7 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
                             if (h.institution != null) h.institution!,
                           ].join(' · '),
                           style: TextStyle(
-                              color: Colors.grey.shade700, fontSize: 12),
+                              color: AppColors.inkSoft, fontSize: 12),
                         ),
                       ],
                     ),
@@ -887,7 +887,7 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
                 _valueNote(h),
                 style: TextStyle(
                   fontSize: 12,
-                  color: _isStale(h) ? _badColor : Colors.grey.shade700,
+                  color: _isStale(h) ? _badColor : AppColors.inkSoft,
                 ),
               ),
               if (_canEdit && !h.isClosed)
@@ -1177,7 +1177,7 @@ class _ValueDialogState extends State<_ValueDialog> {
               Text(
                 'What is it worth right now? Use the figure from your app or '
                 'statement.',
-                style: TextStyle(color: Colors.grey.shade700, fontSize: 13),
+                style: TextStyle(color: AppColors.inkSoft, fontSize: 13),
               ),
               const SizedBox(height: 12),
               _textField(_value, 'Worth', number: true),
@@ -1323,7 +1323,7 @@ class _MoveMoneyDialogState extends State<_MoveMoneyDialog> {
                 widget.moneyIn
                     ? 'This moves the money out of the account above, so its balance goes down.'
                     : 'This adds the money to the account above, so its balance goes up.',
-                style: TextStyle(color: Colors.grey.shade700, fontSize: 12),
+                style: TextStyle(color: AppColors.inkSoft, fontSize: 12),
               ),
               if (_error != null) ...[
                 const SizedBox(height: 8),
@@ -1498,7 +1498,7 @@ class _EditDialogState extends State<_EditDialog> {
         'Enter the yearly interest rate and the app works out the value from '
         'what you put in, so you do not have to update it. Leave it empty to '
         'type values in yourself.',
-        style: TextStyle(color: Colors.grey.shade700, fontSize: 12),
+        style: TextStyle(color: AppColors.inkSoft, fontSize: 12),
       ),
       const SizedBox(height: 12),
       _textField(_rate, 'Interest rate, % a year (like 7.1)', number: true),
@@ -1546,7 +1546,7 @@ class _EditDialogState extends State<_EditDialog> {
         'Pick the fund and enter the units you hold. The app looks up the '
         'latest NAV (from AMFI, through mfapi.in) and works out the value. '
         'Update the units after you buy or sell.',
-        style: TextStyle(color: Colors.grey.shade700, fontSize: 12),
+        style: TextStyle(color: AppColors.inkSoft, fontSize: 12),
       ),
       const SizedBox(height: 12),
       if (_schemeCode != null)
@@ -1582,7 +1582,7 @@ class _EditDialogState extends State<_EditDialog> {
           Padding(
             padding: const EdgeInsets.only(top: 6),
             child: Text(_searchNote!,
-                style: TextStyle(color: Colors.grey.shade700, fontSize: 12)),
+                style: TextStyle(color: AppColors.inkSoft, fontSize: 12)),
           ),
         for (final scheme in _results)
           ListTile(
@@ -1687,7 +1687,7 @@ class _DetailsDialog extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(label,
-              style: TextStyle(color: Colors.grey.shade700, fontSize: 12)),
+              style: TextStyle(color: AppColors.inkSoft, fontSize: 12)),
           const SizedBox(height: 2),
           Text(value,
               style: TextStyle(fontWeight: FontWeight.w700, color: color)),
@@ -1716,7 +1716,7 @@ class _DetailsDialog extends StatelessWidget {
                   assetTypeLabel(h.assetType),
                   if (h.institution != null) h.institution!,
                 ].join(' · '),
-                style: TextStyle(color: Colors.grey.shade700, fontSize: 13),
+                style: TextStyle(color: AppColors.inkSoft, fontSize: 13),
               ),
               const SizedBox(height: 12),
               Wrap(
@@ -1743,7 +1743,7 @@ class _DetailsDialog extends StatelessWidget {
                 const SizedBox(height: 8),
                 Text(
                   'Yearly return needs money put in at least a month before the value date.',
-                  style: TextStyle(color: Colors.grey.shade700, fontSize: 12),
+                  style: TextStyle(color: AppColors.inkSoft, fontSize: 12),
                 ),
               ],
               if (s.newerFlowsCount > 0) ...[
@@ -1765,7 +1765,7 @@ class _DetailsDialog extends StatelessWidget {
                   '(${compoundingLabel(h.compounding).toLowerCase()})'
                   '${h.maturityDate == null ? '' : ', until maturity on ${_date(h.maturityDate!)}'}. '
                   'It is an estimate; the bank\'s figure may differ slightly.',
-                  style: TextStyle(color: Colors.grey.shade800, fontSize: 13),
+                  style: TextStyle(color: AppColors.ink, fontSize: 13),
                 ),
               ],
               if (h.schemeCode != null) ...[
@@ -1774,13 +1774,13 @@ class _DetailsDialog extends StatelessWidget {
                   '${h.schemeName ?? 'Fund ${h.schemeCode}'}: '
                   '${h.units == null ? 'no units saved' : '${h.units} units'}. '
                   'The value is units times the latest NAV.',
-                  style: TextStyle(color: Colors.grey.shade800, fontSize: 13),
+                  style: TextStyle(color: AppColors.ink, fontSize: 13),
                 ),
               ],
               if (h.notes != null) ...[
                 const SizedBox(height: 12),
                 Text(h.notes!,
-                    style: TextStyle(color: Colors.grey.shade800, fontSize: 13)),
+                    style: TextStyle(color: AppColors.ink, fontSize: 13)),
               ],
               const SizedBox(height: 16),
               const Text('Value history',
@@ -1788,7 +1788,7 @@ class _DetailsDialog extends StatelessWidget {
               const SizedBox(height: 4),
               if (h.history.isEmpty)
                 Text('No values yet.',
-                    style: TextStyle(color: Colors.grey.shade700, fontSize: 13))
+                    style: TextStyle(color: AppColors.inkSoft, fontSize: 13))
               else
                 for (final v in h.history.take(12))
                   Padding(
@@ -1816,7 +1816,7 @@ class _DetailsDialog extends StatelessWidget {
                 'To invest every month (a SIP), add a monthly transfer from '
                 'your bank to "${h.name}" under Recurring. It is counted '
                 'automatically.',
-                style: TextStyle(color: Colors.grey.shade700, fontSize: 12),
+                style: TextStyle(color: AppColors.inkSoft, fontSize: 12),
               ),
             ],
           ),
