@@ -1,7 +1,9 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../models/credit_card_statement.dart' show toDbDate;
+import '../models/cash_forecast.dart' show forecastDate;
 import '../models/investment.dart';
+import '../models/investment_auto.dart';
 
 /// Data access for investments. Permissions are enforced by the database (RLS
 /// and the create_investment function, which runs with the caller's rights).
@@ -64,10 +66,63 @@ class InvestmentService {
     try {
       final all = await loadValuations(householdId);
       final latest = latestValuations(all);
-      return {for (final e in latest.entries) e.key: e.value.valueMinor};
+      final result = {
+        for (final e in latest.entries) e.key: e.value.valueMinor,
+      };
+      // Holdings with an interest rate work out their own value for today.
+      try {
+        final today = forecastDate(DateTime.now());
+        for (final holding in await loadAutoHoldings(householdId)) {
+          result[holding.accountId] = accruedValueMinor(holding, today);
+        }
+      } catch (_) {
+        // Not installed yet, or offline: typed-in values still apply.
+      }
+      return result;
     } catch (_) {
       return const {};
     }
+  }
+
+  /// Holdings that have an interest rate saved, with what is needed to grow
+  /// them. Empty when none is set (or the columns do not exist yet).
+  Future<List<AutoHolding>> loadAutoHoldings(String householdId) async {
+    final detailRows = await _client
+        .from('investment_details')
+        .select('account_id, interest_rate_bps, compounding, maturity_date, '
+            'opening_date')
+        .eq('household_id', householdId)
+        .not('interest_rate_bps', 'is', null);
+    if (detailRows.isEmpty) return const [];
+
+    final ids = [for (final row in detailRows) row['account_id'].toString()];
+    final accountRows = await _client
+        .from('accounts')
+        .select('id, opening_balance_minor')
+        .inFilter('id', ids);
+    final openingById = {
+      for (final row in accountRows)
+        row['id'].toString(): (row['opening_balance_minor'] as num?)?.toInt() ?? 0,
+    };
+    final transfers =
+        await loadTransfers(householdId: householdId, accountIds: ids);
+
+    final result = <AutoHolding>[];
+    for (final row in detailRows) {
+      final id = row['account_id'].toString();
+      final rate = (row['interest_rate_bps'] as num?)?.toInt();
+      if (rate == null || !openingById.containsKey(id)) continue;
+      result.add(AutoHolding(
+        accountId: id,
+        openingMinor: openingById[id] ?? 0,
+        openingDate: DateTime.tryParse(row['opening_date']?.toString() ?? ''),
+        transfers: transfers[id] ?? const [],
+        rateBps: rate,
+        compounding: row['compounding']?.toString(),
+        maturityDate: DateTime.tryParse(row['maturity_date']?.toString() ?? ''),
+      ));
+    }
+    return result;
   }
 
   /// Money moved into (positive) or out of (negative) each holding by
@@ -198,12 +253,15 @@ class InvestmentService {
     required String assetType,
     required String? institution,
     required String? notes,
+    AutoValueSettings? auto,
   }) async {
+    final autoFields = auto == null ? const <String, Object?>{} : auto.toMap();
     if (exists) {
       await _client.from('investment_details').update({
         'asset_type': assetType,
         'institution': institution,
         'notes': notes,
+        ...autoFields,
       }).eq('account_id', accountId);
     } else {
       await _client.from('investment_details').insert({
@@ -212,6 +270,7 @@ class InvestmentService {
         'asset_type': assetType,
         'institution': institution,
         'notes': notes,
+        ...autoFields,
         'created_by': _client.auth.currentUser!.id,
       });
     }
@@ -276,4 +335,33 @@ class InvestmentService {
     if (error is PostgrestException) return error.message;
     return text;
   }
+}
+
+/// The self-valuing settings of a holding. Fields that do not apply are null,
+/// which clears them in the database.
+class AutoValueSettings {
+  const AutoValueSettings({
+    this.rateBps,
+    this.compounding,
+    this.maturityDate,
+    this.schemeCode,
+    this.schemeName,
+    this.units,
+  });
+
+  final int? rateBps;
+  final String? compounding;
+  final DateTime? maturityDate;
+  final String? schemeCode;
+  final String? schemeName;
+  final double? units;
+
+  Map<String, Object?> toMap() => {
+        'interest_rate_bps': rateBps,
+        'compounding': rateBps == null ? null : compounding,
+        'maturity_date': maturityDate == null ? null : toDbDate(maturityDate!),
+        'mf_scheme_code': schemeCode,
+        'mf_scheme_name': schemeCode == null ? null : schemeName,
+        'units': schemeCode == null ? null : units,
+      };
 }
