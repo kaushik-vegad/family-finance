@@ -1,8 +1,16 @@
-# Scan a bill
+# Add a transaction from a bill
 
-Add an expense from a bill. Open **Scan a bill** in the sidebar, pick a photo or
-a PDF, check the amount, date, shop and category, and save. Nothing is saved
-until you tap **Save expense**.
+Add an expense from a bill. Tap **Add transaction** anywhere in the app. It asks
+how to start:
+
+- **Enter manually** (the usual form)
+- **Take a photo of a bill** (Android app)
+- **Choose a bill photo** (Android app)
+- **Upload a bill (PDF)**
+
+A bill fills in the usual Add transaction form (amount, date, description,
+category). You check it, change anything that is wrong, and save as normal.
+Nothing is saved until you tap **Save transaction**.
 
 ## What works where
 
@@ -25,6 +33,8 @@ asks for a photo instead.
 - Nothing about this feature touches the database design. A bill is saved as
   an ordinary expense through the same `transactions` insert as one typed by
   hand, so the same row-level security applies. No migration is needed.
+- If an expense with the same amount and date is already in the account, you
+  are asked before a second one is saved.
 
 ## What it finds
 
@@ -46,27 +56,38 @@ The reader (`lib/models/bill_parser.dart`) looks for:
 - **Gold bills.** Purity (22K) and weights are added to the description. A gold
   purchase you mean as an investment belongs in **Investments**, not here.
 
-Every field can be edited before saving. It also warns when an expense with the
-same amount and date is already in the account.
+Every field can be edited before saving.
 
 ## Setup
 
 1. `cd frontend/app && flutter pub get`. This adds `image_picker`,
-   `google_mlkit_text_recognition` and `syncfusion_flutter_pdf`. Commit the
-   updated `pubspec.lock`.
+   `google_mlkit_text_recognition` and `pdfrx`. Commit the updated
+   `pubspec.lock`.
 2. Android: after `flutter create` has made the `android/` folder, set the
    minimum Android version to 24 in `android/app/build.gradle.kts`
    (`minSdk = 24`). `image_picker` needs 24; ML Kit needs 21.
 3. No camera permission needs adding. The camera opens through Android's own
    camera app.
 
-## Licence note
+## Licences
 
-PDF reading uses `syncfusion_flutter_pdf`. It is free under the Syncfusion
-Community License (individuals and small businesses) but is a commercial
-product, so read the licence at syncfusion.com before using the app beyond
-personal or family use. It is used in one file only (`bill_pdf_text.dart`), so
-it can be replaced without touching anything else.
+All three packages are free for commercial use, so the app can grow beyond a
+family without a licence cost:
+
+| Package | Used for | Licence |
+|---|---|---|
+| `pdfrx` (Google's PDFium engine) | text in PDF invoices | MIT |
+| `google_mlkit_text_recognition` | text in photos, on the phone | MIT plugin; ML Kit on-device text recognition is free |
+| `image_picker` | camera and gallery | BSD |
+
+Check each package's own licence page again before a public launch, and read
+Google's ML Kit terms. This is a note, not legal advice.
+
+PDF reading is in one file (`lib/services/bill_pdf_text.dart`), so it can be
+replaced without touching anything else. `pdfrx` needs Flutter 3.50 or newer
+and a C toolchain to build. If PDF reading does not work in the web build,
+check the browser console: the web security headers in `web/_headers` are
+report-only at present, so they only log, they do not block.
 
 ## Limits (first version)
 
