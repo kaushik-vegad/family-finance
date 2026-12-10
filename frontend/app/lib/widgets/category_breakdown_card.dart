@@ -177,7 +177,8 @@ class _CategoryBreakdownCardState extends State<CategoryBreakdownCard> {
             SizedBox(
               height: chartHeight,
               width: double.infinity,
-              child: CustomPaint(
+              child: ClipRect(
+                child: CustomPaint(
                 painter: _oneSide
                     ? _SideFlowPainter(
                         values: [for (final i in items) i.amount.toDouble()],
@@ -202,6 +203,7 @@ class _CategoryBreakdownCardState extends State<CategoryBreakdownCard> {
                           for (final i in expenses) widget.money(i.amount),
                         ],
                       ),
+              ),
               ),
             ),
             const SizedBox(height: 12),
@@ -493,7 +495,10 @@ class _CombinedFlowPainter extends CustomPainter {
       for (var i = 0; i < n; i++) {
         final share = values[i] / total;
         final color = palette[i % palette.length];
-        final thick = math.max(6.0, values[i] * scale);
+        // The outer end stays inside its own lane so nothing spills over the
+        // card when one category dwarfs the rest.
+        final thick =
+            math.min(math.max(6.0, values[i] * scale), math.max(6.0, slot - 16));
         final cy = slot * (i + 0.5);
         final e0 = cy - thick / 2;
         final e1 = cy + thick / 2;
@@ -518,20 +523,20 @@ class _CombinedFlowPainter extends CustomPainter {
                 Rect.fromLTWH(xLeft, 0, xRight - xLeft, size.height)),
         );
 
-        // Percentage pill tucked against the start of the ribbon.
+        // Percentage pill tucked against the end of the ribbon, with the name
+        // and amount beside it.
         final pillX = left ? xEdge - pillW - 6 : xEdge + 6;
         _percentPill(canvas, share, Offset(pillX, cy - pillH / 2), color);
 
-        // Name and amount just above it.
-        final textY = math.max(0.0, cy - pillH / 2 - 17);
-        final maxW = left ? xEdge - pillW - 12 : size.width - xEdge - 12;
-        _label(canvas, names[i], Offset(left ? 2 : xEdge + 6, textY),
-            maxWidth: math.max(24.0, maxW));
-        _label(canvas, amounts[i],
-            Offset(left ? 2 : xEdge + 6, textY + 14),
+        final textX = left ? pillX - 8 : pillX + pillW + 8;
+        final maxW = left ? textX - 2 : size.width - textX - 2;
+        _label(canvas, names[i], Offset(textX, cy - 15),
+            alignRight: left, maxWidth: math.max(24.0, maxW));
+        _label(canvas, amounts[i], Offset(textX, cy + 1),
             color: AppColors.inkSoft,
             size: 11,
             weight: FontWeight.w500,
+            alignRight: left,
             maxWidth: math.max(24.0, maxW));
       }
     }
@@ -614,7 +619,8 @@ class _SideFlowPainter extends CustomPainter {
     for (var i = 0; i < n; i++) {
       final share = values[i] / total;
       final color = palette[i % palette.length];
-      final thick = math.max(6.0, stackH * share);
+      final thick = math.min(
+          math.max(6.0, stackH * share), math.max(6.0, slot - 16));
       final s0 = stackY;
       final s1 = stackY + stackH * share;
       stackY = s1;
@@ -632,11 +638,11 @@ class _SideFlowPainter extends CustomPainter {
       );
 
       _percentPill(canvas, share, Offset(x1 + 6, cy - pillH / 2), color);
-      final textY = math.max(0.0, cy - pillH / 2 - 17);
-      final maxW = size.width - x1 - pillW - 14;
-      _label(canvas, names[i], Offset(x1 + 6 + pillW + 6, textY),
+      final textX = x1 + 6 + pillW + 8;
+      final maxW = size.width - textX - 2;
+      _label(canvas, names[i], Offset(textX, cy - 15),
           maxWidth: math.max(24.0, maxW));
-      _label(canvas, amounts[i], Offset(x1 + 6 + pillW + 6, textY + 14),
+      _label(canvas, amounts[i], Offset(textX, cy + 1),
           color: AppColors.inkSoft,
           size: 11,
           weight: FontWeight.w500,
