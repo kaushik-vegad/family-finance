@@ -375,9 +375,7 @@ class _AddCategoryDialogState extends State<_AddCategoryDialog> {
             ],
             if (_error != null) ...[
               const SizedBox(height: 10),
-              Text(_error!,
-                  style: TextStyle(
-                      color: Theme.of(context).colorScheme.error, fontSize: 12)),
+              DialogErrorText(_error!),
             ],
           ],
         ),

@@ -644,9 +644,9 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
                 _emptyCard()
               else ...[
                 _summary(portfolio, currency),
-                const SizedBox(height: 12),
+                const SizedBox(height: 14),
                 if (active.isNotEmpty) _allocation(active, currency),
-                const SizedBox(height: 8),
+                const SizedBox(height: 14),
                 for (final h in active) _holdingCard(h),
                 if (closed.isNotEmpty) ...[
                   const SizedBox(height: 8),
@@ -692,57 +692,75 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
   }
 
   Widget _summary(PortfolioStats portfolio, String currency) {
-    Widget tile(String label, String value, {String? note, Color? color}) {
-      return SizedBox(
-        width: 205,
-        child: Card(
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(label,
-                    style:
-                        TextStyle(color: AppColors.inkSoft, fontSize: 12)),
-                const SizedBox(height: 4),
-                Text(
-                  value,
-                  style: TextStyle(
-                      fontSize: 19, fontWeight: FontWeight.w800, color: color),
-                ),
-                if (note != null)
-                  Text(note,
-                      style:
-                          TextStyle(color: AppColors.inkSoft, fontSize: 11)),
-              ],
+    Widget tile(String label, String value,
+        {String? note, Color? color, bool highlight = false}) {
+      final content = Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label,
+              style: const TextStyle(color: AppColors.inkSoft, fontSize: 13)),
+          const SizedBox(height: 6),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              value,
+              style: TextStyle(
+                  fontSize: 22,
+                  fontWeight: FontWeight.w700,
+                  color: color ?? AppColors.ink),
             ),
           ),
+          if (note != null) ...[
+            const SizedBox(height: 2),
+            Text(note,
+                style:
+                    const TextStyle(color: AppColors.inkSoft, fontSize: 12)),
+          ],
+        ],
+      );
+      if (!highlight) return SoftCard(child: content);
+      return Container(
+        padding: const EdgeInsets.all(20),
+        decoration: BoxDecoration(
+          gradient: AppGradients.heroSoft,
+          borderRadius: BorderRadius.circular(24),
+          boxShadow: appCardShadow,
         ),
+        child: content,
       );
     }
 
     final fraction = portfolio.returnFraction;
     final rate = portfolio.xirr;
-    return Wrap(
-      spacing: 12,
-      runSpacing: 4,
-      children: [
-        tile('Worth now', _money(portfolio.currentMinor, currency),
-            note: portfolio.unvaluedCount > 0
-                ? '${portfolio.unvaluedCount} without a value yet'
-                : null),
-        tile('Put in, net', _money(portfolio.netInvestedMinor, currency)),
-        tile(
-          'Gain or loss',
-          _signedMoney(portfolio.gainMinor, currency),
-          color: _gainColor(portfolio.gainMinor),
-          note: fraction == null ? null : percentLabel(fraction),
-        ),
-        tile('Yearly return', rate == null ? '-' : percentLabel(rate),
-            color: rate == null ? null : _gainColor((rate * 1000).round()),
-            note: 'XIRR'),
-      ],
-    );
+    final tiles = <Widget>[
+      tile('Worth now', _money(portfolio.currentMinor, currency),
+          highlight: true,
+          note: portfolio.unvaluedCount > 0
+              ? '${portfolio.unvaluedCount} without a value yet'
+              : null),
+      tile('Put in, net', _money(portfolio.netInvestedMinor, currency)),
+      tile(
+        'Gain or loss',
+        _signedMoney(portfolio.gainMinor, currency),
+        color: _gainColor(portfolio.gainMinor),
+        note: fraction == null ? null : percentLabel(fraction),
+      ),
+      tile('Yearly return', rate == null ? '-' : percentLabel(rate),
+          color: rate == null ? null : _gainColor((rate * 1000).round()),
+          note: 'XIRR'),
+    ];
+
+    return LayoutBuilder(builder: (context, constraints) {
+      const gap = 14.0;
+      final columns = constraints.maxWidth >= 860 ? 4 : 2;
+      final width = (constraints.maxWidth - gap * (columns - 1)) / columns;
+      return Wrap(
+        spacing: gap,
+        runSpacing: gap,
+        children: [for (final t in tiles) SizedBox(width: width, child: t)],
+      );
+    });
   }
 
   Widget _allocation(List<_Holding> active, String currency) {
@@ -756,18 +774,15 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
       ..sort((a, b) => b.value.compareTo(a.value));
     if (entries.isEmpty) return const SizedBox.shrink();
 
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(
+    return SoftCard(
+      child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('Where your money is',
-                style: TextStyle(fontWeight: FontWeight.w700)),
-            const SizedBox(height: 8),
+            const CardTitle('Where your money is'),
+            const SizedBox(height: 10),
             for (final e in entries)
               Padding(
-                padding: const EdgeInsets.symmetric(vertical: 4),
+                padding: const EdgeInsets.symmetric(vertical: 7),
                 child: Row(
                   children: [
                     SizedBox(
@@ -795,7 +810,6 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
               ),
           ],
         ),
-      ),
     );
   }
 
@@ -835,83 +849,111 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
       if (stats.xirr != null) '${percentLabel(stats.xirr!)} a year',
     ];
 
-    return Card(
-      child: InkWell(
-        onTap: () => _openDetails(h),
-        child: Padding(
-          padding: const EdgeInsets.all(14),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Icon(_assetIcon(h.assetType), size: 20),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(h.name,
-                            style:
-                                const TextStyle(fontWeight: FontWeight.w700)),
-                        Text(
-                          [
-                            assetTypeLabel(h.assetType),
-                            if (h.institution != null) h.institution!,
-                          ].join(' · '),
-                          style: TextStyle(
-                              color: AppColors.inkSoft, fontSize: 12),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Text(
-                    _money(stats.currentMinor, h.currency),
-                    style: const TextStyle(
-                        fontWeight: FontWeight.w800, fontSize: 17),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              if (lines.isNotEmpty)
-                Text(
-                  lines.join(' · '),
-                  style: TextStyle(
-                    fontWeight: FontWeight.w600,
-                    fontSize: 13,
-                    color: _gainColor(gain),
-                  ),
-                ),
-              const SizedBox(height: 2),
-              Text(
-                _valueNote(h),
-                style: TextStyle(
-                  fontSize: 12,
-                  color: _isStale(h) ? _badColor : AppColors.inkSoft,
-                ),
-              ),
-              if (_canEdit && !h.isClosed)
-                Wrap(
-                  spacing: 4,
+    Widget pill(String label, VoidCallback onTap) => OutlinedButton(
+          onPressed: _busy ? null : onTap,
+          style: OutlinedButton.styleFrom(
+            visualDensity: VisualDensity.compact,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+            side: const BorderSide(color: AppColors.outline),
+            shape: const StadiumBorder(),
+          ),
+          child: Text(label, style: const TextStyle(fontSize: 13)),
+        );
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 14),
+      child: SoftCard(
+        padding: EdgeInsets.zero,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(24),
+          onTap: () => _openDetails(h),
+          child: Padding(
+            padding: const EdgeInsets.all(18),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    if (h.rateBps == null)
-                      TextButton(
-                        onPressed: _busy ? null : () => _updateValue(h),
-                        child: const Text('Update value'),
+                    Container(
+                      width: 42,
+                      height: 42,
+                      decoration: BoxDecoration(
+                        color: AppColors.background,
+                        borderRadius: BorderRadius.circular(14),
                       ),
-                    TextButton(
-                      onPressed:
-                          _busy ? null : () => _moveMoney(h, moneyIn: true),
-                      child: const Text('Invest'),
+                      child: Icon(_assetIcon(h.assetType),
+                          size: 22, color: AppColors.violet),
                     ),
-                    TextButton(
-                      onPressed:
-                          _busy ? null : () => _moveMoney(h, moneyIn: false),
-                      child: const Text('Withdraw'),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(h.name,
+                              style: const TextStyle(
+                                  fontWeight: FontWeight.w700, fontSize: 15)),
+                          const SizedBox(height: 3),
+                          Text(
+                            [
+                              assetTypeLabel(h.assetType),
+                              if (h.institution != null) h.institution!,
+                            ].join(' · '),
+                            style: const TextStyle(
+                                color: AppColors.inkSoft, fontSize: 12),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      _money(stats.currentMinor, h.currency),
+                      style: const TextStyle(
+                          fontWeight: FontWeight.w700, fontSize: 17),
                     ),
                   ],
                 ),
-            ],
+                const SizedBox(height: 14),
+                if (lines.isNotEmpty)
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: AppColors.background,
+                      borderRadius: BorderRadius.circular(99),
+                    ),
+                    child: Text(
+                      lines.join(' · '),
+                      style: TextStyle(
+                        fontWeight: FontWeight.w600,
+                        fontSize: 13,
+                        color: _gainColor(gain),
+                      ),
+                    ),
+                  ),
+                const SizedBox(height: 8),
+                Text(
+                  _valueNote(h),
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: _isStale(h) ? _badColor : AppColors.inkSoft,
+                  ),
+                ),
+                if (_canEdit && !h.isClosed) ...[
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      if (h.rateBps == null)
+                        pill('Update value', () => _updateValue(h)),
+                      pill('Invest', () => _moveMoney(h, moneyIn: true)),
+                      pill('Withdraw', () => _moveMoney(h, moneyIn: false)),
+                    ],
+                  ),
+                ],
+              ],
+            ),
           ),
         ),
       ),
@@ -1097,7 +1139,7 @@ class _AddInvestmentDialogState extends State<_AddInvestmentDialog> {
               _textField(_notes, 'Notes (optional)', maxLength: 500),
               if (_error != null) ...[
                 const SizedBox(height: 8),
-                Text(_error!, style: const TextStyle(color: _badColor)),
+                DialogErrorText(_error!),
               ],
             ],
           ),
@@ -1192,7 +1234,7 @@ class _ValueDialogState extends State<_ValueDialog> {
               ),
               if (_error != null) ...[
                 const SizedBox(height: 8),
-                Text(_error!, style: const TextStyle(color: _badColor)),
+                DialogErrorText(_error!),
               ],
             ],
           ),
@@ -1327,7 +1369,7 @@ class _MoveMoneyDialogState extends State<_MoveMoneyDialog> {
               ),
               if (_error != null) ...[
                 const SizedBox(height: 8),
-                Text(_error!, style: const TextStyle(color: _badColor)),
+                DialogErrorText(_error!),
               ],
             ],
           ),
@@ -1635,8 +1677,7 @@ class _EditDialogState extends State<_EditDialog> {
               if (_type == 'mutual_funds') ..._fundFields(),
               if (_error != null) ...[
                 const SizedBox(height: 12),
-                Text(_error!,
-                    style: const TextStyle(color: _badColor, fontSize: 13)),
+                DialogErrorText(_error!),
               ],
             ],
           ),

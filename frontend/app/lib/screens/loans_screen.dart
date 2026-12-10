@@ -1104,7 +1104,7 @@ class _AddLoanDialogState extends State<_AddLoanDialog> {
               _textField(_notes, 'Notes (optional)', maxLength: 500),
               if (_error != null) ...[
                 const SizedBox(height: 8),
-                Text(_error!, style: const TextStyle(color: _badColor)),
+                DialogErrorText(_error!),
               ],
             ],
           ),
@@ -1349,7 +1349,7 @@ class _PaymentDialogState extends State<_PaymentDialog> {
               ],
               if (_error != null) ...[
                 const SizedBox(height: 8),
-                Text(_error!, style: const TextStyle(color: _badColor)),
+                DialogErrorText(_error!),
               ],
             ],
           ),
@@ -1507,7 +1507,7 @@ class _EditLoanDialogState extends State<_EditLoanDialog> {
               ),
               if (_error != null) ...[
                 const SizedBox(height: 8),
-                Text(_error!, style: const TextStyle(color: _badColor)),
+                DialogErrorText(_error!),
               ],
             ],
           ),

@@ -361,3 +361,75 @@ class ScreenTitle extends StatelessWidget {
     );
   }
 }
+
+/// A form error that scrolls itself into view when it appears.
+///
+/// Dialogs keep their error message below the fields. On a small screen that
+/// can be off-screen, so the message looked like nothing happened until the
+/// person scrolled.
+class DialogErrorText extends StatefulWidget {
+  const DialogErrorText(this.message, {super.key});
+
+  final String message;
+
+  @override
+  State<DialogErrorText> createState() => _DialogErrorTextState();
+}
+
+class _DialogErrorTextState extends State<DialogErrorText> {
+  @override
+  void initState() {
+    super.initState();
+    _reveal();
+  }
+
+  @override
+  void didUpdateWidget(DialogErrorText oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.message != widget.message) _reveal();
+  }
+
+  void _reveal() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      Scrollable.ensureVisible(
+        context,
+        duration: const Duration(milliseconds: 200),
+        curve: Curves.easeOut,
+      );
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      liveRegion: true,
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        decoration: BoxDecoration(
+          color: const Color(0xFFFEE9E9),
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Icon(Icons.error_outline,
+                size: 18, color: AppColors.negative),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                widget.message,
+                style: const TextStyle(
+                  color: AppColors.negative,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
