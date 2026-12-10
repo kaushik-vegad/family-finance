@@ -326,77 +326,86 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
     required Color color,
     String? footnote,
   }) {
-    return SizedBox(
-      width: 220,
-      child: Card(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Row(
-            children: [
-              Container(
-                width: 42,
-                height: 42,
-                decoration: BoxDecoration(
-                  color: color.withValues(alpha: 0.11),
-                  borderRadius: BorderRadius.circular(13),
-                ),
-                child: Icon(icon, color: color),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(label,
-                        style: TextStyle(
-                            color: AppColors.inkSoft, fontSize: 12)),
-                    const SizedBox(height: 5),
-                    Text(value,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                            fontSize: 18, fontWeight: FontWeight.w800)),
-                    if (footnote != null) ...[
-                      const SizedBox(height: 2),
-                      Text(footnote,
-                          style: TextStyle(
-                              color: AppColors.inkSoft, fontSize: 10)),
-                    ],
-                  ],
-                ),
-              ),
-            ],
+    return SoftCard(
+      padding: const EdgeInsets.all(16),
+      child: Row(
+        children: [
+          Container(
+            width: 44,
+            height: 44,
+            decoration: BoxDecoration(
+              color: color.withValues(alpha: 0.11),
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Icon(icon, color: color),
           ),
-        ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(label,
+                    style: const TextStyle(
+                        color: AppColors.inkSoft, fontSize: 12)),
+                const SizedBox(height: 4),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(value,
+                      maxLines: 1,
+                      style: const TextStyle(
+                          fontSize: 19, fontWeight: FontWeight.w700)),
+                ),
+                if (footnote != null) ...[
+                  const SizedBox(height: 2),
+                  Text(footnote,
+                      style: const TextStyle(
+                          color: AppColors.inkSoft, fontSize: 11)),
+                ],
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
 
+  Widget _metricRow(List<Widget> cards) {
+    return LayoutBuilder(builder: (context, c) {
+      const gap = 14.0;
+      final cols = c.maxWidth >= 900 ? 4 : 2;
+      final w = (c.maxWidth - gap * (cols - 1)) / cols;
+      return Wrap(
+        spacing: gap,
+        runSpacing: gap,
+        children: [for (final card in cards) SizedBox(width: w, child: card)],
+      );
+    });
+  }
+
   Widget _sectionCard(
       {required String title, required Widget child, IconData? icon}) {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(18),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                if (icon != null) ...[
-                  Icon(icon, color: _primaryColor, size: 20),
-                  const SizedBox(width: 8),
-                ],
-                Expanded(
-                  child: Text(title,
-                      style: const TextStyle(
-                          fontSize: 16, fontWeight: FontWeight.w800)),
-                ),
+    return SoftCard(
+      padding: const EdgeInsets.all(20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              if (icon != null) ...[
+                Icon(icon, color: AppColors.violet, size: 20),
+                const SizedBox(width: 8),
               ],
-            ),
-            const SizedBox(height: 16),
-            child,
-          ],
-        ),
+              Expanded(
+                child: Text(title,
+                    style: const TextStyle(
+                        fontSize: 17, fontWeight: FontWeight.w700)),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          child,
+        ],
       ),
     );
   }
@@ -430,10 +439,7 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
       );
     }
 
-    final chartWidth = math.max(
-      560.0,
-      buckets.length * (useDaily ? 38.0 : 82.0),
-    );
+    final minChartWidth = buckets.length * (useDaily ? 38.0 : 82.0);
 
     return _sectionCard(
       title: chartTitle,
@@ -459,11 +465,18 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
             ),
           ),
           const SizedBox(height: 12),
-          SingleChildScrollView(
+          LayoutBuilder(builder: (context, constraints) {
+            final chartWidth = math.max(constraints.maxWidth, minChartWidth);
+            return SingleChildScrollView(
             scrollDirection: Axis.horizontal,
-            child: SizedBox(
+            child: Container(
               width: chartWidth,
-              height: 194,
+              height: 200,
+              padding: const EdgeInsets.only(top: 6),
+              decoration: BoxDecoration(
+                color: AppColors.background.withValues(alpha: 0.6),
+                borderRadius: BorderRadius.circular(16),
+              ),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: buckets.map((item) {
@@ -530,7 +543,8 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
                 }).toList(),
               ),
             ),
-          ),
+          );
+          }),
         ],
       ),
     );
@@ -639,9 +653,9 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
                   borderRadius: BorderRadius.circular(20),
                   child: LinearProgressIndicator(
                     value: progress,
-                    minHeight: 7,
+                    minHeight: 9,
                     color: _expenseColor,
-                    backgroundColor: const Color(0xFFFCEAE5),
+                    backgroundColor: AppColors.outline,
                   ),
                 ),
               ],
@@ -677,23 +691,57 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
                         ? 'Transaction'
                         : category)
                     : description;
-                return ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: CircleAvatar(
-                    backgroundColor: color.withValues(alpha: 0.11),
-                    foregroundColor: color,
-                    child: Icon(isIncome ? Icons.south_west : Icons.north_east),
+                return Container(
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  decoration: const BoxDecoration(
+                    border:
+                        Border(bottom: BorderSide(color: AppColors.outline)),
                   ),
-                  title:
-                      Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
-                  subtitle: Text(
-                    '${category ?? 'Uncategorised'} · ${_accountName(row['account_id'])} · ${date == null ? '' : DateFormat('d MMM yyyy').format(date)}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  trailing: Text(
-                    '${isIncome ? '+' : '−'}${_money(amount, _currency)}',
-                    style: TextStyle(color: color, fontWeight: FontWeight.w800),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 42,
+                        height: 42,
+                        decoration: BoxDecoration(
+                          color: color.withValues(alpha: 0.11),
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: Icon(
+                            isIncome ? Icons.south_west : Icons.north_east,
+                            color: color,
+                            size: 20),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                    fontWeight: FontWeight.w600,
+                                    fontSize: 15)),
+                            const SizedBox(height: 3),
+                            Text(
+                              '${category ?? 'Uncategorised'} · ${_accountName(row['account_id'])} · ${date == null ? '' : DateFormat('d MMM yyyy').format(date)}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                  color: AppColors.inkSoft, fontSize: 12),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Text(
+                        '${isIncome ? '+' : '−'}${_money(amount, _currency)}',
+                        style: TextStyle(
+                            color: color,
+                            fontWeight: FontWeight.w700,
+                            fontSize: 15),
+                      ),
+                    ],
                   ),
                 );
               }).toList(),
@@ -800,10 +848,7 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
                   ),
                 )
               else ...[
-                Wrap(
-                  spacing: 12,
-                  runSpacing: 12,
-                  children: [
+                _metricRow([
                     _metricCard(
                       label: 'Total income',
                       value: _money(_incomeTotal, _currency),
@@ -833,8 +878,7 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
                       color: _primaryColor,
                       footnote: 'Income and expenses only',
                     ),
-                  ],
-                ),
+                ]),
                 const SizedBox(height: 18),
                 _monthlyChart(),
                 const SizedBox(height: 16),
