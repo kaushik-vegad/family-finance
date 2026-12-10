@@ -38,6 +38,7 @@ class TransactionPrefill {
 
 class TransactionDialog extends StatefulWidget {
   const TransactionDialog({
+    super.key,
     required this.accounts,
     required this.householdId,
     this.categories = const [],
