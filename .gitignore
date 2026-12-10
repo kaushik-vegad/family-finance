@@ -13,6 +13,7 @@ android/local.properties
 android/key.properties
 *.jks
 *.keystore
+*.b64
 .env
 .env.*
 !.env.example
