@@ -212,7 +212,9 @@ class _FirePlanningScreenState extends State<FirePlanningScreen> {
   ) {
     for (final plan in plans) {
       if (plan['currency_code']?.toString() == currency &&
-          (plan['plan_scope']?.toString() ?? 'family') == scope) return plan;
+          (plan['plan_scope']?.toString() ?? 'family') == scope) {
+        return plan;
+      }
     }
     return null;
   }

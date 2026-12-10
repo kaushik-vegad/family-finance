@@ -22,12 +22,19 @@ import '../models/finance_category.dart';
 import '../services/bill_picker.dart';
 import '../services/category_service.dart';
 import '../services/statement_import_service.dart';
+import '../widgets/account_dialogs.dart';
 import '../widgets/add_transaction_chooser.dart';
-import '../widgets/category_field.dart';
+import '../widgets/dashboard_cards.dart';
+import '../widgets/invite_dialog.dart';
+import '../widgets/transaction_dialog.dart';
 import '../models/credit_card_math.dart';
 import '../services/investment_service.dart';
 import '../services/recurring_transaction_service.dart';
+import '../theme/app_theme.dart';
 import '../widgets/finance_sidebar.dart';
+import '../widgets/phone_nav_bar.dart';
+import '../widgets/striped_bar_chart.dart';
+import '../models/daily_totals.dart';
 import 'cash_flow_screen.dart';
 import 'budget_screen.dart';
 import 'balance_sheet_screen.dart';
@@ -293,14 +300,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
     }
   }
 
-  List<Map<String, dynamic>> get _currencyAccounts {
-    if (_accounts.isEmpty) return [];
-    final currentCurrency = _accounts.first['currency_code'];
-    return _accounts
-        .where((account) => account['currency_code'] == currentCurrency)
-        .toList();
-  }
-
   List<Map<String, dynamic>> get _filteredAccounts {
     final query = _accountSearch.trim().toLowerCase();
     return _accounts.where((account) {
@@ -370,9 +369,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
           : 'Only Family Workspace owners and admins can create shared accounts.');
       return;
     }
-    final result = await showDialog<_AccountInput>(
+    final result = await showDialog<AccountInput>(
       context: context,
-      builder: (_) => _AccountDialog(
+      builder: (_) => AccountDialog(
         workspaceType: isPersonalWorkspace ? 'personal' : 'family',
       ),
     );
@@ -443,9 +442,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
       return;
     }
 
-    final result = await showDialog<_EditAccountInput>(
+    final result = await showDialog<EditAccountInput>(
       context: context,
-      builder: (_) => _EditAccountDialog(account: account),
+      builder: (_) => EditAccountDialog(account: account),
     );
     if (result == null) return;
 
@@ -476,9 +475,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final existing = account['credit_card_details'] is Map
         ? Map<String, dynamic>.from(account['credit_card_details'] as Map)
         : null;
-    final result = await showDialog<_CreditCardSettingsInput>(
+    final result = await showDialog<CreditCardSettingsInput>(
       context: context,
-      builder: (_) => _CreditCardSettingsDialog(existing: existing),
+      builder: (_) => CreditCardSettingsDialog(existing: existing),
     );
     if (result == null) return;
 
@@ -531,15 +530,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
         .loadOrSeed(householdId, canWrite: _role != 'viewer');
     if (!mounted) return;
 
-    _TransactionPrefill? prefill;
+    TransactionPrefill? prefill;
     if (choice != AddTransactionChoice.manual) {
       prefill = await _readBill(picker, choice, householdId, categories);
       if (prefill == null || !mounted) return;
     }
 
-    final result = await showDialog<_TransactionInput>(
+    final result = await showDialog<TransactionInput>(
       context: context,
-      builder: (_) => _TransactionDialog(
+      builder: (_) => TransactionDialog(
         accounts: _accounts,
         householdId: householdId,
         categories: categories,
@@ -574,7 +573,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   /// Picks a bill, reads it on the device and returns what was found, ready
   /// to fill the transaction form. Returns null if the person backed out or
   /// the bill could not be read (they are told why).
-  Future<_TransactionPrefill?> _readBill(
+  Future<TransactionPrefill?> _readBill(
     BillPicker picker,
     AddTransactionChoice choice,
     String householdId,
@@ -619,7 +618,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
     final billDate = bill.date;
-    return _TransactionPrefill(
+    return TransactionPrefill(
       amountText:
           bill.totalMinor == null ? '' : minorToInputText(bill.totalMinor!),
       otherAmountsMinor: bill.candidatesMinor,
@@ -639,7 +638,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   /// Warns when an expense with the same amount and date is already in the
   /// account. Returns true to go ahead and save.
   Future<bool> _confirmNotDuplicate(
-      String householdId, _TransactionInput result) async {
+      String householdId, TransactionInput result) async {
     if (result.type != 'expense') return true;
     try {
       final day = DateTime(result.date.year, result.date.month, result.date.day);
@@ -683,8 +682,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
       _show('Only Family Workspace owners and admins can invite members.');
       return;
     }
-    final result = await showDialog<_InviteInput>(
-        context: context, builder: (_) => const _InviteDialog());
+    final result = await showDialog<InviteInput>(
+        context: context, builder: (_) => const InviteDialog());
     if (result == null) return;
     try {
       final token = await _client.rpc('create_household_invite', params: {
@@ -905,8 +904,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
           for (final profile in profileRows) {
             final id = profile['id']?.toString();
             final name = profile['display_name']?.toString();
-            if (id != null && name != null && name.trim().isNotEmpty)
+            if (id != null && name != null && name.trim().isNotEmpty) {
               names[id] = name;
+            }
           }
         }
       } catch (_) {
@@ -1255,7 +1255,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   Widget _dashboardContent({required String currency, required bool isWide}) {
-    final household = _household;
     return RefreshIndicator(
       onRefresh: _refresh,
       child: Center(
@@ -1265,19 +1264,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
             key: const PageStorageKey<String>('dashboard-page-list'),
             padding: const EdgeInsets.fromLTRB(20, 18, 20, 100),
             children: [
-              Text(household?['name'] as String? ?? 'My household',
-                  style: Theme.of(context)
-                      .textTheme
-                      .headlineMedium
-                      ?.copyWith(fontWeight: FontWeight.w800)),
-              const SizedBox(height: 4),
-              Text(
-                'A shared view of the accounts you are allowed to access.',
-                style: TextStyle(color: Colors.grey.shade700),
-              ),
-              const SizedBox(height: 20),
               _summarySection(currency),
-              const SizedBox(height: 22),
+              const SizedBox(height: 14),
+              _netWorthCard(currency),
+              const SizedBox(height: 14),
+              _spendingCard(currency),
+              const SizedBox(height: 24),
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
@@ -1295,7 +1287,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
               ),
               const SizedBox(height: 10),
               if (_accounts.isEmpty)
-                const _EmptyCard(
+                const EmptyCard(
                   icon: Icons.account_balance_outlined,
                   title: 'No accounts yet',
                   message:
@@ -1321,14 +1313,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
               ),
               const SizedBox(height: 10),
               if (_transactions.isEmpty)
-                const _EmptyCard(
+                const EmptyCard(
                   icon: Icons.receipt_long_outlined,
                   title: 'Nothing recorded yet',
                   message:
                       'Your income, expenses and transfers will appear here.',
                 )
               else
-                Card(
+                SoftCard(
+                  padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
                   child: Column(
                     children:
                         _transactions.take(10).map(_transactionTile).toList(),
@@ -1556,14 +1549,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
               ),
               const SizedBox(height: 16),
               if (accounts.isEmpty)
-                const _EmptyCard(
+                const EmptyCard(
                   icon: Icons.account_balance_outlined,
                   title: 'No accounts yet',
                   message:
                       'Add a bank, cash, wallet or other account to begin.',
                 )
               else if (visibleAccounts.isEmpty)
-                const _EmptyCard(
+                const EmptyCard(
                   icon: Icons.search_off_outlined,
                   title: 'No matching accounts',
                   message: 'Try another search or clear the account filters.',
@@ -1717,8 +1710,17 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final canManageFamily =
         isFamilyWorkspace && (_role == 'owner' || _role == 'admin');
     final canInvite = canManageFamily;
+    final isPhone = MediaQuery.sizeOf(context).width < 700;
 
-    return Scaffold(
+    return GradientBackdrop(
+        child: Scaffold(
+      backgroundColor: Colors.transparent,
+      bottomNavigationBar: isPhone
+          ? PhoneNavBar(
+              selectedSection: _activeSection,
+              onSelected: _selectSection,
+            )
+          : null,
       appBar: AppBar(
         title: const Text('Family Finance',
             style: TextStyle(fontWeight: FontWeight.bold)),
@@ -1735,8 +1737,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   final isPersonal = item['workspace_type'] == 'personal';
                   return DropdownMenuItem<String>(
                     value: item['id'] as String,
-                    child: Text(
-                        '${isPersonal ? 'Personal' : 'Family'} · ${item['name']}'),
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 150),
+                      child: Text(
+                        '${isPersonal ? 'Personal' : 'Family'} · ${item['name']}',
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
                   );
                 }).toList(),
                 onChanged: (value) {
@@ -1749,7 +1756,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 },
               ),
             )
-          else if (household != null)
+          else if (household != null && !isPhone)
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
               child: Chip(
@@ -1772,10 +1779,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 label: Text('$_urgentReminders'),
                 child: const Icon(Icons.notifications_none_rounded),
               )),
-          IconButton(
-              tooltip: 'Refresh',
-              onPressed: _refresh,
-              icon: const Icon(Icons.refresh)),
+          if (!isPhone)
+            IconButton(
+                tooltip: 'Refresh',
+                onPressed: _refresh,
+                icon: const Icon(Icons.refresh)),
           PopupMenuButton<String>(
             tooltip: 'Account and workspace menu',
             onOpened: () => _loadProfileSummary(),
@@ -1872,33 +1880,33 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   label: const Text('Add transaction'),
                 ),
       body: LayoutBuilder(
-        builder: (context, constraints) {
-          final compactSidebar = constraints.maxWidth < 1050;
-          return Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              FinanceSidebar(
-                selectedSection: _activeSection,
-                compact: compactSidebar,
-                onSelected: _selectSection,
-              ),
-              const VerticalDivider(
-                  width: 1, thickness: 1, color: Color(0xFFE8ECF3)),
-              Expanded(
-                child: _loading
-                    ? const Center(child: CircularProgressIndicator())
-                    : _error != null
-                        ? _ErrorPanel(message: _error!, onRetry: _refresh)
-                        : _sectionContent(
-                            currency: currency,
-                            isWide: constraints.maxWidth > 1050,
-                          ),
-              ),
-            ],
-          );
-        },
-      ),
-    );
+          builder: (context, constraints) {
+            final compactSidebar = constraints.maxWidth < 1050;
+            final content = _loading
+                ? const Center(child: CircularProgressIndicator())
+                : _error != null
+                    ? ErrorPanel(message: _error!, onRetry: _refresh)
+                    : _sectionContent(
+                        currency: currency,
+                        isWide: constraints.maxWidth > 1050,
+                      );
+            if (isPhone) return content;
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                FinanceSidebar(
+                  selectedSection: _activeSection,
+                  compact: compactSidebar,
+                  onSelected: _selectSection,
+                ),
+                const VerticalDivider(
+                    width: 1, thickness: 1, color: AppColors.outline),
+                Expanded(child: content),
+              ],
+            );
+          },
+        ),
+    ));
   }
 
   Widget _summarySection(String currency) {
@@ -1907,43 +1915,287 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final reversals = _monthReversalTotal(currency);
     final accounts =
         _accounts.where((row) => row['currency_code'] == currency).toList();
+    final household = _household;
+    final isFamily = household?['workspace_type'] == 'family';
+
+    final hero = Container(
+      padding: const EdgeInsets.all(22),
+      decoration: BoxDecoration(
+        gradient: AppGradients.hero,
+        borderRadius: BorderRadius.circular(28),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x406366F1),
+            blurRadius: 30,
+            offset: Offset(0, 14),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Expanded(
+                child: Text(
+                  household?['name'] as String? ?? 'My household',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600),
+                ),
+              ),
+              Text(isFamily ? 'Family' : 'Personal',
+                  style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w500)),
+            ],
+          ),
+          const SizedBox(height: 18),
+          Text('Current balance · $currency',
+              style: const TextStyle(color: Colors.white, fontSize: 13)),
+          const SizedBox(height: 4),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              _money(_totalBalance(accounts), currency),
+              style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 34,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: -0.4),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    Widget stat(String label, int minor, Color color) => SoftCard(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              CardTitle(label),
+              const SizedBox(height: 8),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  _money(minor, currency),
+                  style: TextStyle(
+                      fontSize: 22, fontWeight: FontWeight.w700, color: color),
+                ),
+              ),
+            ],
+          ),
+        );
+
+    final incomeCard = stat('Income this month', income, AppColors.skyText);
+    final expenseCard = stat('Spent this month', expenses, AppColors.pinkText);
+    final reversedCard =
+        stat('Reversed this month', reversals, AppColors.violet);
+
     return LayoutBuilder(builder: (context, constraints) {
-      final columns = constraints.maxWidth > 700 ? 4 : 1;
-      final cards = [
-        _MetricCard(
-            label: 'Current balance · $currency',
-            value: _money(_totalBalance(accounts), currency),
-            icon: Icons.account_balance_wallet_outlined,
-            tint: const Color(0xFF246BFD)),
-        _MetricCard(
-            label: 'Income this month',
-            value: _money(income, currency),
-            icon: Icons.trending_up,
-            tint: const Color(0xFF159C67)),
-        _MetricCard(
-            label: 'Expenses this month',
-            value: _money(expenses, currency),
-            icon: Icons.trending_down,
-            tint: const Color(0xFFE16A48)),
-        _MetricCard(
-            label: 'Reversed this month',
-            value: _money(reversals, currency),
-            icon: Icons.undo,
-            tint: const Color(0xFF7B61A8)),
-      ];
-      if (columns == 1)
-        return Column(
-            children: cards
-                .map((card) => Padding(
-                    padding: const EdgeInsets.only(bottom: 10), child: card))
-                .toList());
-      return Row(
-          children: cards
-              .map((card) => Expanded(
-                  child: Padding(
-                      padding: const EdgeInsets.only(right: 10), child: card)))
-              .toList());
+      if (constraints.maxWidth > 700) {
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(flex: 2, child: hero),
+            const SizedBox(width: 14),
+            Expanded(child: incomeCard),
+            const SizedBox(width: 14),
+            Expanded(child: expenseCard),
+            const SizedBox(width: 14),
+            Expanded(child: reversedCard),
+          ],
+        );
+      }
+      return Column(
+        children: [
+          hero,
+          const SizedBox(height: 14),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(child: incomeCard),
+              const SizedBox(width: 12),
+              Expanded(child: expenseCard),
+            ],
+          ),
+          const SizedBox(height: 12),
+          reversedCard,
+        ],
+      );
     });
+  }
+
+  Widget _netWorthCard(String currency) {
+    final accounts =
+        _accounts.where((row) => row['currency_code'] == currency).toList();
+    var assets = 0;
+    var liabilities = 0;
+    for (final account in accounts) {
+      final balance = (account['current_balance_minor'] as num?)?.toInt() ?? 0;
+      if (balance >= 0) {
+        assets += balance;
+      } else {
+        liabilities += -balance;
+      }
+    }
+    final netWorth = assets - liabilities;
+    final total = assets + liabilities;
+    final assetShare = total == 0 ? 1.0 : assets / total;
+    return SoftCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const CardTitle('Net worth'),
+          const SizedBox(height: 8),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              _money(netWorth, currency),
+              style: TextStyle(
+                fontSize: 32,
+                fontWeight: FontWeight.w700,
+                color: netWorth < 0 ? AppColors.negative : AppColors.skyText,
+              ),
+            ),
+          ),
+          const SizedBox(height: 14),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(99),
+            child: SizedBox(
+              height: 10,
+              child: Row(
+                children: [
+                  Expanded(
+                    flex: (assetShare * 1000).round().clamp(1, 1000),
+                    child: const DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          colors: [AppColors.sky, AppColors.violetSoft],
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (liabilities > 0)
+                    Expanded(
+                      flex: ((1 - assetShare) * 1000).round().clamp(1, 1000),
+                      child: const ColoredBox(color: AppColors.pink),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              _legend('Assets', _money(assets, currency), AppColors.violetSoft),
+              _legend('Liabilities', _money(liabilities, currency),
+                  AppColors.pink),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _legend(String label, String value, Color color) => Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 6,
+            height: 28,
+            decoration: BoxDecoration(
+              color: color,
+              borderRadius: BorderRadius.circular(3),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(label,
+                  style: const TextStyle(
+                      fontSize: 12, color: AppColors.inkSoft)),
+              Text(value,
+                  style: const TextStyle(
+                      fontSize: 14, fontWeight: FontWeight.w600)),
+            ],
+          ),
+        ],
+      );
+
+  Widget _spendingCard(String currency) {
+    final now = DateTime.now();
+    final daily = dailyTotalsMinor(
+      rows: _monthlyTransactions,
+      month: now,
+      type: 'expense',
+      currency: currency,
+      reversedIds: _reversedTransactionIds,
+    );
+    final income = _monthTotal('income', currency);
+    final expenses = _monthTotal('expense', currency);
+    final String insight;
+    if (expenses == 0) {
+      insight = 'No spending recorded this month yet.';
+    } else if (income > 0) {
+      final percent = (expenses * 100 / income).round();
+      insight = 'You have spent $percent% of this month\'s income so far.';
+    } else {
+      insight = 'No income recorded this month to compare with.';
+    }
+    return SoftCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const CardTitle('Spending this month'),
+          const SizedBox(height: 14),
+          StripedBarChart(
+            values: daily,
+            color: AppColors.pink,
+            semanticsLabel: 'Bar chart of spending for each day this month',
+          ),
+          const SizedBox(height: 6),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Text('1',
+                  style: TextStyle(fontSize: 12, color: AppColors.inkSoft)),
+              Text('${daily.length}',
+                  style: const TextStyle(
+                      fontSize: 12, color: AppColors.inkSoft)),
+            ],
+          ),
+          const Divider(height: 24),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Padding(
+                padding: EdgeInsets.only(top: 2),
+                child: Icon(Icons.auto_awesome,
+                    size: 18, color: AppColors.violetSoft),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(insight,
+                    style: const TextStyle(
+                        fontSize: 14, color: AppColors.inkSoft)),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
   }
 
   Widget _accountGrid(
@@ -1970,8 +2222,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
           if (institution.isNotEmpty) institution,
           if (lastFour.isNotEmpty) '•••• $lastFour',
         ].join(' · ');
-        final tint =
-            isShared ? const Color(0xFF7B61A8) : const Color(0xFF246BFD);
+        final tint = isShared ? AppColors.violet : AppColors.skyText;
 
         final balanceValue = account['current_balance_minor'];
         final balanceMinor = balanceValue is num
@@ -1997,33 +2248,15 @@ final utilization = creditLimitMinor != null && creditLimitMinor > 0
     ? outstandingMinor / creditLimitMinor
     : null;
 
- debugPrint('--- CLAMP TEST ---');
-debugPrint('Negative balance: ${-balanceMinor}');
-debugPrint('Shift upper limit: ${1 << 62}');
-debugPrint('Outstanding without clamp: ${balanceMinor < 0 ? -balanceMinor : 0}');
-debugPrint(
-  'Available without clamp: '
-  '${creditLimitMinor != null && creditLimitMinor + balanceMinor > 0 ? creditLimitMinor + balanceMinor : 0}',
-);    
-if (isCreditCard) {
-  debugPrint('--- CREDIT CARD DEBUG ---');
-  debugPrint('Account: ${account['name']}');
-  debugPrint('Account type: $type');
-  debugPrint('Balance minor: $balanceMinor');
-  debugPrint('Credit limit minor: $creditLimitMinor');
-  debugPrint('Outstanding minor: $outstandingMinor');
-  debugPrint('Available minor: $availableMinor');
-  debugPrint('Utilization: $utilization');
-  debugPrint('Card details: $cardDetails');
-}
 
         final canManageCard = isCreditCard && _canManageCreditCardDetails;
 
         return Card(
           clipBehavior: Clip.antiAlias,
+          elevation: 3,
+          shadowColor: const Color(0x336366F1),
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(18),
-            side: const BorderSide(color: Color(0xFFE8ECF3)),
+            borderRadius: BorderRadius.circular(24),
           ),
           child: Padding(
             padding: const EdgeInsets.all(16),
@@ -2280,39 +2513,54 @@ if (isCreditCard) {
         : type == 'expense'
             ? '−'
             : '';
-    return ListTile(
-      leading: CircleAvatar(
-        backgroundColor:
-            (positive ? const Color(0xFF159C67) : const Color(0xFF68758A))
-                .withValues(alpha: 0.12),
-        child: Icon(
-            type == 'income'
-                ? Icons.south_west
-                : type == 'expense'
-                    ? Icons.north_east
-                    : Icons.swap_horiz,
-            color:
-                positive ? const Color(0xFF159C67) : const Color(0xFF68758A)),
+    final accent = positive
+        ? AppColors.positive
+        : type == 'expense'
+            ? AppColors.pinkText
+            : AppColors.violet;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        border: Border.all(color: AppColors.outline),
+        borderRadius: BorderRadius.circular(16),
       ),
-      title: Wrap(
-        spacing: 8,
-        runSpacing: 4,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: [
-          Text(row['category_name'] as String,
-              style: const TextStyle(fontWeight: FontWeight.w600)),
-          if (isReversal)
-            _transactionStatusBadge('REVERSAL', const Color(0xFF7B61A8))
-          else if (isReversed)
-            _transactionStatusBadge('REVERSED', const Color(0xFF68758A)),
-        ],
+      child: ListTile(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        leading: CircleAvatar(
+          backgroundColor: accent.withValues(alpha: 0.12),
+          child: Icon(
+              type == 'income'
+                  ? Icons.south_west
+                  : type == 'expense'
+                      ? Icons.north_east
+                      : Icons.swap_horiz,
+              color: accent),
+        ),
+        title: Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(row['category_name'] as String,
+                style: const TextStyle(fontWeight: FontWeight.w600)),
+            if (isReversal)
+              _transactionStatusBadge('REVERSAL', AppColors.violet)
+            else if (isReversed)
+              _transactionStatusBadge('REVERSED', AppColors.inkSoft),
+          ],
+        ),
+        subtitle: Text(
+            '${row['description'] ?? accountName} · ${date == null ? '' : DateFormat('d MMM yyyy').format(date)}'),
+        trailing: Text('$sign${_money(amount, currency)}',
+            style: TextStyle(
+                fontWeight: FontWeight.bold,
+                color: positive
+                    ? AppColors.positive
+                    : type == 'expense'
+                        ? AppColors.negative
+                        : AppColors.ink)),
       ),
-      subtitle: Text(
-          '${row['description'] ?? accountName} · ${date == null ? '' : DateFormat('d MMM yyyy').format(date)}'),
-      trailing: Text('$sign${_money(amount, currency)}',
-          style: TextStyle(
-              fontWeight: FontWeight.bold,
-              color: positive ? const Color(0xFF159C67) : Colors.black87)),
     );
   }
 
@@ -2345,1056 +2593,4 @@ if (isCreditCard) {
         'receivable' => Icons.handshake_outlined,
         _ => Icons.savings_outlined,
       };
-}
-
-class _MetricCard extends StatelessWidget {
-  const _MetricCard(
-      {required this.label,
-      required this.value,
-      required this.icon,
-      required this.tint});
-  final String label;
-  final String value;
-  final IconData icon;
-  final Color tint;
-  @override
-  Widget build(BuildContext context) => Card(
-        child: Padding(
-          padding: const EdgeInsets.all(18),
-          child: Row(children: [
-            Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                    color: tint.withValues(alpha: 0.11),
-                    borderRadius: BorderRadius.circular(14)),
-                child: Icon(icon, color: tint)),
-            const SizedBox(width: 14),
-            Expanded(
-                child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                  Text(label,
-                      style:
-                          TextStyle(color: Colors.grey.shade700, fontSize: 12)),
-                  const SizedBox(height: 5),
-                  Text(value,
-                      style: const TextStyle(
-                          fontSize: 19, fontWeight: FontWeight.w800),
-                      overflow: TextOverflow.ellipsis)
-                ])),
-          ]),
-        ),
-      );
-}
-
-class _EmptyCard extends StatelessWidget {
-  const _EmptyCard(
-      {required this.icon, required this.title, required this.message});
-  final IconData icon;
-  final String title;
-  final String message;
-  @override
-  Widget build(BuildContext context) => Card(
-      child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(children: [
-            Icon(icon, size: 34, color: Colors.grey),
-            const SizedBox(height: 8),
-            Text(title, style: const TextStyle(fontWeight: FontWeight.bold)),
-            const SizedBox(height: 4),
-            Text(message,
-                textAlign: TextAlign.center,
-                style: const TextStyle(color: Colors.black54))
-          ])));
-}
-
-class _ErrorPanel extends StatelessWidget {
-  const _ErrorPanel({required this.message, required this.onRetry});
-  final String message;
-  final VoidCallback onRetry;
-  @override
-  Widget build(BuildContext context) => Center(
-      child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            const Icon(Icons.error_outline, size: 42),
-            const SizedBox(height: 12),
-            const Text('Unable to load finance data'),
-            const SizedBox(height: 8),
-            SelectableText(message, textAlign: TextAlign.center),
-            const SizedBox(height: 16),
-            FilledButton(onPressed: onRetry, child: const Text('Retry'))
-          ])));
-}
-
-class _AccountInput {
-  const _AccountInput({
-    required this.name,
-    required this.type,
-    required this.visibility,
-    required this.currency,
-    required this.openingBalanceMinor,
-    required this.institutionName,
-    required this.lastFour,
-    required this.creditLimitMinor,
-    required this.statementClosingDay,
-    required this.paymentDueDay,
-  });
-
-  final String name, type, visibility, currency;
-  final int openingBalanceMinor;
-  final String? institutionName, lastFour;
-  final int? creditLimitMinor, statementClosingDay, paymentDueDay;
-}
-
-class _AccountDialog extends StatefulWidget {
-  const _AccountDialog({required this.workspaceType});
-
-  final String workspaceType;
-
-  @override
-  State<_AccountDialog> createState() => _AccountDialogState();
-}
-
-class _AccountDialogState extends State<_AccountDialog> {
-  final _name = TextEditingController();
-  final _institution = TextEditingController();
-  final _lastFour = TextEditingController();
-  final _balance = TextEditingController(text: '0');
-  final _creditLimit = TextEditingController();
-
-  String _type = 'bank';
-  int _statementClosingDay = 1;
-  int _paymentDueDay = 15;
-  String _visibility = 'personal';
-  String _currency = 'INR';
-  String? _validationError;
-
-  @override
-  void initState() {
-    super.initState();
-    if (widget.workspaceType == 'family') _visibility = 'shared';
-  }
-
-  @override
-  void dispose() {
-    _name.dispose();
-    _institution.dispose();
-    _lastFour.dispose();
-    _balance.dispose();
-    _creditLimit.dispose();
-    super.dispose();
-  }
-
-  void _saveAccount() {
-    final name = _name.text.trim();
-    final institution = _institution.text.trim();
-    final lastFour = _lastFour.text.trim();
-    final amount = double.tryParse(_balance.text.trim());
-    final creditLimit = double.tryParse(_creditLimit.text.trim());
-
-    if (name.isEmpty || amount == null) {
-      setState(() {
-        _validationError = 'Enter an account name and valid opening balance.';
-      });
-      return;
-    }
-
-    if (_type == 'credit_card' && (creditLimit == null || creditLimit <= 0)) {
-      setState(() {
-        _validationError = 'Enter a valid credit limit greater than zero.';
-      });
-      return;
-    }
-
-    if (lastFour.isNotEmpty && !RegExp(r'^[0-9]{4}$').hasMatch(lastFour)) {
-      setState(() {
-        _validationError = 'Last four digits must contain exactly 4 numbers.';
-      });
-      return;
-    }
-
-    Navigator.pop(
-      context,
-      _AccountInput(
-        name: name,
-        type: _type,
-        visibility: _visibility,
-        currency: _currency,
-        openingBalanceMinor: (amount * 100).round(),
-        institutionName: institution.isEmpty ? null : institution,
-        lastFour: lastFour.isEmpty ? null : lastFour,
-        creditLimitMinor:
-            _type == 'credit_card' ? (creditLimit! * 100).round() : null,
-        statementClosingDay:
-            _type == 'credit_card' ? _statementClosingDay : null,
-        paymentDueDay: _type == 'credit_card' ? _paymentDueDay : null,
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) => AlertDialog(
-        title: const Text('Add account'),
-        content: SizedBox(
-          width: 440,
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: _name,
-                  textCapitalization: TextCapitalization.words,
-                  decoration: const InputDecoration(
-                    labelText: 'Account nickname',
-                    hintText: 'e.g. Personal Savings',
-                  ),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: _institution,
-                  textCapitalization: TextCapitalization.words,
-                  maxLength: 100,
-                  decoration: const InputDecoration(
-                    labelText: 'Bank / institution name',
-                    hintText: 'e.g. HDFC Bank',
-                    helperText: 'Optional for cash and wallet accounts.',
-                  ),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: _lastFour,
-                  keyboardType: TextInputType.number,
-                  maxLength: 4,
-                  decoration: const InputDecoration(
-                    labelText: 'Last 4 digits',
-                    hintText: 'e.g. 1234',
-                    helperText: 'Never enter your full account number.',
-                  ),
-                ),
-                const SizedBox(height: 8),
-                DropdownButtonFormField<String>(
-                  initialValue: _type,
-                  decoration: const InputDecoration(
-                    labelText: 'Account type',
-                  ),
-                  items: const [
-                    DropdownMenuItem(
-                      value: 'bank',
-                      child: Text('Bank account'),
-                    ),
-                    DropdownMenuItem(value: 'cash', child: Text('Cash')),
-                    DropdownMenuItem(value: 'wallet', child: Text('Wallet')),
-                    DropdownMenuItem(
-                      value: 'credit_card',
-                      child: Text('Credit card'),
-                    ),
-                    DropdownMenuItem(
-                      value: 'investment',
-                      child: Text('Investment'),
-                    ),
-                    DropdownMenuItem(value: 'other', child: Text('Other')),
-                  ],
-                  onChanged: (value) {
-                    setState(() => _type = value ?? 'bank');
-                  },
-                ),
-                if (_type == 'credit_card') ...[
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: _creditLimit,
-                    keyboardType:
-                        const TextInputType.numberWithOptions(decimal: true),
-                    decoration: const InputDecoration(
-                      labelText: 'Credit limit',
-                      helperText: 'Enter the total approved card limit.',
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: DropdownButtonFormField<int>(
-                          value: _statementClosingDay,
-                          decoration: const InputDecoration(
-                            labelText: 'Statement closing day',
-                          ),
-                          items: List.generate(
-                            31,
-                            (index) => DropdownMenuItem(
-                              value: index + 1,
-                              child: Text('${index + 1}'),
-                            ),
-                          ),
-                          onChanged: (value) => setState(
-                            () => _statementClosingDay = value ?? 1,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: DropdownButtonFormField<int>(
-                          value: _paymentDueDay,
-                          decoration: const InputDecoration(
-                            labelText: 'Payment due day',
-                          ),
-                          items: List.generate(
-                            31,
-                            (index) => DropdownMenuItem(
-                              value: index + 1,
-                              child: Text('${index + 1}'),
-                            ),
-                          ),
-                          onChanged: (value) => setState(
-                            () => _paymentDueDay = value ?? 15,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-                const SizedBox(height: 12),
-                DropdownButtonFormField<String>(
-                  initialValue: _visibility,
-                  decoration: const InputDecoration(
-                    labelText: 'Who can see this account?',
-                  ),
-                  items: widget.workspaceType == 'personal'
-                      ? const [
-                          DropdownMenuItem(
-                            value: 'personal',
-                            child: Text('Personal – only me'),
-                          ),
-                        ]
-                      : const [
-                          DropdownMenuItem(
-                            value: 'shared',
-                            child: Text('Shared – Family Workspace members'),
-                          ),
-                        ],
-                  onChanged: null,
-                ),
-                const SizedBox(height: 12),
-                DropdownButtonFormField<String>(
-                  initialValue: _currency,
-                  decoration: const InputDecoration(labelText: 'Currency'),
-                  items: _supportedCurrencies.map((code) {
-                    return DropdownMenuItem(
-                      value: code,
-                      child: Text(code),
-                    );
-                  }).toList(),
-                  onChanged: (value) {
-                    setState(() => _currency = value ?? 'INR');
-                  },
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: _balance,
-                  keyboardType: const TextInputType.numberWithOptions(
-                    decimal: true,
-                    signed: true,
-                  ),
-                  decoration: const InputDecoration(
-                    labelText: 'Opening balance',
-                    helperText:
-                        'Use a negative amount for a credit-card balance owed.',
-                  ),
-                ),
-                if (_validationError != null) ...[
-                  const SizedBox(height: 12),
-                  Text(
-                    _validationError!,
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.error,
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: _saveAccount,
-            child: const Text('Save account'),
-          ),
-        ],
-      );
-}
-
-class _EditAccountInput {
-  const _EditAccountInput({
-    required this.name,
-    required this.institutionName,
-    required this.lastFour,
-    required this.openingBalanceMinor,
-  });
-
-  final String name;
-  final String? institutionName;
-  final String? lastFour;
-  final int openingBalanceMinor;
-}
-
-class _EditAccountDialog extends StatefulWidget {
-  const _EditAccountDialog({required this.account});
-
-  final Map<String, dynamic> account;
-
-  @override
-  State<_EditAccountDialog> createState() => _EditAccountDialogState();
-}
-
-class _EditAccountDialogState extends State<_EditAccountDialog> {
-  late final TextEditingController _name;
-  late final TextEditingController _institution;
-  late final TextEditingController _lastFour;
-  late final TextEditingController _openingBalance;
-  String? _error;
-
-  @override
-  void initState() {
-    super.initState();
-    final account = widget.account;
-    final openingBalance =
-        (account['opening_balance_minor'] as num?)?.toInt() ?? 0;
-    _name = TextEditingController(text: account['name']?.toString() ?? '');
-    _institution = TextEditingController(
-      text: account['institution_name']?.toString() ?? '',
-    );
-    _lastFour = TextEditingController(
-      text: account['last_four']?.toString() ?? '',
-    );
-    _openingBalance = TextEditingController(
-      text: (openingBalance / 100).toStringAsFixed(2),
-    );
-  }
-
-  @override
-  void dispose() {
-    _name.dispose();
-    _institution.dispose();
-    _lastFour.dispose();
-    _openingBalance.dispose();
-    super.dispose();
-  }
-
-  void _save() {
-    final name = _name.text.trim();
-    final institution = _institution.text.trim();
-    final lastFour = _lastFour.text.trim();
-    final openingBalance = double.tryParse(_openingBalance.text.trim());
-
-    if (name.isEmpty || name.length > 80 || openingBalance == null) {
-      setState(() => _error =
-          'Enter an account name (1–80 characters) and a valid opening balance.');
-      return;
-    }
-    if (institution.length > 100) {
-      setState(
-          () => _error = 'Institution name must be 100 characters or fewer.');
-      return;
-    }
-    if (lastFour.isNotEmpty && !RegExp(r'^[0-9]{4}$').hasMatch(lastFour)) {
-      setState(
-          () => _error = 'Last four digits must contain exactly 4 numbers.');
-      return;
-    }
-
-    Navigator.pop(
-      context,
-      _EditAccountInput(
-        name: name,
-        institutionName: institution.isEmpty ? null : institution,
-        lastFour: lastFour.isEmpty ? null : lastFour,
-        openingBalanceMinor: (openingBalance * 100).round(),
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final account = widget.account;
-    final currency = account['currency_code']?.toString() ?? '';
-    final type = account['account_type']?.toString() ?? 'other';
-    return AlertDialog(
-      title: const Text('Edit account'),
-      content: SizedBox(
-        width: 440,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: _name,
-                maxLength: 80,
-                textCapitalization: TextCapitalization.words,
-                decoration:
-                    const InputDecoration(labelText: 'Account nickname'),
-              ),
-              const SizedBox(height: 8),
-              TextField(
-                controller: _institution,
-                maxLength: 100,
-                textCapitalization: TextCapitalization.words,
-                decoration:
-                    const InputDecoration(labelText: 'Bank / institution name'),
-              ),
-              const SizedBox(height: 8),
-              TextField(
-                controller: _lastFour,
-                keyboardType: TextInputType.number,
-                maxLength: 4,
-                decoration: const InputDecoration(
-                  labelText: 'Last 4 digits',
-                  helperText: 'Never enter the full account number.',
-                ),
-              ),
-              const SizedBox(height: 8),
-              TextField(
-                controller: _openingBalance,
-                keyboardType: const TextInputType.numberWithOptions(
-                  decimal: true,
-                  signed: true,
-                ),
-                decoration: InputDecoration(
-                  labelText: 'Opening balance ($currency)',
-                  helperText: type == 'credit_card'
-                      ? 'Use a negative amount for an outstanding card balance.'
-                      : 'Changing this changes the calculated balance; transactions remain unchanged.',
-                ),
-              ),
-              const SizedBox(height: 8),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: Text(
-                  'Account type: ${_accountTypeLabelForDialog(type)} · Currency: $currency',
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-              ),
-              if (_error != null) ...[
-                const SizedBox(height: 12),
-                Text(_error!,
-                    style:
-                        TextStyle(color: Theme.of(context).colorScheme.error)),
-              ],
-            ],
-          ),
-        ),
-      ),
-      actions: [
-        TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel')),
-        FilledButton(onPressed: _save, child: const Text('Save changes')),
-      ],
-    );
-  }
-}
-
-String _accountTypeLabelForDialog(String type) => switch (type) {
-      'bank' => 'Bank account',
-      'cash' => 'Cash',
-      'wallet' => 'Digital wallet',
-      'credit_card' => 'Credit card',
-      'investment' => 'Investment',
-      'loan' => 'Loan',
-      'receivable' => 'Money lent',
-      _ => 'Other account',
-    };
-
-class _CreditCardSettingsInput {
-  const _CreditCardSettingsInput({
-    required this.creditLimitMinor,
-    required this.statementClosingDay,
-    required this.paymentDueDay,
-  });
-
-  final int creditLimitMinor;
-  final int statementClosingDay;
-  final int paymentDueDay;
-}
-
-class _CreditCardSettingsDialog extends StatefulWidget {
-  const _CreditCardSettingsDialog({required this.existing});
-
-  final Map<String, dynamic>? existing;
-
-  @override
-  State<_CreditCardSettingsDialog> createState() =>
-      _CreditCardSettingsDialogState();
-}
-
-class _CreditCardSettingsDialogState extends State<_CreditCardSettingsDialog> {
-  late final TextEditingController _creditLimit;
-  late int _statementClosingDay;
-  late int _paymentDueDay;
-  String? _error;
-
-  @override
-  void initState() {
-    super.initState();
-    final existingLimit =
-        (widget.existing?['credit_limit_minor'] as num?)?.toInt();
-    _creditLimit = TextEditingController(
-      text:
-          existingLimit == null ? '' : (existingLimit / 100).toStringAsFixed(2),
-    );
-    _statementClosingDay =
-        (widget.existing?['statement_closing_day'] as num?)?.toInt() ?? 1;
-    _paymentDueDay =
-        (widget.existing?['payment_due_day'] as num?)?.toInt() ?? 15;
-  }
-
-  @override
-  void dispose() {
-    _creditLimit.dispose();
-    super.dispose();
-  }
-
-  void _save() {
-    final limit = double.tryParse(_creditLimit.text.trim());
-    if (limit == null || limit <= 0) {
-      setState(() => _error = 'Enter a valid credit limit greater than zero.');
-      return;
-    }
-    Navigator.pop(
-      context,
-      _CreditCardSettingsInput(
-        creditLimitMinor: (limit * 100).round(),
-        statementClosingDay: _statementClosingDay,
-        paymentDueDay: _paymentDueDay,
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) => AlertDialog(
-        title: const Text('Credit-card settings'),
-        content: SizedBox(
-          width: 440,
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: _creditLimit,
-                  keyboardType:
-                      const TextInputType.numberWithOptions(decimal: true),
-                  decoration: const InputDecoration(
-                    labelText: 'Credit limit',
-                  ),
-                ),
-                const SizedBox(height: 12),
-                DropdownButtonFormField<int>(
-                  value: _statementClosingDay,
-                  decoration: const InputDecoration(
-                    labelText: 'Statement closing day',
-                  ),
-                  items: List.generate(
-                    31,
-                    (index) => DropdownMenuItem(
-                      value: index + 1,
-                      child: Text('${index + 1}'),
-                    ),
-                  ),
-                  onChanged: (value) => setState(
-                    () => _statementClosingDay = value ?? 1,
-                  ),
-                ),
-                const SizedBox(height: 12),
-                DropdownButtonFormField<int>(
-                  value: _paymentDueDay,
-                  decoration: const InputDecoration(
-                    labelText: 'Payment due day',
-                  ),
-                  items: List.generate(
-                    31,
-                    (index) => DropdownMenuItem(
-                      value: index + 1,
-                      child: Text('${index + 1}'),
-                    ),
-                  ),
-                  onChanged: (value) => setState(
-                    () => _paymentDueDay = value ?? 15,
-                  ),
-                ),
-                if (_error != null) ...[
-                  const SizedBox(height: 12),
-                  Text(
-                    _error!,
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.error,
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: _save,
-            child: const Text('Save settings'),
-          ),
-        ],
-      );
-}
-
-class _TransactionInput {
-  const _TransactionInput(
-      {required this.type,
-      required this.accountId,
-      required this.transferAccountId,
-      required this.amountMinor,
-      required this.currency,
-      required this.category,
-      required this.description,
-      required this.date});
-  final String type, accountId, currency, category, description;
-  final String? transferAccountId;
-  final int amountMinor;
-  final DateTime date;
-}
-
-/// What was read from a bill, to fill the form with.
-class _TransactionPrefill {
-  const _TransactionPrefill({
-    required this.amountText,
-    required this.date,
-    required this.description,
-    required this.category,
-    required this.notice,
-    this.otherAmountsMinor = const [],
-  });
-  final String amountText, description, category, notice;
-  final DateTime date;
-  final List<int> otherAmountsMinor;
-}
-
-class _TransactionDialog extends StatefulWidget {
-  const _TransactionDialog({
-    required this.accounts,
-    required this.householdId,
-    this.categories = const [],
-    this.prefill,
-  });
-  final List<Map<String, dynamic>> accounts;
-  final String householdId;
-  final List<FinanceCategory> categories;
-  final _TransactionPrefill? prefill;
-  @override
-  State<_TransactionDialog> createState() => _TransactionDialogState();
-}
-
-class _TransactionDialogState extends State<_TransactionDialog> {
-  final _amount = TextEditingController();
-  final _category = TextEditingController();
-  final _description = TextEditingController();
-  String _type = 'expense';
-  String? _accountId;
-  String? _targetId;
-  late DateTime _date;
-  String? _error;
-  @override
-  void initState() {
-    super.initState();
-    final now = DateTime.now();
-    _date = DateTime(now.year, now.month, now.day);
-    _accountId = widget.accounts.first['id'] as String;
-    final prefill = widget.prefill;
-    if (prefill != null) {
-      _amount.text = prefill.amountText;
-      _description.text = prefill.description;
-      _category.text = prefill.category;
-      _date = DateTime(prefill.date.year, prefill.date.month, prefill.date.day);
-    }
-    _syncTarget();
-  }
-
-  @override
-  void dispose() {
-    _amount.dispose();
-    _category.dispose();
-    _description.dispose();
-    super.dispose();
-  }
-
-  List<Map<String, dynamic>> get _eligibleTargets => widget.accounts
-      .where((account) =>
-          account['id'] != _accountId &&
-          account['currency_code'] == _source?['currency_code'] &&
-          account['visibility'] == _source?['visibility'] &&
-          (account['visibility'] == 'shared' ||
-              account['owner_user_id'] == _source?['owner_user_id']))
-      .toList();
-  Map<String, dynamic>? get _source => widget.accounts
-      .where((account) => account['id'] == _accountId)
-      .firstOrNull;
-  void _syncTarget() {
-    final eligible = _eligibleTargets;
-    if (!eligible.any((item) => item['id'] == _targetId))
-      _targetId = eligible.isEmpty ? null : eligible.first['id'] as String;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final source = _source;
-    final transfer = _type == 'transfer';
-    return AlertDialog(
-      title: const Text('Add transaction'),
-      content: SingleChildScrollView(
-          child: SizedBox(
-              width: 440,
-              child: Column(mainAxisSize: MainAxisSize.min, children: [
-                if (widget.prefill != null) ...[
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF246BFD).withValues(alpha: 0.08),
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Icon(Icons.document_scanner_outlined,
-                            size: 20, color: Color(0xFF246BFD)),
-                        const SizedBox(width: 10),
-                        Expanded(child: Text(widget.prefill!.notice)),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                ],
-                DropdownButtonFormField<String>(
-                    value: _type,
-                    decoration:
-                        const InputDecoration(labelText: 'Transaction type'),
-                    items: const [
-                      DropdownMenuItem(
-                          value: 'expense', child: Text('Expense')),
-                      DropdownMenuItem(value: 'income', child: Text('Income')),
-                      DropdownMenuItem(
-                          value: 'transfer', child: Text('Transfer'))
-                    ],
-                    onChanged: (value) => setState(() {
-                          _type = value ?? 'expense';
-                          _syncTarget();
-                        })),
-                const SizedBox(height: 12),
-                DropdownButtonFormField<String>(
-                    value: _accountId,
-                    decoration:
-                        const InputDecoration(labelText: 'From account'),
-                    items: widget.accounts
-                        .map((account) => DropdownMenuItem(
-                            value: account['id'] as String,
-                            child: Text(
-                                '${account['name']} · ${account['currency_code']}')))
-                        .toList(),
-                    onChanged: (value) => setState(() {
-                          _accountId = value;
-                          _syncTarget();
-                        })),
-                if (transfer) ...[
-                  const SizedBox(height: 12),
-                  DropdownButtonFormField<String>(
-                      value: _targetId,
-                      decoration:
-                          const InputDecoration(labelText: 'To account'),
-                      items: _eligibleTargets
-                          .map((account) => DropdownMenuItem(
-                              value: account['id'] as String,
-                              child: Text(account['name'] as String)))
-                          .toList(),
-                      onChanged: (value) => setState(() => _targetId = value)),
-                ],
-                const SizedBox(height: 12),
-                TextField(
-                    controller: _amount,
-                    keyboardType:
-                        const TextInputType.numberWithOptions(decimal: true),
-                    decoration: InputDecoration(
-                        labelText:
-                            'Amount (${source?['currency_code'] ?? ''})')),
-                if ((widget.prefill?.otherAmountsMinor.length ?? 0) > 1) ...[
-                  const SizedBox(height: 8),
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: Text('Other amounts on the bill:',
-                        style: TextStyle(
-                            color: Colors.grey.shade700, fontSize: 12)),
-                  ),
-                  const SizedBox(height: 4),
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: Wrap(spacing: 8, runSpacing: 4, children: [
-                      for (final minor in widget.prefill!.otherAmountsMinor)
-                        ActionChip(
-                          label: Text(minorToInputText(minor)),
-                          onPressed: () => setState(
-                              () => _amount.text = minorToInputText(minor)),
-                        ),
-                    ]),
-                  ),
-                ],
-                const SizedBox(height: 12),
-                InkWell(
-                    onTap: () async {
-                      final now = DateTime.now();
-                      final picked = await showDatePicker(
-                          context: context,
-                          initialDate: _date,
-                          firstDate: DateTime(2000),
-                          lastDate: DateTime(now.year, now.month, now.day));
-                      if (picked != null) setState(() => _date = picked);
-                    },
-                    child: InputDecorator(
-                        decoration: const InputDecoration(
-                            labelText: 'Date',
-                            suffixIcon:
-                                Icon(Icons.calendar_today_outlined, size: 18)),
-                        child: Text(DateFormat('d MMM yyyy').format(_date)))),
-                if (!transfer) ...[
-                  const SizedBox(height: 12),
-                  CategoryField(
-                      controller: _category,
-                      householdId: widget.householdId,
-                      categories: widget.categories,
-                      kind: _type == 'income' ? 'income' : 'expense',
-                      hint: 'e.g. Groceries, Salary, Rent'),
-                ],
-                const SizedBox(height: 12),
-                TextField(
-                    controller: _description,
-                    decoration: const InputDecoration(
-                        labelText: 'Description (optional)')),
-                if (_error != null) ...[
-                  const SizedBox(height: 12),
-                  Text(_error!,
-                      style:
-                          TextStyle(color: Theme.of(context).colorScheme.error)),
-                ],
-              ]))),
-      actions: [
-        TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel')),
-        FilledButton(
-            onPressed: () {
-              final amount = double.tryParse(_amount.text.trim());
-              String? problem;
-              if (source == null) {
-                problem = 'Choose an account.';
-              } else if (amount == null || amount <= 0) {
-                problem = 'Enter an amount greater than zero.';
-              } else if (transfer && _targetId == null) {
-                problem = 'Choose the account to transfer to.';
-              } else if (!transfer && _category.text.trim().isEmpty) {
-                problem = 'Enter a category, for example Groceries.';
-              }
-              if (problem != null) {
-                setState(() => _error = problem);
-                return;
-              }
-              if (source == null || amount == null) return;
-              Navigator.pop(
-                  context,
-                  _TransactionInput(
-                      type: _type,
-                      accountId: _accountId!,
-                      transferAccountId: transfer ? _targetId : null,
-                      amountMinor: (amount * 100).round(),
-                      currency: source['currency_code'] as String,
-                      category: transfer ? 'Transfer' : _category.text.trim(),
-                      description: _description.text.trim(),
-                      date: _date));
-            },
-            child: const Text('Save transaction'))
-      ],
-    );
-  }
-}
-
-class _InviteInput {
-  const _InviteInput({required this.email, required this.role});
-  final String email, role;
-}
-
-class _InviteDialog extends StatefulWidget {
-  const _InviteDialog();
-  @override
-  State<_InviteDialog> createState() => _InviteDialogState();
-}
-
-class _InviteDialogState extends State<_InviteDialog> {
-  final _email = TextEditingController();
-  String _role = 'member';
-  @override
-  void dispose() {
-    _email.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => AlertDialog(
-        title: const Text('Invite a household member'),
-        content: Column(mainAxisSize: MainAxisSize.min, children: [
-          TextField(
-              controller: _email,
-              keyboardType: TextInputType.emailAddress,
-              decoration: const InputDecoration(labelText: 'Email address')),
-          const SizedBox(height: 12),
-          DropdownButtonFormField<String>(
-              value: _role,
-              decoration: const InputDecoration(labelText: 'Role'),
-              items: const [
-                DropdownMenuItem(
-                    value: 'member', child: Text('Member – add transactions')),
-                DropdownMenuItem(
-                    value: 'viewer',
-                    child: Text('Viewer – view permitted records')),
-                DropdownMenuItem(
-                    value: 'admin', child: Text('Admin – manage household'))
-              ],
-              onChanged: (value) => setState(() => _role = value ?? 'member')),
-        ]),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('Cancel')),
-          FilledButton(
-              onPressed: () {
-                final email = _email.text.trim();
-                if (!email.contains('@')) return;
-                Navigator.pop(context, _InviteInput(email: email, role: _role));
-              },
-              child: const Text('Create invitation'))
-        ],
-      );
-}
-
-const _supportedCurrencies = [
-  'INR',
-  'USD',
-  'EUR',
-  'GBP',
-  'AED',
-  'CAD',
-  'AUD',
-  'SGD'
-];
-
-extension _FirstOrNull<E> on Iterable<E> {
-  E? get firstOrNull => isEmpty ? null : first;
 }
