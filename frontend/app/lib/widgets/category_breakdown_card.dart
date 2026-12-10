@@ -143,7 +143,7 @@ class _CategoryBreakdownCardState extends State<CategoryBreakdownCard> {
     final net = incomeTotal - expenseTotal;
 
     final rows = _oneSide ? items.length : math.max(income.length, expenses.length);
-    final chartHeight = (rows * 58.0).clamp(220.0, 430.0);
+    final double chartHeight = (rows * 58.0).clamp(220.0, 430.0).toDouble();
 
     return SoftCard(
       padding: const EdgeInsets.all(20),
@@ -353,7 +353,8 @@ class _CategoryBreakdownCardState extends State<CategoryBreakdownCard> {
       int i, BreakdownItem item, int total, Color accent, bool last) {
     final palette = _showIncome ? _incomePalette : _expensePalette;
     final color = palette[i % palette.length];
-    final share = total == 0 ? 0.0 : (item.amount / total).clamp(0.0, 1.0);
+    final double share =
+        total == 0 ? 0.0 : (item.amount / total).clamp(0.0, 1.0).toDouble();
     final initial = item.name.trim().isEmpty
         ? '?'
         : item.name.trim().substring(0, 1).toUpperCase();
@@ -425,7 +426,7 @@ class _CategoryBreakdownCardState extends State<CategoryBreakdownCard> {
           ClipRRect(
             borderRadius: BorderRadius.circular(99),
             child: LinearProgressIndicator(
-              value: share.toDouble(),
+              value: share,
               minHeight: 6,
               color: color,
               backgroundColor: AppColors.outline,
@@ -536,12 +537,13 @@ class _CombinedFlowPainter extends CustomPainter {
 
     const pillW = 46.0;
     const pillH = 24.0;
-    final gutter = (size.width * 0.3).clamp(84.0, 190.0);
+    final double gutter = (size.width * 0.3).clamp(84.0, 190.0).toDouble();
     final xLeft = gutter;
     final xRight = size.width - gutter;
     final cx = (xLeft + xRight) / 2;
     // The block in the middle that everything flows through.
-    final half = ((xRight - xLeft) * 0.18).clamp(26.0, 90.0);
+    final double half =
+        ((xRight - xLeft) * 0.18).clamp(26.0, 90.0).toDouble();
 
     final usable = size.height * 0.84;
     final scale = usable / biggest;
@@ -571,7 +573,8 @@ class _CombinedFlowPainter extends CustomPainter {
         // The outer end stays inside its own lane so nothing spills over the
         // card when one category dwarfs the rest.
         final thick =
-            math.min(math.max(6.0, values[i] * scale), math.max(6.0, slot - 16));
+            math.min(math.max(6.0, values[i] * scale), math.max(6.0, slot - 16))
+                .toDouble();
         final cy = slot * (i + 0.5);
         final e0 = cy - thick / 2;
         final e1 = cy + thick / 2;
@@ -671,7 +674,8 @@ class _CombinedFlowPainter extends CustomPainter {
       const padV = 8.0;
       final w = tp.width + padH * 2;
       final h = tp.height + padV * 2;
-      final left = (cx - w / 2).clamp(4.0, math.max(4.0, size.width - w - 4));
+      final left =
+          (cx - w / 2).clamp(4.0, math.max(4.0, size.width - w - 4)).toDouble();
       canvas.drawRRect(
         RRect.fromRectAndRadius(
             Rect.fromLTWH(left, 6, w, h), const Radius.circular(10)),
@@ -716,8 +720,8 @@ class _SideFlowPainter extends CustomPainter {
 
     const pillW = 46.0;
     const pillH = 24.0;
-    final x0 = (size.width * 0.16).clamp(60.0, 130.0);
-    final gutter = (size.width * 0.32).clamp(96.0, 220.0);
+    final double x0 = (size.width * 0.16).clamp(60.0, 130.0).toDouble();
+    final double gutter = (size.width * 0.32).clamp(96.0, 220.0).toDouble();
     final x1 = size.width - gutter;
     if (x1 <= x0 + 20) return;
 
@@ -746,7 +750,8 @@ class _SideFlowPainter extends CustomPainter {
       final share = values[i] / total;
       final color = palette[i % palette.length];
       final thick = math.min(
-          math.max(6.0, stackH * share), math.max(6.0, slot - 16));
+              math.max(6.0, stackH * share), math.max(6.0, slot - 16))
+          .toDouble();
       final s0 = stackY;
       final s1 = stackY + stackH * share;
       stackY = s1;
