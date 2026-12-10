@@ -5,6 +5,7 @@ import 'screens/dashboard_screen.dart';
 import 'screens/household_setup_screen.dart';
 import 'screens/login_screen.dart';
 import 'screens/setup_screen.dart';
+import 'theme/app_theme.dart';
 import 'widgets/app_lock_gate.dart';
 
 class FamilyFinanceApp extends StatelessWidget {
@@ -14,39 +15,10 @@ class FamilyFinanceApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const seed = Color(0xFF246BFD);
     return MaterialApp(
       title: 'Family Finance',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        useMaterial3: true,
-        colorScheme:
-            ColorScheme.fromSeed(seedColor: seed, brightness: Brightness.light),
-        scaffoldBackgroundColor: const Color(0xFFF6F8FC),
-        cardTheme: CardThemeData(
-          color: Colors.white,
-          elevation: 0,
-          shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-          margin: EdgeInsets.zero,
-        ),
-        inputDecorationTheme: InputDecorationTheme(
-          filled: true,
-          fillColor: const Color(0xFFF7F8FA),
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(12),
-            borderSide: BorderSide.none,
-          ),
-          enabledBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(12),
-            borderSide: const BorderSide(color: Color(0xFFE5E9F0)),
-          ),
-          focusedBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(12),
-            borderSide: const BorderSide(color: seed, width: 1.4),
-          ),
-        ),
-      ),
+      theme: buildAppTheme(),
       home: !supabaseConfigured
           ? const SetupScreen()
           : const _AuthenticationGate(),

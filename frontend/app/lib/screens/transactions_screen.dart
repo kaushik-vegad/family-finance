@@ -496,8 +496,9 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
         customMimeType: 'text/csv',
       );
 
-      if (mounted)
+      if (mounted) {
         _showMessage('CSV export prepared (${rows.length} loaded rows).');
+      }
     } catch (error) {
       if (mounted) _showMessage('Could not export CSV: $error');
     } finally {
