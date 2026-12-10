@@ -1,12 +1,14 @@
+import '../models/money_format.dart';
 import 'package:intl/intl.dart';
+import '../theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../models/net_worth_history.dart';
 import '../services/net_worth_service.dart';
 
-const _goodColor = Color(0xFF159C67);
-const _badColor = Color(0xFFD64545);
-const _lineColor = Color(0xFF246BFD);
+const _goodColor = AppColors.positive;
+const _badColor = AppColors.negative;
+const _lineColor = AppColors.violet;
 
 /// Net worth month by month, worked out from your accounts, transactions and
 /// investment values.
@@ -59,7 +61,7 @@ class _NetWorthScreenState extends State<NetWorthScreen> {
     final value = minor.abs() / 100;
     String text;
     try {
-      text = NumberFormat.currency(name: currency, decimalDigits: 0)
+      text = moneyFormat(currency, decimalDigits: 0)
           .format(value);
     } catch (_) {
       text = '$currency ${value.toStringAsFixed(0)}';

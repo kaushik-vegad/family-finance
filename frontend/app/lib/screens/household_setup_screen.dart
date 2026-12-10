@@ -1,3 +1,5 @@
+import '../models/money_format.dart';
+import '../theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -106,7 +108,7 @@ class _HouseholdSetupScreenState extends State<HouseholdSetupScreen> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 const Icon(Icons.home_work_outlined,
-                    color: Color(0xFF246BFD), size: 48),
+                    color: AppColors.violet, size: 48),
                 const SizedBox(height: 16),
                 Text('Set up a Family Workspace',
                     textAlign: TextAlign.center,
@@ -170,7 +172,8 @@ class _HouseholdSetupScreenState extends State<HouseholdSetupScreen> {
               decoration: const InputDecoration(labelText: 'Default currency'),
               items: _currencies
                   .map((currency) =>
-                      DropdownMenuItem(value: currency, child: Text(currency)))
+                      DropdownMenuItem(
+                      value: currency, child: Text(currencyLabel(currency))))
                   .toList(),
               onChanged: _busy
                   ? null

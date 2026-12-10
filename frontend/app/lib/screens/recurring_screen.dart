@@ -1,4 +1,6 @@
+import '../models/money_format.dart';
 import 'package:intl/intl.dart';
+import '../theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../models/credit_card_statement.dart'
@@ -12,7 +14,7 @@ import '../services/recurring_transaction_service.dart';
 String _money(int minor, String currency) {
   final value = minor / 100;
   try {
-    return NumberFormat.currency(name: currency, decimalDigits: 2)
+    return moneyFormat(currency, decimalDigits: 2)
         .format(value);
   } catch (_) {
     return '$currency ${value.toStringAsFixed(2)}';
@@ -434,8 +436,8 @@ class _RecurringScreenState extends State<RecurringScreen> {
         item.transferAccountId == null ? null : names[item.transferAccountId];
     final isIncome = item.type == 'income';
     final color = item.type == 'transfer'
-        ? const Color(0xFF3F5E8C)
-        : (isIncome ? const Color(0xFF159C67) : const Color(0xFFE16A48));
+        ? AppColors.skyText
+        : (isIncome ? AppColors.positive : AppColors.pinkText);
     final icon = item.type == 'transfer'
         ? Icons.swap_horiz_rounded
         : (isIncome ? Icons.south_west_rounded : Icons.north_east_rounded);

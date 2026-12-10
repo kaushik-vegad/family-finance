@@ -1,8 +1,10 @@
+import '../models/money_format.dart';
 import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:file_saver/file_saver.dart';
 import 'package:intl/intl.dart';
+import '../theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -239,7 +241,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
   String _money(int minor, String currency) {
     final amount = minor / 100;
     try {
-      return NumberFormat.currency(name: currency, decimalDigits: 2)
+      return moneyFormat(currency, decimalDigits: 2)
           .format(amount);
     } catch (_) {
       return '$currency ${amount.toStringAsFixed(2)}';
@@ -303,21 +305,21 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
           'Income',
           currency,
           income,
-          const Color(0xFF159C67),
+          AppColors.positive,
           Icons.trending_up,
         ),
         _summaryCard(
           'Expenses',
           currency,
           expenses,
-          const Color(0xFFE16A48),
+          AppColors.pinkText,
           Icons.trending_down,
         ),
         _summaryCard(
           'Net cash flow',
           currency,
           netCashFlow,
-          netCashFlow >= 0 ? const Color(0xFF246BFD) : const Color(0xFFE16A48),
+          netCashFlow >= 0 ? AppColors.violet : AppColors.pinkText,
           Icons.show_chart,
         ),
       ]);
@@ -336,7 +338,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
             children: [
               const CircleAvatar(
                 backgroundColor: Color(0x1A246BFD),
-                foregroundColor: Color(0xFF246BFD),
+                foregroundColor: AppColors.violet,
                 child: Icon(Icons.receipt_long_outlined),
               ),
               const SizedBox(width: 10),
@@ -388,7 +390,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('$label · $currency',
+                    Text('$label · ${currencyLabel(currency)}',
                         style: TextStyle(
                             color: Colors.grey.shade700, fontSize: 12)),
                     const SizedBox(height: 4),
@@ -711,7 +713,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
           if (canReverse)
             FilledButton.icon(
               style: FilledButton.styleFrom(
-                backgroundColor: const Color(0xFFE16A48),
+                backgroundColor: AppColors.pinkText,
               ),
               onPressed: () async {
                 Navigator.pop(dialogContext);
@@ -828,9 +830,9 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                   final isIncome = type == 'income';
                   final isExpense = type == 'expense';
                   final amountColor = isIncome
-                      ? const Color(0xFF159C67)
+                      ? AppColors.positive
                       : isExpense
-                          ? const Color(0xFFE16A48)
+                          ? AppColors.pinkText
                           : const Color(0xFF68758A);
                   final sign = isIncome
                       ? '+'
@@ -851,10 +853,10 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                       : fromName;
                   final status = _statusLabel(row);
                   final statusColor = status == 'Reversal'
-                      ? const Color(0xFF7B61A8)
+                      ? AppColors.violet
                       : status == 'Reversed'
                           ? const Color(0xFF68758A)
-                          : const Color(0xFF159C67);
+                          : AppColors.positive;
 
                   return DataRow(
                     cells: [
@@ -1038,7 +1040,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
               const VerticalDivider(
                 width: 1,
                 thickness: 1,
-                color: Color(0xFFE8ECF3),
+                color: AppColors.outline,
               ),
               Expanded(
                 child: _loading && _transactions.isEmpty
@@ -1215,7 +1217,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                                                 ..._currencies.map((currency) =>
                                                     DropdownMenuItem(
                                                       value: currency,
-                                                      child: Text(currency),
+                                                      child: Text(currencyLabel(currency)),
                                                     )),
                                               ],
                                               onChanged: (value) => setState(

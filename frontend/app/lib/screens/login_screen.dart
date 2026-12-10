@@ -1,3 +1,4 @@
+import '../theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -63,7 +64,9 @@ class _LoginScreenState extends State<LoginScreen> {
   @override
   Widget build(BuildContext context) {
     final isWide = MediaQuery.sizeOf(context).width > 760;
-    return Scaffold(
+    return GradientBackdrop(
+        child: Scaffold(
+      backgroundColor: Colors.transparent,
       body: Center(
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(24),
@@ -81,7 +84,7 @@ class _LoginScreenState extends State<LoginScreen> {
           ),
         ),
       ),
-    );
+    ));
   }
 
   Widget _intro(BuildContext context) => Padding(
@@ -89,7 +92,7 @@ class _LoginScreenState extends State<LoginScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Icon(Icons.account_balance_wallet_rounded, size: 54, color: Color(0xFF246BFD)),
+            const Icon(Icons.account_balance_wallet_rounded, size: 54, color: AppColors.violetSoft),
             const SizedBox(height: 24),
             Text('Your money,\nyour family,\none clear picture.', style: Theme.of(context).textTheme.headlineLarge?.copyWith(fontWeight: FontWeight.w800, height: 1.1)),
             const SizedBox(height: 16),
@@ -167,6 +170,6 @@ class _Feature extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Padding(
         padding: const EdgeInsets.only(bottom: 14),
-        child: Row(children: [Icon(icon, color: const Color(0xFF246BFD)), const SizedBox(width: 12), Text(text)]),
+        child: Row(children: [Icon(icon, color: AppColors.violet), const SizedBox(width: 12), Text(text)]),
       );
 }
