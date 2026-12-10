@@ -62,6 +62,12 @@ class _CategoryBreakdownCardState extends State<CategoryBreakdownCard> {
   /// False: income and expenses together. True: only the side selected below.
   bool _oneSide = false;
 
+  /// Which ribbon the pointer is over, in the both-sides chart.
+  final List<Path> _incomePaths = [];
+  final List<Path> _expensePaths = [];
+  bool? _hoverLeft;
+  int? _hoverIndex;
+
   /// Largest six categories, everything else grouped as "Other".
   List<BreakdownItem> _grouped(List<BreakdownItem> items) {
     final sorted = [...items.where((i) => i.amount > 0)]
@@ -177,7 +183,14 @@ class _CategoryBreakdownCardState extends State<CategoryBreakdownCard> {
             SizedBox(
               height: chartHeight,
               width: double.infinity,
-              child: ClipRect(
+              child: MouseRegion(
+                onHover: _oneSide ? null : (event) => _pick(event.localPosition),
+                onExit: _oneSide ? null : (_) => _clearPick(),
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTapDown:
+                      _oneSide ? null : (details) => _pick(details.localPosition),
+                  child: ClipRect(
                 child: CustomPaint(
                 painter: _oneSide
                     ? _SideFlowPainter(
@@ -202,7 +215,15 @@ class _CategoryBreakdownCardState extends State<CategoryBreakdownCard> {
                         expenseAmounts: [
                           for (final i in expenses) widget.money(i.amount),
                         ],
+                        incomePaths: _incomePaths,
+                        expensePaths: _expensePaths,
+                        highlightLeft: _hoverLeft,
+                        highlightIndex: _hoverIndex,
+                        tooltip: _hoverTooltip(income, expenses,
+                            incomeTotal, expenseTotal),
                       ),
+              ),
+                ),
               ),
               ),
             ),
@@ -264,6 +285,55 @@ class _CategoryBreakdownCardState extends State<CategoryBreakdownCard> {
         ],
       ),
     );
+  }
+
+  void _pick(Offset position) {
+    for (var i = 0; i < _incomePaths.length; i++) {
+      if (_incomePaths[i].contains(position)) {
+        if (_hoverLeft != true || _hoverIndex != i) {
+          setState(() {
+            _hoverLeft = true;
+            _hoverIndex = i;
+          });
+        }
+        return;
+      }
+    }
+    for (var i = 0; i < _expensePaths.length; i++) {
+      if (_expensePaths[i].contains(position)) {
+        if (_hoverLeft != false || _hoverIndex != i) {
+          setState(() {
+            _hoverLeft = false;
+            _hoverIndex = i;
+          });
+        }
+        return;
+      }
+    }
+    _clearPick();
+  }
+
+  void _clearPick() {
+    if (_hoverIndex == null) return;
+    setState(() {
+      _hoverLeft = null;
+      _hoverIndex = null;
+    });
+  }
+
+  String? _hoverTooltip(List<BreakdownItem> income,
+      List<BreakdownItem> expenses, int incomeTotal, int expenseTotal) {
+    final index = _hoverIndex;
+    final left = _hoverLeft;
+    if (index == null || left == null) return null;
+    final items = left ? income : expenses;
+    if (index >= items.length) return null;
+    final item = items[index];
+    final total = left ? incomeTotal : expenseTotal;
+    final share = total == 0 ? 0.0 : item.amount / total * 100;
+    return '${item.name} · ${widget.money(item.amount)} · '
+        '${share.toStringAsFixed(share < 10 ? 1 : 0)}% of '
+        '${left ? 'income' : 'spending'}';
   }
 
   Widget _caption(String label, String value, Color color) {
@@ -433,6 +503,11 @@ class _CombinedFlowPainter extends CustomPainter {
     required this.expenses,
     required this.expenseNames,
     required this.expenseAmounts,
+    required this.incomePaths,
+    required this.expensePaths,
+    this.highlightLeft,
+    this.highlightIndex,
+    this.tooltip,
   });
 
   final List<double> income;
@@ -442,11 +517,21 @@ class _CombinedFlowPainter extends CustomPainter {
   final List<String> expenseNames;
   final List<String> expenseAmounts;
 
+  /// Filled in while painting so the card can tell what the pointer is over.
+  final List<Path> incomePaths;
+  final List<Path> expensePaths;
+
+  final bool? highlightLeft;
+  final int? highlightIndex;
+  final String? tooltip;
+
   @override
   void paint(Canvas canvas, Size size) {
     final inTotal = income.fold<double>(0, (a, b) => a + b);
     final outTotal = expenses.fold<double>(0, (a, b) => a + b);
     final biggest = math.max(inTotal, outTotal);
+    incomePaths.clear();
+    expensePaths.clear();
     if (biggest <= 0 || size.width < 200 || size.height <= 0) return;
 
     const pillW = 46.0;
@@ -496,11 +581,18 @@ class _CombinedFlowPainter extends CustomPainter {
 
         // The curve from the category to the edge of the trunk, then the
         // straight part inside the trunk: one path, so there is no join.
+        // The curve meets the straight part inside the trunk, and the two
+        // sides overlap by half a pixel so no hairline shows in the middle.
         final path = left
             ? (_ribbon(xEdge, e0, e1, xStem, s0, s1)
-              ..addRect(Rect.fromLTRB(xStem, s0, cx, s1)))
+              ..addRect(Rect.fromLTRB(xStem, s0, cx + 0.5, s1)))
             : (_ribbon(xStem, s0, s1, xEdge, e0, e1)
-              ..addRect(Rect.fromLTRB(cx, s0, xStem, s1)));
+              ..addRect(Rect.fromLTRB(cx - 0.5, s0, xStem, s1)));
+        (left ? incomePaths : expensePaths).add(path);
+
+        final dim = highlightIndex != null &&
+            !(highlightLeft == left && highlightIndex == i);
+        final strong = highlightLeft == left && highlightIndex == i;
         canvas.drawPath(
           path,
           Paint()
@@ -509,10 +601,15 @@ class _CombinedFlowPainter extends CustomPainter {
               // ribbon reads as one piece.
               begin: left ? Alignment.centerRight : Alignment.centerLeft,
               end: left ? Alignment.centerLeft : Alignment.centerRight,
-              colors: [
-                color.withValues(alpha: 0.62),
-                color.withValues(alpha: 0.34),
-              ],
+              colors: dim
+                  ? [
+                      color.withValues(alpha: 0.16),
+                      color.withValues(alpha: 0.08),
+                    ]
+                  : [
+                      color.withValues(alpha: strong ? 0.85 : 0.62),
+                      color.withValues(alpha: strong ? 0.5 : 0.34),
+                    ],
             ).createShader(
               left
                   ? Rect.fromLTRB(xEdge, 0, cx, size.height)
@@ -523,11 +620,15 @@ class _CombinedFlowPainter extends CustomPainter {
         // Percentage pill tucked against the end of the ribbon, with the name
         // and amount beside it.
         final pillX = left ? xEdge - pillW - 6 : xEdge + 6;
-        _percentPill(canvas, share, Offset(pillX, cy - pillH / 2), color);
+        _percentPill(canvas, share, Offset(pillX, cy - pillH / 2),
+            dim ? color.withValues(alpha: 0.35) : color);
 
         final textX = left ? pillX - 8 : pillX + pillW + 8;
         final maxW = left ? textX - 2 : size.width - textX - 2;
         _label(canvas, names[i], Offset(textX, cy - 15),
+            color: dim
+                ? AppColors.ink.withValues(alpha: 0.35)
+                : AppColors.ink,
             alignRight: left, maxWidth: math.max(24.0, maxW));
         _label(canvas, amounts[i], Offset(textX, cy + 1),
             color: AppColors.inkSoft,
@@ -554,11 +655,39 @@ class _CombinedFlowPainter extends CustomPainter {
       total: outTotal,
       left: false,
     );
+
+    final text = tooltip;
+    if (text != null) {
+      final tp = TextPainter(
+        text: TextSpan(
+          text: text,
+          style: const TextStyle(
+              color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600),
+        ),
+        textDirection: ui.TextDirection.ltr,
+        maxLines: 1,
+      )..layout(maxWidth: size.width - 24);
+      const padH = 12.0;
+      const padV = 8.0;
+      final w = tp.width + padH * 2;
+      final h = tp.height + padV * 2;
+      final left = (cx - w / 2).clamp(4.0, math.max(4.0, size.width - w - 4));
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+            Rect.fromLTWH(left, 6, w, h), const Radius.circular(10)),
+        Paint()..color = const Color(0xE61B1840),
+      );
+      tp.paint(canvas, Offset(left + padH, 6 + padV));
+    }
   }
 
   @override
   bool shouldRepaint(covariant _CombinedFlowPainter old) =>
-      old.income != income || old.expenses != expenses;
+      old.income != income ||
+      old.expenses != expenses ||
+      old.highlightLeft != highlightLeft ||
+      old.highlightIndex != highlightIndex ||
+      old.tooltip != tooltip;
 }
 
 /// One total on the left fanning out into each category on the right.
