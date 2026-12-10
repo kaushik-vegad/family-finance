@@ -13,8 +13,22 @@ DATABASE_URL='postgresql://postgres.xxxx:PASSWORD@...pooler.supabase.com:5432/po
   bash tools/backup_database.sh
 ```
 
-Needs the PostgreSQL client tools (`sudo apt install postgresql-client`), at
-least as new as your Supabase database.
+Needs the PostgreSQL client tools, at least as new as your Supabase database
+(it is on Postgres 17). Ubuntu's own packages stop at 16, so use the official
+repository:
+
+```
+sudo apt install -y postgresql-common
+sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+sudo apt install -y postgresql-client-17 postgresql-17
+```
+
+If `pg_dump --version` still says 16, run the backup with
+`PATH=/usr/lib/postgresql/17/bin:$PATH` in front of the command.
+
+Use the **Session pooler** connection string (Connect button in the dashboard),
+not the Direct one: the direct host is IPv6 only and fails on most home and
+Codespace networks.
 
 It writes to `~/ff-backups` (never inside the repo):
 
@@ -36,7 +50,7 @@ bash tools/restore_check_local.sh ~/ff-backups/ff-DATE.dump
 This loads the backup into a throwaway local database and compares every
 table's row count with the counts taken at backup time. It prints
 `RESTORE CHECK PASSED` or lists the tables that differ. Your Supabase project is
-never touched. Needs `sudo apt install postgresql`.
+never touched. Needs the `postgresql-17` server package (see above).
 
 ## If you ever have to rebuild
 
