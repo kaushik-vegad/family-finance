@@ -1019,7 +1019,7 @@ class _GoalsScreenState extends State<GoalsScreen> {
                     SizedBox(
                       width: 180,
                       child: DropdownButtonFormField<String>(
-                        value: _planScope,
+                        initialValue: _planScope,
                         decoration:
                             const InputDecoration(labelText: 'Plan scope'),
                         items: const [
@@ -1329,7 +1329,7 @@ class _GoalDialogState extends State<_GoalDialog> {
               if (widget.canChoosePlanScope) ...[
                 const SizedBox(height: 12),
                 DropdownButtonFormField<String>(
-                  value: _planScope,
+                  initialValue: _planScope,
                   decoration:
                       const InputDecoration(labelText: 'Who owns this goal?'),
                   items: const [

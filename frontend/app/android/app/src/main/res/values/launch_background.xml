@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The soft background the app itself uses, so the start-up screen does
+         not flash white. -->
+    <color name="launch_background">#F3F4FF</color>
+</resources>
