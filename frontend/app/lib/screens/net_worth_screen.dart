@@ -1,3 +1,4 @@
+import 'dart:ui' as ui;
 import '../models/money_format.dart';
 import 'package:intl/intl.dart';
 import '../theme/app_theme.dart';
@@ -29,6 +30,7 @@ class _NetWorthScreenState extends State<NetWorthScreen> {
   NetWorthData? _data;
   String? _currency;
   int _months = 12;
+  int? _picked;
 
   @override
   void initState() {
@@ -193,36 +195,27 @@ class _NetWorthScreenState extends State<NetWorthScreen> {
           ChoiceChip(
             label: Text(option.$2),
             selected: _months == option.$1,
-            onSelected: (_) => setState(() => _months = option.$1),
+            onSelected: (_) => setState(() {
+              _months = option.$1;
+              _picked = null;
+            }),
           ),
       ],
     );
   }
 
-  Widget _tile(String label, String value, {String? note, Color? color}) {
-    return SizedBox(
-      width: 205,
-      child: Card(
-        child: Padding(
-          padding: const EdgeInsets.all(14),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(label,
-                  style: TextStyle(color: AppColors.inkSoft, fontSize: 12)),
-              const SizedBox(height: 4),
-              Text(value,
-                  style: TextStyle(
-                      fontSize: 19, fontWeight: FontWeight.w800, color: color)),
-              if (note != null)
-                Text(note,
-                    style: TextStyle(color: AppColors.inkSoft, fontSize: 11)),
-            ],
-          ),
+  Widget _chip(String text, Color? color) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        decoration: BoxDecoration(
+          color: Colors.white.withValues(alpha: 0.75),
+          borderRadius: BorderRadius.circular(99),
         ),
-      ),
-    );
-  }
+        child: Text(text,
+            style: TextStyle(
+                color: color ?? AppColors.ink,
+                fontWeight: FontWeight.w700,
+                fontSize: 13)),
+      );
 
   Widget _summaryTiles(
     NetWorthSummary summary,
@@ -232,26 +225,135 @@ class _NetWorthScreenState extends State<NetWorthScreen> {
     final month = summary.changeSinceLastMonthMinor;
     final period = summary.changeOverPeriodMinor;
     final fraction = summary.changeOverPeriodFraction;
-    return Wrap(
-      spacing: 12,
-      runSpacing: 4,
-      children: [
-        _tile('Net worth now', _money(summary.currentMinor, currency),
-            color: summary.currentMinor < 0 ? _badColor : null),
-        if (month != null)
-          _tile('Since last month', _money(month, currency, sign: true),
-              color: _color(month)),
-        if (period != null)
-          _tile('Over this period', _money(period, currency, sign: true),
-              color: _color(period),
-              note: fraction == null
-                  ? null
-                  : '${fraction >= 0 ? '+' : ''}${(fraction * 100).toStringAsFixed(1)}%'),
-        _tile('You own', _money(latest.assetsMinor, currency)),
-        _tile('You owe', _money(latest.liabilitiesMinor, currency),
-            color: latest.liabilitiesMinor > 0 ? _badColor : null),
-      ],
+    final own = latest.assetsMinor;
+    final owe = latest.liabilitiesMinor;
+    final totalBoth = own + owe;
+    final ownShare = totalBoth == 0 ? 0.5 : own / totalBoth;
+
+    Widget side(String label, int value, Color color) => Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(label,
+                  style: const TextStyle(
+                      color: AppColors.inkSoft, fontSize: 12)),
+              const SizedBox(height: 4),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(_money(value, currency),
+                    style: TextStyle(
+                        color: color,
+                        fontWeight: FontWeight.w700,
+                        fontSize: 18)),
+              ),
+            ],
+          ),
+        );
+
+    return Container(
+      padding: const EdgeInsets.all(22),
+      decoration: BoxDecoration(
+        gradient: AppGradients.heroSoft,
+        borderRadius: BorderRadius.circular(24),
+        boxShadow: appCardShadow,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text('Net worth now',
+              style: TextStyle(color: AppColors.inkSoft, fontSize: 13)),
+          const SizedBox(height: 4),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              _money(summary.currentMinor, currency),
+              style: TextStyle(
+                fontSize: 34,
+                fontWeight: FontWeight.w700,
+                color: summary.currentMinor < 0 ? _badColor : AppColors.ink,
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              if (month != null)
+                _chip('${_money(month, currency, sign: true)} since last month',
+                    _color(month)),
+              if (period != null)
+                _chip(
+                  '${_money(period, currency, sign: true)} over this period'
+                  '${fraction == null ? '' : ' (${fraction >= 0 ? '+' : ''}${(fraction * 100).toStringAsFixed(1)}%)'}',
+                  _color(period),
+                ),
+            ],
+          ),
+          const SizedBox(height: 18),
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.7),
+              borderRadius: BorderRadius.circular(18),
+            ),
+            child: Column(
+              children: [
+                Row(
+                  children: [
+                    side('You own', own, _goodColor),
+                    side('You owe', owe, owe > 0 ? _badColor : AppColors.ink),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(99),
+                  child: SizedBox(
+                    height: 9,
+                    child: Row(
+                      children: [
+                        Expanded(
+                          flex: (ownShare * 1000).round().clamp(1, 999),
+                          child: Container(color: _goodColor),
+                        ),
+                        Expanded(
+                          flex: ((1 - ownShare) * 1000).round().clamp(1, 999),
+                          child: Container(color: _badColor),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
+  }
+
+  /// Short amount for the chart axis, e.g. 5.4 L or 1.2 Cr.
+  String _compact(int minor, String currency) {
+    final v = minor.abs() / 100;
+    final sign = minor < 0 ? '-' : '';
+    final sym = currencySymbol(currency);
+    String n(double x) {
+      final t = x.toStringAsFixed(x >= 100 ? 0 : (x >= 10 ? 1 : 2));
+      return t.contains('.')
+          ? t.replaceAll(RegExp(r'0+$'), '').replaceAll(RegExp(r'\.$'), '')
+          : t;
+    }
+
+    if (currency == 'INR') {
+      if (v >= 10000000) return '$sign$sym${n(v / 10000000)} Cr';
+      if (v >= 100000) return '$sign$sym${n(v / 100000)} L';
+    } else if (v >= 1000000) {
+      return '$sign$sym${n(v / 1000000)}M';
+    }
+    if (v >= 1000) return '$sign$sym${n(v / 1000)}K';
+    return '$sign$sym${v.round()}';
   }
 
   Widget _chartCard(
@@ -260,48 +362,94 @@ class _NetWorthScreenState extends State<NetWorthScreen> {
     String currency,
   ) {
     final monthFormat = DateFormat('MMM yyyy');
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text('Net worth over time',
-                style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
-            const SizedBox(height: 12),
-            SizedBox(
-              height: 200,
-              width: double.infinity,
-              child: CustomPaint(
-                painter: _LinePainter(
-                  values: [for (final p in points) p.netMinor],
-                ),
-              ),
-            ),
-            const SizedBox(height: 8),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+    final picked = _picked;
+    final p = (picked != null && picked < points.length) ? points[picked] : null;
+
+    return SoftCard(
+      padding: const EdgeInsets.all(20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text('Net worth over time',
+              style: TextStyle(fontWeight: FontWeight.w700, fontSize: 18)),
+          const SizedBox(height: 8),
+          if (p == null)
+            const Text(
+              'Hover or tap the chart to see a month.',
+              style: TextStyle(color: AppColors.inkSoft, fontSize: 12.5),
+            )
+          else
+            Wrap(
+              spacing: 14,
+              runSpacing: 4,
               children: [
-                Text(monthFormat.format(points.first.date),
-                    style:
-                        TextStyle(color: AppColors.inkSoft, fontSize: 12)),
-                Text(monthFormat.format(points.last.date),
-                    style:
-                        TextStyle(color: AppColors.inkSoft, fontSize: 12)),
+                Text(monthFormat.format(p.date),
+                    style: const TextStyle(fontWeight: FontWeight.w700)),
+                Text('Net worth ${_money(p.netMinor, currency)}',
+                    style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        color: p.netMinor < 0 ? _badColor : _lineColor)),
+                Text('Own ${_money(p.assetsMinor, currency)}',
+                    style: const TextStyle(color: AppColors.inkSoft)),
+                Text('Owe ${_money(p.liabilitiesMinor, currency)}',
+                    style: const TextStyle(color: AppColors.inkSoft)),
               ],
             ),
-            if (points.length > 1) ...[
-              const SizedBox(height: 8),
-              Text(
+          const SizedBox(height: 12),
+          SizedBox(
+            height: 230,
+            width: double.infinity,
+            child: LayoutBuilder(builder: (context, c) {
+              void pick(Offset o) {
+                const gutter = _LinePainter.gutter;
+                final w = c.maxWidth - gutter;
+                if (w <= 0 || points.length < 2) return;
+                final i = (((o.dx - gutter) / w) * (points.length - 1))
+                    .round()
+                    .clamp(0, points.length - 1);
+                if (i != _picked) setState(() => _picked = i);
+              }
+
+              return MouseRegion(
+                onHover: (e) => pick(e.localPosition),
+                onExit: (_) => setState(() => _picked = null),
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTapDown: (d) => pick(d.localPosition),
+                  onHorizontalDragUpdate: (d) => pick(d.localPosition),
+                  child: CustomPaint(
+                    painter: _LinePainter(
+                      values: [for (final q in points) q.netMinor],
+                      labels: [
+                        for (final q in points) DateFormat('MMM').format(q.date),
+                      ],
+                      pickedIndex: _picked,
+                      amount: (v) => _compact(v, currency),
+                    ),
+                  ),
+                ),
+              );
+            }),
+          ),
+          if (points.length > 1) ...[
+            const SizedBox(height: 12),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: AppColors.background,
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Text(
                 'Highest: ${_money(summary.highest.netMinor, currency)} '
                 '(${monthFormat.format(summary.highest.date)}). '
                 'Lowest: ${_money(summary.lowest.netMinor, currency)} '
                 '(${monthFormat.format(summary.lowest.date)}).',
-                style: TextStyle(color: AppColors.ink, fontSize: 13),
+                style: const TextStyle(color: AppColors.ink, fontSize: 13),
               ),
-            ],
+            ),
           ],
-        ),
+        ],
       ),
     );
   }
@@ -309,64 +457,88 @@ class _NetWorthScreenState extends State<NetWorthScreen> {
   Widget _tableCard(List<NetWorthPoint> points, String currency) {
     final monthFormat = DateFormat('MMM yyyy');
     Widget cell(String text,
-        {bool bold = false, TextAlign align = TextAlign.right, int flex = 2, Color? color}) {
+        {bool bold = false,
+        TextAlign align = TextAlign.right,
+        int flex = 2,
+        Color? color}) {
       return Expanded(
         flex: flex,
         child: Text(
           text,
           textAlign: align,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
           style: TextStyle(
-            fontSize: 12,
+            fontSize: 13,
             fontWeight: bold ? FontWeight.w700 : FontWeight.w400,
-            color: color,
+            color: color ?? AppColors.ink,
           ),
         ),
       );
     }
 
     final rows = <Widget>[
-      Row(
-        children: [
-          cell('Month', bold: true, align: TextAlign.left, flex: 3),
-          cell('You own', bold: true),
-          cell('You owe', bold: true),
-          cell('Net worth', bold: true),
-          cell('Change', bold: true),
-        ],
+      Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        decoration: const BoxDecoration(
+          color: AppColors.background,
+          borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+        ),
+        child: Row(
+          children: [
+            cell('Month', bold: true, align: TextAlign.left, flex: 3),
+            cell('You own', bold: true),
+            cell('You owe', bold: true),
+            cell('Net worth', bold: true),
+            cell('Change', bold: true),
+          ],
+        ),
       ),
     ];
+    var shade = false;
     for (var i = points.length - 1; i >= 0; i--) {
       final point = points[i];
       final change = i == 0 ? null : point.netMinor - points[i - 1].netMinor;
       final isLast = i == points.length - 1;
-      rows.add(Padding(
-        padding: const EdgeInsets.symmetric(vertical: 4),
+      rows.add(Container(
+        color: shade ? AppColors.background.withValues(alpha: 0.5) : Colors.white,
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
         child: Row(
           children: [
             cell(isLast ? 'Today' : monthFormat.format(point.date),
-                align: TextAlign.left, flex: 3),
+                align: TextAlign.left, flex: 3, bold: isLast),
             cell(_money(point.assetsMinor, currency)),
             cell(_money(point.liabilitiesMinor, currency)),
-            cell(_money(point.netMinor, currency), bold: true),
+            cell(_money(point.netMinor, currency),
+                bold: true,
+                color: point.netMinor < 0 ? _badColor : null),
             cell(change == null ? '-' : _money(change, currency, sign: true),
                 color: change == null ? null : _color(change)),
           ],
         ),
       ));
+      shade = !shade;
     }
 
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text('Month by month',
-                style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
-            const SizedBox(height: 8),
-            ...rows,
-          ],
-        ),
+    return SoftCard(
+      padding: const EdgeInsets.all(20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text('Month by month',
+              style: TextStyle(fontWeight: FontWeight.w700, fontSize: 18)),
+          const SizedBox(height: 12),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(16),
+            child: Container(
+              decoration: BoxDecoration(
+                border: Border.all(color: AppColors.outline),
+                borderRadius: BorderRadius.circular(16),
+              ),
+              child: Column(children: rows),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -378,16 +550,35 @@ class _NetWorthScreenState extends State<NetWorthScreen> {
       'An investment counts at the value you typed in for that date, or at what you put in if there is no value yet.',
       'The balance of an account is its opening balance plus everything recorded on it up to that date.',
     ];
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 4),
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.6),
+        borderRadius: BorderRadius.circular(18),
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           for (final line in lines)
             Padding(
-              padding: const EdgeInsets.only(bottom: 4),
-              child: Text(line,
-                  style: TextStyle(color: AppColors.inkSoft, fontSize: 12)),
+              padding: const EdgeInsets.only(bottom: 5),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Padding(
+                    padding: EdgeInsets.only(top: 1),
+                    child: Icon(Icons.info_outline,
+                        size: 14, color: AppColors.inkSoft),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(line,
+                        style: const TextStyle(
+                            color: AppColors.inkSoft, fontSize: 12)),
+                  ),
+                ],
+              ),
             ),
         ],
       ),
@@ -396,53 +587,144 @@ class _NetWorthScreenState extends State<NetWorthScreen> {
 }
 
 class _LinePainter extends CustomPainter {
-  _LinePainter({required this.values});
+  _LinePainter({
+    required this.values,
+    required this.labels,
+    required this.pickedIndex,
+    required this.amount,
+  });
+
+  static const double gutter = 58;
 
   final List<int> values;
+  final List<String> labels;
+  final int? pickedIndex;
+  final String Function(int minor) amount;
+
+  void _text(Canvas canvas, String text, Offset at,
+      {bool right = true, bool center = false}) {
+    final tp = TextPainter(
+      text: TextSpan(
+          text: text,
+          style: const TextStyle(color: AppColors.inkSoft, fontSize: 11)),
+      textDirection: ui.TextDirection.ltr,
+    )..layout();
+    final dx = center ? at.dx - tp.width / 2 : (right ? at.dx - tp.width : at.dx);
+    tp.paint(canvas, Offset(dx, at.dy - tp.height / 2));
+  }
 
   @override
   void paint(Canvas canvas, Size size) {
-    if (values.isEmpty || size.width <= 0 || size.height <= 0) return;
+    if (values.isEmpty || size.width <= gutter || size.height <= 0) return;
 
-    var minValue = 0;
-    var maxValue = 0;
+    var minValue = values.first;
+    var maxValue = values.first;
     for (final value in values) {
       if (value < minValue) minValue = value;
       if (value > maxValue) maxValue = value;
     }
-    if (maxValue == minValue) maxValue = minValue + 1;
+    // Always include zero so "below zero" is easy to see.
+    if (minValue > 0) minValue = 0;
+    if (maxValue < 0) maxValue = 0;
+    if (maxValue == minValue) {
+      maxValue += 100;
+    } else {
+      maxValue += ((maxValue - minValue) * 0.1).round();
+      if (minValue < 0) minValue -= ((maxValue - minValue) * 0.05).round();
+    }
     final span = (maxValue - minValue).toDouble();
-    const pad = 10.0;
-    final width = size.width;
-    final height = size.height - pad * 2;
+    const padTop = 10.0;
+    const bottom = 24.0; // room for month labels
+    final width = size.width - gutter;
+    final height = size.height - padTop - bottom;
 
-    double x(int i) =>
-        values.length == 1 ? width / 2 : width * i / (values.length - 1);
-    double y(int value) => pad + height * (1 - (value - minValue) / span);
+    double x(int i) => values.length == 1
+        ? gutter + width / 2
+        : gutter + width * i / (values.length - 1);
+    double y(int value) => padTop + height * (1 - (value - minValue) / span);
 
     final grid = Paint()
-      ..color = const Color(0xFFD0D5DD)
+      ..color = const Color(0xFFE6E5F6)
       ..strokeWidth = 1;
-    canvas.drawLine(Offset(0, y(0)), Offset(width, y(0)), grid);
+    for (var g = 0; g < 4; g++) {
+      final gy = padTop + height * g / 3;
+      canvas.drawLine(Offset(gutter, gy), Offset(size.width, gy), grid);
+      _text(canvas, amount((maxValue - span * g / 3).round()),
+          Offset(gutter - 8, gy));
+    }
+    if (minValue < 0 && maxValue > 0) {
+      canvas.drawLine(
+        Offset(gutter, y(0)),
+        Offset(size.width, y(0)),
+        Paint()
+          ..color = _badColor.withValues(alpha: 0.5)
+          ..strokeWidth = 1.2,
+      );
+    }
 
-    final line = Paint()
-      ..color = _lineColor
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.5
-      ..strokeJoin = StrokeJoin.round;
+    // Month labels, thinned so they never overlap.
+    final every = (values.length / 8).ceil().clamp(1, 12);
+    for (var i = 0; i < values.length; i++) {
+      if (i % every == 0 || i == values.length - 1) {
+        _text(canvas, labels[i], Offset(x(i), size.height - bottom / 2 + 2),
+            center: true);
+      }
+    }
+
     final path = Path()..moveTo(x(0), y(values[0]));
     for (var i = 1; i < values.length; i++) {
       path.lineTo(x(i), y(values[i]));
     }
-    canvas.drawPath(path, line);
+    if (values.length > 1) {
+      final base = y(0).clamp(padTop, padTop + height);
+      final area = Path.from(path)
+        ..lineTo(x(values.length - 1), base)
+        ..lineTo(x(0), base)
+        ..close();
+      canvas.drawPath(
+        area,
+        Paint()
+          ..shader = LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [
+              _lineColor.withValues(alpha: 0.2),
+              _lineColor.withValues(alpha: 0.02),
+            ],
+          ).createShader(Rect.fromLTWH(gutter, 0, width, size.height)),
+      );
+    }
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = _lineColor
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.5
+        ..strokeJoin = StrokeJoin.round,
+    );
 
-    final dot = Paint()..color = _lineColor;
     for (var i = 0; i < values.length; i++) {
-      canvas.drawCircle(Offset(x(i), y(values[i])), 3.5, dot);
+      final at = Offset(x(i), y(values[i]));
+      canvas.drawCircle(at, 4.5, Paint()..color = Colors.white);
+      canvas.drawCircle(at, 3, Paint()..color = _lineColor);
+    }
+
+    final p = pickedIndex;
+    if (p != null && p >= 0 && p < values.length) {
+      final at = Offset(x(p), y(values[p]));
+      canvas.drawLine(
+        Offset(at.dx, padTop),
+        Offset(at.dx, padTop + height),
+        Paint()
+          ..color = _lineColor.withValues(alpha: 0.35)
+          ..strokeWidth = 1,
+      );
+      canvas.drawCircle(at, 8, Paint()..color = Colors.white);
+      canvas.drawCircle(at, 5.5, Paint()..color = _lineColor);
     }
   }
 
   @override
-  bool shouldRepaint(covariant _LinePainter oldDelegate) =>
-      oldDelegate.values != values;
+  bool shouldRepaint(covariant _LinePainter old) =>
+      old.values != values || old.pickedIndex != pickedIndex;
 }
