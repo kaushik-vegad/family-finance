@@ -51,7 +51,7 @@ Future<AddTransactionChoice?> showAddTransactionChooser(
             padding: const EdgeInsets.fromLTRB(24, 8, 24, 4),
             child: Text(
               'Scanning a photo works in the Android app.',
-              style: TextStyle(color: Colors.grey.shade700, fontSize: 12),
+              style: TextStyle(color: AppColors.inkSoft, fontSize: 12),
             ),
           ),
       ],
@@ -78,7 +78,7 @@ Widget _option(
             children: [
               Text(title, style: const TextStyle(fontWeight: FontWeight.w700)),
               Text(subtitle,
-                  style: TextStyle(color: Colors.grey.shade700, fontSize: 12)),
+                  style: TextStyle(color: AppColors.inkSoft, fontSize: 12)),
             ],
           ),
         ),

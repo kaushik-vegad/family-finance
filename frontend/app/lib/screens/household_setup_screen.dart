@@ -120,7 +120,7 @@ class _HouseholdSetupScreenState extends State<HouseholdSetupScreen> {
                 const Text(
                     'Create a separate Family Workspace or join one using an invitation code. Your Personal Workspace remains separate.',
                     textAlign: TextAlign.center,
-                    style: TextStyle(color: Colors.black54)),
+                    style: TextStyle(color: AppColors.inkSoft)),
                 const SizedBox(height: 28),
                 LayoutBuilder(builder: (context, constraints) {
                   final create = _createCard();
@@ -203,7 +203,7 @@ class _HouseholdSetupScreenState extends State<HouseholdSetupScreen> {
             const SizedBox(height: 12),
             const Text(
                 'The invitation must be created for the same email address you used to sign in.',
-                style: TextStyle(color: Colors.black54, fontSize: 12)),
+                style: TextStyle(color: AppColors.inkSoft, fontSize: 12)),
             const SizedBox(height: 16),
             OutlinedButton(
                 onPressed: _busy ? null : _joinHousehold,

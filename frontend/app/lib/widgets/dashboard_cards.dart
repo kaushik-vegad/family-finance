@@ -1,3 +1,4 @@
+import '../theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 
 class MetricCard extends StatelessWidget {
@@ -29,7 +30,7 @@ class MetricCard extends StatelessWidget {
                     children: [
                   Text(label,
                       style:
-                          TextStyle(color: Colors.grey.shade700, fontSize: 12)),
+                          TextStyle(color: AppColors.inkSoft, fontSize: 12)),
                   const SizedBox(height: 5),
                   Text(value,
                       style: const TextStyle(
@@ -59,7 +60,7 @@ class EmptyCard extends StatelessWidget {
             const SizedBox(height: 4),
             Text(message,
                 textAlign: TextAlign.center,
-                style: const TextStyle(color: Colors.black54))
+                style: const TextStyle(color: AppColors.inkSoft))
           ])));
 }
 

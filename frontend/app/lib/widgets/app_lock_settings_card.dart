@@ -125,7 +125,7 @@ class _AppLockSettingsCardState extends State<AppLockSettingsCard> {
               'someone else picks up your phone or computer while you are '
               'signed in. If you forget it, you can sign out and sign in again '
               'with your password.',
-              style: TextStyle(color: Colors.grey.shade600, fontSize: 13),
+              style: TextStyle(color: AppColors.inkSoft, fontSize: 13),
             ),
             const SizedBox(height: 16),
             if (settings == null)

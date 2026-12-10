@@ -349,7 +349,7 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
                   children: [
                     Text(label,
                         style: TextStyle(
-                            color: Colors.grey.shade700, fontSize: 12)),
+                            color: AppColors.inkSoft, fontSize: 12)),
                     const SizedBox(height: 5),
                     Text(value,
                         maxLines: 1,
@@ -360,7 +360,7 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
                       const SizedBox(height: 2),
                       Text(footnote,
                           style: TextStyle(
-                              color: Colors.grey.shade600, fontSize: 10)),
+                              color: AppColors.inkSoft, fontSize: 10)),
                     ],
                   ],
                 ),
@@ -454,7 +454,7 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
                 ? 'Daily totals · Hover or tap a bar for details'
                 : 'Monthly totals · Hover or tap a bar for details',
             style: TextStyle(
-              color: Colors.grey.shade600,
+              color: AppColors.inkSoft,
               fontSize: 11,
             ),
           ),
@@ -518,7 +518,7 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
                             Text(
                               label,
                               style: TextStyle(
-                                color: Colors.grey.shade700,
+                                color: AppColors.inkSoft,
                                 fontSize: useDaily ? 10 : 11,
                               ),
                             ),
@@ -564,7 +564,7 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
         ),
         const SizedBox(width: 7),
         Text(label,
-            style: TextStyle(color: Colors.grey.shade700, fontSize: 12)),
+            style: TextStyle(color: AppColors.inkSoft, fontSize: 12)),
       ],
     );
   }
@@ -626,7 +626,7 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
                         Text(
                           '${percentage.toStringAsFixed(1)}% of total',
                           style: TextStyle(
-                            color: Colors.grey.shade600,
+                            color: AppColors.inkSoft,
                             fontSize: 11,
                           ),
                         ),
@@ -724,7 +724,7 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
               const SizedBox(height: 4),
               Text(
                 'Understand money coming in and going out of ${widget.householdName}.',
-                style: TextStyle(color: Colors.grey.shade700),
+                style: TextStyle(color: AppColors.inkSoft),
               ),
               const SizedBox(height: 18),
               Wrap(
@@ -777,7 +777,7 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
                     padding: const EdgeInsets.symmetric(vertical: 8),
                     child: Text(dateLabel,
                         style: TextStyle(
-                            color: Colors.grey.shade600, fontSize: 12)),
+                            color: AppColors.inkSoft, fontSize: 12)),
                   ),
                 ],
               ),
@@ -853,7 +853,7 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
                 const SizedBox(height: 12),
                 Text(
                   'Reporting note: transfers are excluded. Reversal entries and the original transactions they reverse are both excluded from income and expense totals. Account balances are not changed by this report.',
-                  style: TextStyle(color: Colors.grey.shade600, fontSize: 11),
+                  style: TextStyle(color: AppColors.inkSoft, fontSize: 11),
                 ),
               ],
             ],

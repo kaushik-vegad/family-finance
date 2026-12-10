@@ -148,7 +148,7 @@ class _NetWorthScreenState extends State<NetWorthScreen> {
                 'How much you are worth, month by month: everything you own '
                 'minus everything you owe. Worked out from your accounts, '
                 'transactions and investment values.',
-                style: TextStyle(color: Colors.grey.shade700, fontSize: 13),
+                style: TextStyle(color: AppColors.inkSoft, fontSize: 13),
               ),
               const SizedBox(height: 14),
               _controls(currencies, currency),
@@ -209,14 +209,14 @@ class _NetWorthScreenState extends State<NetWorthScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(label,
-                  style: TextStyle(color: Colors.grey.shade700, fontSize: 12)),
+                  style: TextStyle(color: AppColors.inkSoft, fontSize: 12)),
               const SizedBox(height: 4),
               Text(value,
                   style: TextStyle(
                       fontSize: 19, fontWeight: FontWeight.w800, color: color)),
               if (note != null)
                 Text(note,
-                    style: TextStyle(color: Colors.grey.shade600, fontSize: 11)),
+                    style: TextStyle(color: AppColors.inkSoft, fontSize: 11)),
             ],
           ),
         ),
@@ -284,10 +284,10 @@ class _NetWorthScreenState extends State<NetWorthScreen> {
               children: [
                 Text(monthFormat.format(points.first.date),
                     style:
-                        TextStyle(color: Colors.grey.shade700, fontSize: 12)),
+                        TextStyle(color: AppColors.inkSoft, fontSize: 12)),
                 Text(monthFormat.format(points.last.date),
                     style:
-                        TextStyle(color: Colors.grey.shade700, fontSize: 12)),
+                        TextStyle(color: AppColors.inkSoft, fontSize: 12)),
               ],
             ),
             if (points.length > 1) ...[
@@ -297,7 +297,7 @@ class _NetWorthScreenState extends State<NetWorthScreen> {
                 '(${monthFormat.format(summary.highest.date)}). '
                 'Lowest: ${_money(summary.lowest.netMinor, currency)} '
                 '(${monthFormat.format(summary.lowest.date)}).',
-                style: TextStyle(color: Colors.grey.shade800, fontSize: 13),
+                style: TextStyle(color: AppColors.ink, fontSize: 13),
               ),
             ],
           ],
@@ -387,7 +387,7 @@ class _NetWorthScreenState extends State<NetWorthScreen> {
             Padding(
               padding: const EdgeInsets.only(bottom: 4),
               child: Text(line,
-                  style: TextStyle(color: Colors.grey.shade700, fontSize: 12)),
+                  style: TextStyle(color: AppColors.inkSoft, fontSize: 12)),
             ),
         ],
       ),

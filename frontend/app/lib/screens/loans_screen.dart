@@ -393,7 +393,7 @@ class _LoansScreenState extends State<LoansScreen> {
                 'money you borrowed from or lent to friends and family. Each '
                 'one is kept as its own account, so your balances and net '
                 'worth stay correct.',
-                style: TextStyle(color: Colors.grey.shade700, fontSize: 13),
+                style: TextStyle(color: AppColors.inkSoft, fontSize: 13),
               ),
               const SizedBox(height: 14),
               if (currencies.length > 1)
@@ -433,7 +433,7 @@ class _LoansScreenState extends State<LoansScreen> {
                     padding: const EdgeInsets.symmetric(vertical: 16),
                     child: Text(
                       'Nothing outstanding right now.',
-                      style: TextStyle(color: Colors.grey.shade700),
+                      style: TextStyle(color: AppColors.inkSoft),
                     ),
                   ),
                 if (finished.isNotEmpty) ...[
@@ -476,7 +476,7 @@ class _LoansScreenState extends State<LoansScreen> {
               'you borrowed from or lent to someone. You will see what is '
               'left to pay, a repayment schedule, and how much interest a '
               'part payment would save.',
-              style: TextStyle(color: Colors.grey.shade700),
+              style: TextStyle(color: AppColors.inkSoft),
             ),
           ],
         ),
@@ -496,7 +496,7 @@ class _LoansScreenState extends State<LoansScreen> {
               children: [
                 Text(label,
                     style:
-                        TextStyle(color: Colors.grey.shade700, fontSize: 12)),
+                        TextStyle(color: AppColors.inkSoft, fontSize: 12)),
                 const SizedBox(height: 4),
                 Text(
                   value,
@@ -568,7 +568,7 @@ class _LoansScreenState extends State<LoansScreen> {
                         Text(
                           loan.subtitle,
                           style: TextStyle(
-                              color: Colors.grey.shade700, fontSize: 12),
+                              color: AppColors.inkSoft, fontSize: 12),
                         ),
                       ],
                     ),
@@ -591,7 +591,7 @@ class _LoansScreenState extends State<LoansScreen> {
                       Text(
                         loan.isLiability ? 'left to pay' : 'left to receive',
                         style: TextStyle(
-                            color: Colors.grey.shade600, fontSize: 11),
+                            color: AppColors.inkSoft, fontSize: 11),
                       ),
                     ],
                   ),
@@ -611,7 +611,7 @@ class _LoansScreenState extends State<LoansScreen> {
                       ].join(' · '),
                       style: TextStyle(
                         fontSize: 12,
-                        color: overdue ? _badColor : Colors.grey.shade700,
+                        color: overdue ? _badColor : AppColors.inkSoft,
                       ),
                     ),
                   ),
@@ -925,7 +925,7 @@ class _AddLoanDialogState extends State<_AddLoanDialog> {
                             ? 'The amount moves off your card and into this EMI, so your card balance drops by that much.'
                             : 'The money will be added to the account below.')
                     : 'Only the loan itself is recorded; your account balances are not changed.',
-                style: TextStyle(color: Colors.grey.shade700, fontSize: 12),
+                style: TextStyle(color: AppColors.inkSoft, fontSize: 12),
               ),
               const SizedBox(height: 12),
               _textField(_amount, amountLabel, number: true,
@@ -1174,7 +1174,7 @@ class _PaymentDialogState extends State<_PaymentDialog> {
               Text(
                 '${_loan.name} · ${_money(_loan.outstandingMinor, _loan.currencyCode)} '
                 '${liability ? 'left to pay' : 'left to receive'}',
-                style: TextStyle(color: Colors.grey.shade700, fontSize: 13),
+                style: TextStyle(color: AppColors.inkSoft, fontSize: 13),
               ),
               const SizedBox(height: 12),
               _textField(
@@ -1401,7 +1401,7 @@ class _EditLoanDialogState extends State<_EditLoanDialog> {
               Text(
                 'The amount outstanding comes from your payments and cannot be '
                 'edited here.',
-                style: TextStyle(color: Colors.grey.shade700, fontSize: 12),
+                style: TextStyle(color: AppColors.inkSoft, fontSize: 12),
               ),
               if (_error != null) ...[
                 const SizedBox(height: 8),
@@ -1457,7 +1457,7 @@ class _LoanDetailsDialogState extends State<_LoanDetailsDialog> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(label,
-              style: TextStyle(color: Colors.grey.shade700, fontSize: 12)),
+              style: TextStyle(color: AppColors.inkSoft, fontSize: 12)),
           const SizedBox(height: 2),
           Text(value, style: const TextStyle(fontWeight: FontWeight.w700)),
         ],
@@ -1483,7 +1483,7 @@ class _LoanDetailsDialogState extends State<_LoanDetailsDialog> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(loan.subtitle,
-                  style: TextStyle(color: Colors.grey.shade700, fontSize: 13)),
+                  style: TextStyle(color: AppColors.inkSoft, fontSize: 13)),
               const SizedBox(height: 12),
               Wrap(
                 spacing: 12,
@@ -1504,7 +1504,7 @@ class _LoanDetailsDialogState extends State<_LoanDetailsDialog> {
               if (loan.notes != null && loan.notes!.isNotEmpty) ...[
                 const SizedBox(height: 12),
                 Text(loan.notes!,
-                    style: TextStyle(color: Colors.grey.shade800, fontSize: 13)),
+                    style: TextStyle(color: AppColors.ink, fontSize: 13)),
               ],
               if (loan.hasInstalments && !done) ..._scheduleSection(loan, schedule),
               if (loan.hasInstalments && !done && schedule.paysOff)
@@ -1514,7 +1514,7 @@ class _LoanDetailsDialogState extends State<_LoanDetailsDialog> {
                 Text(
                   'No EMI is set, so there is no schedule. Add an EMI under '
                   'Edit to see one.',
-                  style: TextStyle(color: Colors.grey.shade700, fontSize: 12),
+                  style: TextStyle(color: AppColors.inkSoft, fontSize: 12),
                 ),
               ],
             ],
@@ -1577,7 +1577,7 @@ class _LoanDetailsDialogState extends State<_LoanDetailsDialog> {
       Text(
         '${schedule.months} payments left, until ${_date(schedule.payoffDate!)}. '
         'Interest still to pay: ${_money(schedule.totalInterestMinor, currency)}.',
-        style: TextStyle(color: Colors.grey.shade800, fontSize: 13),
+        style: TextStyle(color: AppColors.ink, fontSize: 13),
       ),
       const SizedBox(height: 8),
       _scheduleHeader(),
@@ -1592,7 +1592,7 @@ class _LoanDetailsDialogState extends State<_LoanDetailsDialog> {
       Text(
         'A guide worked out from the rate and balance. Your lender\'s own '
         'statement can differ by a little.',
-        style: TextStyle(color: Colors.grey.shade600, fontSize: 11),
+        style: TextStyle(color: AppColors.inkSoft, fontSize: 11),
       ),
     ];
   }

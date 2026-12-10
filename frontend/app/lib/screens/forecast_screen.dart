@@ -302,7 +302,7 @@ class _ForecastScreenState extends State<ForecastScreen> {
                 'What you can spend without running short, based on your '
                 'bank, cash and wallet balances, recurring items and unpaid '
                 'card bills.',
-                style: TextStyle(color: Colors.grey.shade700, fontSize: 13),
+                style: TextStyle(color: AppColors.inkSoft, fontSize: 13),
               ),
               const SizedBox(height: 14),
               _controls(nextIncome != null, untilKey),
@@ -371,7 +371,7 @@ class _ForecastScreenState extends State<ForecastScreen> {
           children: [
             Text(
               short ? 'Shortfall before ${_date(safe.untilDate)}' : 'Safe to spend',
-              style: TextStyle(color: Colors.grey.shade700, fontSize: 13),
+              style: TextStyle(color: AppColors.inkSoft, fontSize: 13),
             ),
             const SizedBox(height: 4),
             Text(
@@ -417,7 +417,7 @@ class _ForecastScreenState extends State<ForecastScreen> {
                 padding: const EdgeInsets.only(top: 12),
                 child: Text(
                   'No bank, cash or wallet account in this currency.',
-                  style: TextStyle(color: Colors.grey.shade700, fontSize: 12),
+                  style: TextStyle(color: AppColors.inkSoft, fontSize: 12),
                 ),
               ),
           ],
@@ -431,7 +431,7 @@ class _ForecastScreenState extends State<ForecastScreen> {
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text(label, style: TextStyle(color: Colors.grey.shade700, fontSize: 12)),
+        Text(label, style: TextStyle(color: AppColors.inkSoft, fontSize: 12)),
         const SizedBox(height: 2),
         Text(value, style: const TextStyle(fontWeight: FontWeight.w700)),
       ],
@@ -488,9 +488,9 @@ class _ForecastScreenState extends State<ForecastScreen> {
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Text(_date(shown.first.date),
-                    style: TextStyle(color: Colors.grey.shade700, fontSize: 12)),
+                    style: TextStyle(color: AppColors.inkSoft, fontSize: 12)),
                 Text(_date(shown.last.date),
-                    style: TextStyle(color: Colors.grey.shade700, fontSize: 12)),
+                    style: TextStyle(color: AppColors.inkSoft, fontSize: 12)),
               ],
             ),
             const SizedBox(height: 8),
@@ -500,7 +500,7 @@ class _ForecastScreenState extends State<ForecastScreen> {
               'At the end: ${_money(shown.last.balanceMinor)}.',
               style: TextStyle(
                 fontSize: 13,
-                color: lowest.balanceMinor < 0 ? _badColor : Colors.grey.shade800,
+                color: lowest.balanceMinor < 0 ? _badColor : AppColors.ink,
               ),
             ),
           ],
@@ -542,7 +542,7 @@ class _ForecastScreenState extends State<ForecastScreen> {
               Text(
                 'Nothing scheduled in this period. Add rent, EMIs, salary and '
                 'subscriptions under Recurring to see them here.',
-                style: TextStyle(color: Colors.grey.shade700, fontSize: 13),
+                style: TextStyle(color: AppColors.inkSoft, fontSize: 13),
               )
             else
               ...rows,
@@ -570,7 +570,7 @@ class _ForecastScreenState extends State<ForecastScreen> {
       padding: const EdgeInsets.symmetric(vertical: 6),
       child: Row(
         children: [
-          Icon(icon, size: 18, color: inflow ? _goodColor : Colors.grey.shade700),
+          Icon(icon, size: 18, color: inflow ? _goodColor : AppColors.inkSoft),
           const SizedBox(width: 10),
           SizedBox(
             width: 74,
@@ -597,7 +597,7 @@ class _ForecastScreenState extends State<ForecastScreen> {
                 'left ${_money(balanceAfter)}',
                 style: TextStyle(
                   fontSize: 11,
-                  color: balanceAfter < 0 ? _badColor : Colors.grey.shade600,
+                  color: balanceAfter < 0 ? _badColor : AppColors.inkSoft,
                 ),
               ),
             ],
@@ -625,7 +625,7 @@ class _ForecastScreenState extends State<ForecastScreen> {
               padding: const EdgeInsets.only(bottom: 4),
               child: Text(
                 line,
-                style: TextStyle(color: Colors.grey.shade700, fontSize: 12),
+                style: TextStyle(color: AppColors.inkSoft, fontSize: 12),
               ),
             ),
         ],
