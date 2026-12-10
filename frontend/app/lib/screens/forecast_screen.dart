@@ -5,8 +5,10 @@ import 'package:material_ui/material_ui.dart';
 
 import '../models/cash_forecast.dart';
 import '../models/credit_card_statement.dart';
+import '../models/loan.dart';
 import '../models/recurring_transaction.dart';
 import '../services/credit_card_statement_service.dart';
+import '../services/loan_service.dart';
 import '../services/recurring_transaction_service.dart';
 
 const _spendableTypes = {'bank', 'cash', 'wallet'};
@@ -36,12 +38,14 @@ class ForecastScreen extends StatefulWidget {
 class _ForecastScreenState extends State<ForecastScreen> {
   final _recurringService = RecurringTransactionService();
   final _statementService = CreditCardStatementService();
+  final _loanService = LoanService();
 
   bool _loading = true;
   String? _error;
   bool _statementsMissing = false;
   List<RecurringTransaction> _recurring = [];
   List<CreditCardStatement> _statements = [];
+  List<Map<String, dynamic>> _loanDetails = [];
 
   String? _currency;
   int _horizon = 60;
@@ -102,11 +106,18 @@ class _ForecastScreenState extends State<ForecastScreen> {
       } catch (_) {
         missing = true;
       }
+      var loanDetails = <Map<String, dynamic>>[];
+      try {
+        loanDetails = await _loanService.loadDetails(widget.householdId);
+      } catch (_) {
+        // Loans may not be installed yet; the forecast works without them.
+      }
       if (!mounted) return;
       final currencies = _currencies;
       setState(() {
         _recurring = recurring;
         _statements = statements;
+        _loanDetails = loanDetails;
         _statementsMissing = missing;
         if (_currency == null || !currencies.contains(_currency)) {
           _currency = currencies.isEmpty ? null : currencies.first;
@@ -209,6 +220,20 @@ class _ForecastScreenState extends State<ForecastScreen> {
     final reach = _horizon > 31 ? _horizon : 31;
     final endDate = DateTime(today.year, today.month, today.day + reach);
 
+    // Loan accounts that already have a recurring payment are not counted
+    // again from the loan's own EMI.
+    final loansWithPayment = <String>{
+      for (final item in scheduled)
+        if (item.isActive &&
+            item.type == 'transfer' &&
+            item.transferAccountId != null)
+          item.transferAccountId!,
+    };
+    final loans = [
+      for (final loan in LoanService.combine(widget.accounts, _loanDetails))
+        if (loan.currencyCode == currency) loan,
+    ];
+
     var events = <ForecastEvent>[
       ...recurringForecastEvents(
         scheduled,
@@ -225,6 +250,13 @@ class _ForecastScreenState extends State<ForecastScreen> {
         endDate: endDate,
         skipAccountIds: cardsWithPayment,
         accountNames: cardNames,
+      ),
+      ...loanForecastEvents(
+        loans,
+        today: today,
+        endDate: endDate,
+        spendableAccountIds: spendableIds,
+        skipAccountIds: loansWithPayment,
       ),
     ];
     if (!_includeIncome) {
@@ -577,7 +609,7 @@ class _ForecastScreenState extends State<ForecastScreen> {
 
   Widget _notes() {
     final lines = <String>[
-      'Counted: recurring income, expenses and transfers, and unpaid credit-card statements on their due dates.',
+      'Counted: recurring income, expenses and transfers, loan EMIs paid from a bank, cash or wallet account, and unpaid credit-card statements on their due dates.',
       'Not counted: everyday spending that is not scheduled, and card spending until it is on a statement. Keep some room for those.',
       'A transfer between your own bank, cash and wallet accounts does not change the total. Transfers to a card, loan or investment count as money out.',
       if (_statementsMissing)
