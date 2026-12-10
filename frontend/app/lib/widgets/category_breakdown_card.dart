@@ -461,22 +461,8 @@ class _CombinedFlowPainter extends CustomPainter {
     final usable = size.height * 0.84;
     final scale = usable / biggest;
 
-    final stemH = math.max(26.0, usable);
-    final stemTop = (size.height - stemH) / 2;
-    final stemRect = Rect.fromLTWH(cx - half, stemTop, half * 2, stemH);
-    // Square edges where the ribbons meet it, so the join is seamless.
-    canvas.drawRect(
-      stemRect,
-      Paint()
-        ..shader = LinearGradient(
-          begin: Alignment.centerLeft,
-          end: Alignment.centerRight,
-          colors: [
-            _incomePalette.first.withValues(alpha: 0.62),
-            _expensePalette.first.withValues(alpha: 0.62),
-          ],
-        ).createShader(stemRect),
-    );
+    // The trunk in the middle is drawn by each ribbon carrying on into it, so
+    // there is no seam where they meet.
 
     void side({
       required List<double> values,
@@ -492,7 +478,7 @@ class _CombinedFlowPainter extends CustomPainter {
       final stackH = total * scale;
       var stackY = (size.height - stackH) / 2;
       final xEdge = left ? xLeft : xRight;
-      final xStem = left ? cx - half + 1 : cx + half - 1;
+      final xStem = left ? cx - half : cx + half;
 
       for (var i = 0; i < n; i++) {
         final share = values[i] / total;
@@ -508,23 +494,30 @@ class _CombinedFlowPainter extends CustomPainter {
         final s1 = stackY + math.max(2.0, values[i] * scale);
         stackY = s1;
 
+        // The curve from the category to the edge of the trunk, then the
+        // straight part inside the trunk: one path, so there is no join.
         final path = left
-            ? _ribbon(xEdge, e0, e1, xStem, s0, s1)
-            : _ribbon(xStem, s0, s1, xEdge, e0, e1);
+            ? (_ribbon(xEdge, e0, e1, xStem, s0, s1)
+              ..addRect(Rect.fromLTRB(xStem, s0, cx, s1)))
+            : (_ribbon(xStem, s0, s1, xEdge, e0, e1)
+              ..addRect(Rect.fromLTRB(cx, s0, xStem, s1)));
         canvas.drawPath(
           path,
           Paint()
             ..shader = LinearGradient(
-              // Strongest where it meets the middle block, lighter at the
-              // category end, so the two read as one shape.
+              // Deepest in the trunk, lighter out at the category, so each
+              // ribbon reads as one piece.
               begin: left ? Alignment.centerRight : Alignment.centerLeft,
               end: left ? Alignment.centerLeft : Alignment.centerRight,
               colors: [
                 color.withValues(alpha: 0.62),
-                color.withValues(alpha: 0.30),
+                color.withValues(alpha: 0.34),
               ],
             ).createShader(
-                Rect.fromLTWH(xLeft, 0, xRight - xLeft, size.height)),
+              left
+                  ? Rect.fromLTRB(xEdge, 0, cx, size.height)
+                  : Rect.fromLTRB(cx, 0, xEdge, size.height),
+            ),
         );
 
         // Percentage pill tucked against the end of the ribbon, with the name
