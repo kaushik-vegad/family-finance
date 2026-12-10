@@ -1687,6 +1687,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
+  String _avatarInitial() {
+    final name = (_profileDisplayName?.isNotEmpty == true
+            ? _profileDisplayName!
+            : (_client.auth.currentUser?.email ?? 'U'))
+        .trim();
+    return name.isEmpty ? 'U' : name.substring(0, 1).toUpperCase();
+  }
+
   void _show(String message) {
     if (!mounted) return;
     ScaffoldMessenger.of(context)
@@ -1805,28 +1813,59 @@ class _DashboardScreenState extends State<DashboardScreen> {
             itemBuilder: (_) => [
               PopupMenuItem<String>(
                 enabled: false,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+                child: Row(
                   children: [
-                    Text(
-                      _profileDisplayName?.isNotEmpty == true
-                          ? _profileDisplayName!
-                          : 'My Account',
-                      style: const TextStyle(fontWeight: FontWeight.bold),
+                    Container(
+                      width: 40,
+                      height: 40,
+                      alignment: Alignment.center,
+                      decoration: const BoxDecoration(
+                        gradient: AppGradients.primary,
+                        shape: BoxShape.circle,
+                      ),
+                      child: Text(
+                        _avatarInitial(),
+                        style: const TextStyle(
+                            color: Colors.white,
+                            fontWeight: FontWeight.w700,
+                            fontSize: 16),
+                      ),
                     ),
-                    Text(_client.auth.currentUser?.email ?? '',
-                        style: TextStyle(
-                            fontSize: 12, color: AppColors.inkSoft)),
+                    const SizedBox(width: 12),
+                    Flexible(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            _profileDisplayName?.isNotEmpty == true
+                                ? _profileDisplayName!
+                                : 'My Account',
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                                fontWeight: FontWeight.w700,
+                                fontSize: 15,
+                                color: AppColors.ink),
+                          ),
+                          Text(_client.auth.currentUser?.email ?? '',
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                  fontSize: 12, color: AppColors.inkSoft)),
+                        ],
+                      ),
+                    ),
                   ],
                 ),
               ),
-              const PopupMenuDivider(),
+              const PopupMenuDivider(height: 8),
               const PopupMenuItem(
                 value: 'create_family',
                 child: ListTile(
                   leading: Icon(Icons.add_home_work_outlined),
                   title: Text('Create Family Workspace'),
                   contentPadding: EdgeInsets.zero,
+                  iconColor: AppColors.violet,
                 ),
               ),
               const PopupMenuItem(
@@ -1835,6 +1874,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   leading: Icon(Icons.group_add_outlined),
                   title: Text('Join Family Workspace'),
                   contentPadding: EdgeInsets.zero,
+                  iconColor: AppColors.violet,
                 ),
               ),
               if (canInvite)
@@ -1844,6 +1884,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     leading: Icon(Icons.person_add_outlined),
                     title: Text('Invite family member'),
                     contentPadding: EdgeInsets.zero,
+                  iconColor: AppColors.violet,
                   ),
                 ),
               if (canManageFamily)
@@ -1853,24 +1894,28 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     leading: Icon(Icons.manage_accounts_outlined),
                     title: Text('Manage members'),
                     contentPadding: EdgeInsets.zero,
+                  iconColor: AppColors.violet,
                   ),
                 ),
-              const PopupMenuDivider(),
+              const PopupMenuDivider(height: 8),
               const PopupMenuItem(
                 value: 'settings',
                 child: ListTile(
                   leading: Icon(Icons.settings_outlined),
                   title: Text('Settings'),
                   contentPadding: EdgeInsets.zero,
+                  iconColor: AppColors.violet,
                 ),
               ),
-              const PopupMenuDivider(),
+              const PopupMenuDivider(height: 8),
               const PopupMenuItem(
                 value: 'signout',
                 child: ListTile(
                   leading: Icon(Icons.logout),
                   title: Text('Sign out'),
                   contentPadding: EdgeInsets.zero,
+                  iconColor: AppColors.negative,
+                  textColor: AppColors.negative,
                 ),
               ),
             ],

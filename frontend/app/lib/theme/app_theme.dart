@@ -108,6 +108,15 @@ ThemeData buildAppTheme() {
       surfaceTintColor: Colors.transparent,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
     ),
+    popupMenuTheme: PopupMenuThemeData(
+      color: Colors.white,
+      surfaceTintColor: Colors.transparent,
+      elevation: 8,
+      shadowColor: const Color(0x336366F1),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+      textStyle: const TextStyle(
+          color: AppColors.ink, fontSize: 14, fontWeight: FontWeight.w500),
+    ),
     bottomSheetTheme: const BottomSheetThemeData(
       backgroundColor: Colors.white,
       surfaceTintColor: Colors.transparent,
