@@ -30,7 +30,9 @@ import '../widgets/transaction_dialog.dart';
 import '../models/credit_card_math.dart';
 import '../services/investment_service.dart';
 import '../services/recurring_transaction_service.dart';
+import '../theme/app_theme.dart';
 import '../widgets/finance_sidebar.dart';
+import '../widgets/phone_nav_bar.dart';
 import 'cash_flow_screen.dart';
 import 'budget_screen.dart';
 import 'balance_sheet_screen.dart';
@@ -1251,7 +1253,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   Widget _dashboardContent({required String currency, required bool isWide}) {
-    final household = _household;
     return RefreshIndicator(
       onRefresh: _refresh,
       child: Center(
@@ -1261,19 +1262,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
             key: const PageStorageKey<String>('dashboard-page-list'),
             padding: const EdgeInsets.fromLTRB(20, 18, 20, 100),
             children: [
-              Text(household?['name'] as String? ?? 'My household',
-                  style: Theme.of(context)
-                      .textTheme
-                      .headlineMedium
-                      ?.copyWith(fontWeight: FontWeight.w800)),
-              const SizedBox(height: 4),
-              Text(
-                'A shared view of the accounts you are allowed to access.',
-                style: TextStyle(color: Colors.grey.shade700),
-              ),
-              const SizedBox(height: 20),
               _summarySection(currency),
-              const SizedBox(height: 22),
+              const SizedBox(height: 24),
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
@@ -1324,7 +1314,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       'Your income, expenses and transfers will appear here.',
                 )
               else
-                Card(
+                SoftCard(
+                  padding: EdgeInsets.zero,
                   child: Column(
                     children:
                         _transactions.take(10).map(_transactionTile).toList(),
@@ -1713,8 +1704,17 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final canManageFamily =
         isFamilyWorkspace && (_role == 'owner' || _role == 'admin');
     final canInvite = canManageFamily;
+    final isPhone = MediaQuery.sizeOf(context).width < 700;
 
-    return Scaffold(
+    return GradientBackdrop(
+        child: Scaffold(
+      backgroundColor: Colors.transparent,
+      bottomNavigationBar: isPhone
+          ? PhoneNavBar(
+              selectedSection: _activeSection,
+              onSelected: _selectSection,
+            )
+          : null,
       appBar: AppBar(
         title: const Text('Family Finance',
             style: TextStyle(fontWeight: FontWeight.bold)),
@@ -1731,8 +1731,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   final isPersonal = item['workspace_type'] == 'personal';
                   return DropdownMenuItem<String>(
                     value: item['id'] as String,
-                    child: Text(
-                        '${isPersonal ? 'Personal' : 'Family'} · ${item['name']}'),
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 150),
+                      child: Text(
+                        '${isPersonal ? 'Personal' : 'Family'} · ${item['name']}',
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
                   );
                 }).toList(),
                 onChanged: (value) {
@@ -1745,7 +1750,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 },
               ),
             )
-          else if (household != null)
+          else if (household != null && !isPhone)
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
               child: Chip(
@@ -1768,10 +1773,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 label: Text('$_urgentReminders'),
                 child: const Icon(Icons.notifications_none_rounded),
               )),
-          IconButton(
-              tooltip: 'Refresh',
-              onPressed: _refresh,
-              icon: const Icon(Icons.refresh)),
+          if (!isPhone)
+            IconButton(
+                tooltip: 'Refresh',
+                onPressed: _refresh,
+                icon: const Icon(Icons.refresh)),
           PopupMenuButton<String>(
             tooltip: 'Account and workspace menu',
             onOpened: () => _loadProfileSummary(),
@@ -1868,33 +1874,33 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   label: const Text('Add transaction'),
                 ),
       body: LayoutBuilder(
-        builder: (context, constraints) {
-          final compactSidebar = constraints.maxWidth < 1050;
-          return Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              FinanceSidebar(
-                selectedSection: _activeSection,
-                compact: compactSidebar,
-                onSelected: _selectSection,
-              ),
-              const VerticalDivider(
-                  width: 1, thickness: 1, color: Color(0xFFE8ECF3)),
-              Expanded(
-                child: _loading
-                    ? const Center(child: CircularProgressIndicator())
-                    : _error != null
-                        ? ErrorPanel(message: _error!, onRetry: _refresh)
-                        : _sectionContent(
-                            currency: currency,
-                            isWide: constraints.maxWidth > 1050,
-                          ),
-              ),
-            ],
-          );
-        },
-      ),
-    );
+          builder: (context, constraints) {
+            final compactSidebar = constraints.maxWidth < 1050;
+            final content = _loading
+                ? const Center(child: CircularProgressIndicator())
+                : _error != null
+                    ? ErrorPanel(message: _error!, onRetry: _refresh)
+                    : _sectionContent(
+                        currency: currency,
+                        isWide: constraints.maxWidth > 1050,
+                      );
+            if (isPhone) return content;
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                FinanceSidebar(
+                  selectedSection: _activeSection,
+                  compact: compactSidebar,
+                  onSelected: _selectSection,
+                ),
+                const VerticalDivider(
+                    width: 1, thickness: 1, color: AppColors.outline),
+                Expanded(child: content),
+              ],
+            );
+          },
+        ),
+    ));
   }
 
   Widget _summarySection(String currency) {
@@ -1903,43 +1909,122 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final reversals = _monthReversalTotal(currency);
     final accounts =
         _accounts.where((row) => row['currency_code'] == currency).toList();
+    final household = _household;
+    final isFamily = household?['workspace_type'] == 'family';
+
+    final hero = Container(
+      padding: const EdgeInsets.all(22),
+      decoration: BoxDecoration(
+        gradient: AppGradients.hero,
+        borderRadius: BorderRadius.circular(28),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x406366F1),
+            blurRadius: 30,
+            offset: Offset(0, 14),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Expanded(
+                child: Text(
+                  household?['name'] as String? ?? 'My household',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600),
+                ),
+              ),
+              Text(isFamily ? 'Family' : 'Personal',
+                  style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w500)),
+            ],
+          ),
+          const SizedBox(height: 18),
+          Text('Current balance · $currency',
+              style: const TextStyle(color: Colors.white, fontSize: 13)),
+          const SizedBox(height: 4),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              _money(_totalBalance(accounts), currency),
+              style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 34,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: -0.4),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    Widget stat(String label, int minor, Color color) => SoftCard(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              CardTitle(label),
+              const SizedBox(height: 8),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  _money(minor, currency),
+                  style: TextStyle(
+                      fontSize: 22, fontWeight: FontWeight.w700, color: color),
+                ),
+              ),
+            ],
+          ),
+        );
+
+    final incomeCard = stat('Income this month', income, AppColors.skyText);
+    final expenseCard = stat('Spent this month', expenses, AppColors.pinkText);
+    final reversedCard =
+        stat('Reversed this month', reversals, AppColors.violet);
+
     return LayoutBuilder(builder: (context, constraints) {
-      final columns = constraints.maxWidth > 700 ? 4 : 1;
-      final cards = [
-        MetricCard(
-            label: 'Current balance · $currency',
-            value: _money(_totalBalance(accounts), currency),
-            icon: Icons.account_balance_wallet_outlined,
-            tint: const Color(0xFF246BFD)),
-        MetricCard(
-            label: 'Income this month',
-            value: _money(income, currency),
-            icon: Icons.trending_up,
-            tint: const Color(0xFF159C67)),
-        MetricCard(
-            label: 'Expenses this month',
-            value: _money(expenses, currency),
-            icon: Icons.trending_down,
-            tint: const Color(0xFFE16A48)),
-        MetricCard(
-            label: 'Reversed this month',
-            value: _money(reversals, currency),
-            icon: Icons.undo,
-            tint: const Color(0xFF7B61A8)),
-      ];
-      if (columns == 1) {
-        return Column(
-            children: cards
-                .map((card) => Padding(
-                    padding: const EdgeInsets.only(bottom: 10), child: card))
-                .toList());
+      if (constraints.maxWidth > 700) {
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(flex: 2, child: hero),
+            const SizedBox(width: 14),
+            Expanded(child: incomeCard),
+            const SizedBox(width: 14),
+            Expanded(child: expenseCard),
+            const SizedBox(width: 14),
+            Expanded(child: reversedCard),
+          ],
+        );
       }
-      return Row(
-          children: cards
-              .map((card) => Expanded(
-                  child: Padding(
-                      padding: const EdgeInsets.only(right: 10), child: card)))
-              .toList());
+      return Column(
+        children: [
+          hero,
+          const SizedBox(height: 14),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(child: incomeCard),
+              const SizedBox(width: 12),
+              Expanded(child: expenseCard),
+            ],
+          ),
+          const SizedBox(height: 12),
+          reversedCard,
+        ],
+      );
     });
   }
 
