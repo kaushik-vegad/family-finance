@@ -990,6 +990,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
     final isViewer = widget.role == 'viewer';
 
     return Scaffold(
+      backgroundColor: Colors.transparent,
       appBar: AppBar(
         title: const Text('Transactions',
             style: TextStyle(fontWeight: FontWeight.bold)),

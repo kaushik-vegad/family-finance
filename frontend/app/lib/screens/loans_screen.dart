@@ -388,12 +388,12 @@ class _LoansScreenState extends State<LoansScreen> {
           child: ListView(
             padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
             children: [
-              Text(
-                'Home and car loans, personal loans, credit-card EMIs, and '
+              ScreenTitle(
+                title: 'Loans & EMIs',
+                subtitle: 'Home and car loans, personal loans, credit-card EMIs, and '
                 'money you borrowed from or lent to friends and family. Each '
                 'one is kept as its own account, so your balances and net '
                 'worth stay correct.',
-                style: TextStyle(color: AppColors.inkSoft, fontSize: 13),
               ),
               const SizedBox(height: 14),
               if (currencies.length > 1)
