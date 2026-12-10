@@ -1,3 +1,4 @@
+import '../theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../services/bill_picker.dart';
@@ -69,7 +70,7 @@ Widget _option(
     onPressed: () => Navigator.pop(context, choice),
     child: Row(
       children: [
-        Icon(icon, color: const Color(0xFF246BFD)),
+        Icon(icon, color: AppColors.violet),
         const SizedBox(width: 14),
         Expanded(
           child: Column(

@@ -1,3 +1,4 @@
+import '../models/money_format.dart';
 import 'package:material_ui/material_ui.dart';
 
 class AccountInput {
@@ -254,7 +255,7 @@ class _AccountDialogState extends State<AccountDialog> {
                   items: _supportedCurrencies.map((code) {
                     return DropdownMenuItem(
                       value: code,
-                      child: Text(code),
+                      child: Text(currencyLabel(code)),
                     );
                   }).toList(),
                   onChanged: (value) {
@@ -436,7 +437,7 @@ class _EditAccountDialogState extends State<EditAccountDialog> {
                   signed: true,
                 ),
                 decoration: InputDecoration(
-                  labelText: 'Opening balance ($currency)',
+                  labelText: 'Opening balance (${currencySymbol(currency).trim()})',
                   helperText: type == 'credit_card'
                       ? 'Use a negative amount for an outstanding card balance.'
                       : 'Changing this changes the calculated balance; transactions remain unchanged.',
@@ -446,7 +447,7 @@ class _EditAccountDialogState extends State<EditAccountDialog> {
               Align(
                 alignment: Alignment.centerLeft,
                 child: Text(
-                  'Account type: ${_accountTypeLabelForDialog(type)} · Currency: $currency',
+                  'Account type: ${_accountTypeLabelForDialog(type)} · Currency: ${currencyLabel(currency)}',
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
               ),

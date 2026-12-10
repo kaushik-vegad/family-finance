@@ -1,4 +1,6 @@
+import '../models/money_format.dart';
 import 'package:intl/intl.dart';
+import '../theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// Balance sheet for the accounts visible to the signed-in household member.
@@ -25,9 +27,9 @@ class BalanceSheetScreen extends StatefulWidget {
 }
 
 class _BalanceSheetScreenState extends State<BalanceSheetScreen> {
-  static const _assetColor = Color(0xFF159C67);
-  static const _liabilityColor = Color(0xFFE16A48);
-  static const _netWorthColor = Color(0xFF159C67);
+  static const _assetColor = AppColors.positive;
+  static const _liabilityColor = AppColors.pinkText;
+  static const _netWorthColor = AppColors.positive;
 
   late String _currency;
 
@@ -98,7 +100,7 @@ class _BalanceSheetScreenState extends State<BalanceSheetScreen> {
   String _money(int minor, {bool absolute = false}) {
     final value = absolute ? minor.abs() : minor;
     try {
-      return NumberFormat.currency(name: _currency, decimalDigits: 2)
+      return moneyFormat(_currency, decimalDigits: 2)
           .format(value / 100);
     } catch (_) {
       return '$_currency ${(value / 100).toStringAsFixed(2)}';

@@ -1,4 +1,6 @@
+import '../models/money_format.dart';
 import 'package:intl/intl.dart';
+import '../theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -28,8 +30,8 @@ class GoalsScreen extends StatefulWidget {
 }
 
 class _GoalsScreenState extends State<GoalsScreen> {
-  static const _primaryColor = Color(0xFF246BFD);
-  static const _successColor = Color(0xFF159C67);
+  static const _primaryColor = AppColors.violet;
+  static const _successColor = AppColors.positive;
   static const _warningColor = Color(0xFFE6A126);
   static const _mutedColor = Color(0xFF68758A);
 
@@ -179,7 +181,7 @@ class _GoalsScreenState extends State<GoalsScreen> {
     final code = currency ?? _selectedCurrency;
     final value = minor / 100;
     try {
-      return NumberFormat.currency(name: code, decimalDigits: 2).format(value);
+      return moneyFormat(code, decimalDigits: 2).format(value);
     } catch (_) {
       return '$code ${value.toStringAsFixed(2)}';
     }

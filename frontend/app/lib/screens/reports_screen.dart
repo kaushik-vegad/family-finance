@@ -1,6 +1,8 @@
+import '../models/money_format.dart';
 import 'dart:math' as math;
 
 import 'package:intl/intl.dart';
+import '../theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:family_finance/services/currency_conversion_service.dart';
@@ -29,9 +31,9 @@ class ReportsScreen extends StatefulWidget {
 }
 
 class _ReportsScreenState extends State<ReportsScreen> {
-  static const _incomeColor = Color(0xFF159C67);
-  static const _expenseColor = Color(0xFFE16A48);
-  static const _primaryColor = Color(0xFF246BFD);
+  static const _incomeColor = AppColors.positive;
+  static const _expenseColor = AppColors.pinkText;
+  static const _primaryColor = AppColors.violet;
 
   static const _periodOptions = <String>[
     'This month',
@@ -291,7 +293,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
     final amount = minor / 100;
 
     try {
-      return NumberFormat.currency(name: code, decimalDigits: 2).format(amount);
+      return moneyFormat(code, decimalDigits: 2).format(amount);
     } catch (_) {
       return '$code ${amount.toStringAsFixed(2)}';
     }

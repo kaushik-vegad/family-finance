@@ -1,3 +1,4 @@
+import '../models/money_format.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
@@ -293,7 +294,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   String _money(int minor, String currency) {
     final value = minor / 100;
     try {
-      return NumberFormat.currency(name: currency, decimalDigits: 2)
+      return moneyFormat(currency, decimalDigits: 2)
           .format(value);
     } catch (_) {
       return '$currency ${value.toStringAsFixed(2)}';
@@ -790,7 +791,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     'SGD'
                   ]
                       .map((code) =>
-                          DropdownMenuItem(value: code, child: Text(code)))
+                          DropdownMenuItem(
+                              value: code, child: Text(currencyLabel(code))))
                       .toList(),
                   onChanged: (value) =>
                       setDialogState(() => currency = value ?? 'INR'),
@@ -1392,19 +1394,19 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     'Total accounts',
                     '${accounts.length}',
                     Icons.account_balance_wallet_outlined,
-                    const Color(0xFF246BFD),
+                    AppColors.violet,
                   ),
                   _accountStatCard(
                     'Personal accounts',
                     '${accounts.where((account) => account['visibility'] == 'personal').length}',
                     Icons.person_outline,
-                    const Color(0xFF159C67),
+                    AppColors.positive,
                   ),
                   _accountStatCard(
                     'Shared accounts',
                     '${accounts.where((account) => account['visibility'] == 'shared').length}',
                     Icons.groups_outlined,
-                    const Color(0xFF7B61A8),
+                    AppColors.violet,
                   ),
                 ],
               ),
@@ -1430,7 +1432,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       currency,
                       _money(_totalBalance(currencyAccounts), currency),
                       Icons.payments_outlined,
-                      const Color(0xFF246BFD),
+                      AppColors.violet,
                     );
                   }).toList(),
                 ),
@@ -1626,7 +1628,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       onSelected: (_) => setState(() => _accountVisibilityFilter = value),
       selectedColor: const Color(0xFFE8F0FF),
       labelStyle: TextStyle(
-        color: selected ? const Color(0xFF246BFD) : Colors.grey.shade700,
+        color: selected ? AppColors.violet : Colors.grey.shade700,
         fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
       ),
       side: BorderSide(
@@ -1651,7 +1653,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   CircleAvatar(
                     radius: 32,
                     backgroundColor: const Color(0xFFEAF1FF),
-                    foregroundColor: const Color(0xFF246BFD),
+                    foregroundColor: AppColors.violet,
                     child: Icon(section.icon, size: 30),
                   ),
                   const SizedBox(height: 18),
@@ -1956,7 +1958,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
             ],
           ),
           const SizedBox(height: 18),
-          Text('Current balance · $currency',
+          Text('Current balance · ${currencyLabel(currency)}',
               style: const TextStyle(color: Colors.white, fontSize: 13)),
           const SizedBox(height: 4),
           FittedBox(
@@ -2377,12 +2379,12 @@ final utilization = creditLimitMinor != null && creditLimitMinor > 0
                             child: LinearProgressIndicator(
                               value: utilization!.clamp(0.0, 1.0).toDouble(),
                               minHeight: 7,
-                              backgroundColor: const Color(0xFFE9EDF3),
+                              backgroundColor: AppColors.outline,
                               color: utilization > 1
                                   ? Colors.red
                                   : utilization >= 0.8
                                       ? Colors.orange
-                                      : const Color(0xFF159C67),
+                                      : AppColors.positive,
                             ),
                           ),
                         ),
