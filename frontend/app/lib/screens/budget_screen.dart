@@ -1163,18 +1163,7 @@ class _BudgetScreenState extends State<BudgetScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          'Monthly Budget',
-                          style: Theme.of(context)
-                              .textTheme
-                              .headlineMedium
-                              ?.copyWith(fontWeight: FontWeight.w600),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          'Plan category limits and keep track of household spending.',
-                          style: TextStyle(color: AppColors.inkSoft),
-                        ),
+                        ScreenTitle(title: 'Monthly Budget', subtitle: 'Plan category limits and keep track of household spending.'),
                       ],
                     ),
                   ),

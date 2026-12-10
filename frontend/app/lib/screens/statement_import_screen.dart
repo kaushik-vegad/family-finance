@@ -543,16 +543,7 @@ class _StatementImportScreenState extends State<StatementImportScreen> {
         child: ListView(
           padding: const EdgeInsets.fromLTRB(20, 28, 20, 48),
           children: [
-            Text('Import statements',
-                style: Theme.of(context)
-                    .textTheme
-                    .headlineMedium
-                    ?.copyWith(fontWeight: FontWeight.w600)),
-            const SizedBox(height: 4),
-            Text(
-              'Bring in a bank or credit-card statement from a CSV or Excel file. You review everything before it is saved.',
-              style: TextStyle(color: AppColors.inkSoft),
-            ),
+            ScreenTitle(title: 'Import statements', subtitle: 'Bring in a bank or credit-card statement from a CSV or Excel file. You review everything before it is saved.'),
             const SizedBox(height: 18),
             if (!_canImport)
               _card(

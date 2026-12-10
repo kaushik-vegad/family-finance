@@ -772,16 +772,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
             key: const PageStorageKey<String>('reports-page-list'),
             padding: const EdgeInsets.fromLTRB(20, 28, 20, 40),
             children: [
-              Text('Reports',
-                  style: Theme.of(context)
-                      .textTheme
-                      .headlineMedium
-                      ?.copyWith(fontWeight: FontWeight.w600)),
-              const SizedBox(height: 4),
-              Text(
-                'Review income, expenses and spending patterns for ${widget.householdName}.',
-                style: TextStyle(color: AppColors.inkSoft),
-              ),
+              ScreenTitle(title: 'Reports', subtitle: 'Review income, expenses and spending patterns for ${widget.householdName}.'),
               const SizedBox(height: 18),
               Wrap(
                 spacing: 12,

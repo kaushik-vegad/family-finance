@@ -200,14 +200,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
         child: ListView(
           padding: const EdgeInsets.all(24),
           children: [
-            const Text(
-              'Settings',
-              style: TextStyle(fontSize: 25, fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 6),
-            Text(
-              'Manage your profile, household and access.',
-              style: TextStyle(color: AppColors.inkSoft),
+            const ScreenTitle(
+              title: 'Settings',
+              subtitle: 'Manage your profile, household and access.',
             ),
             const SizedBox(height: 22),
             _sectionCard(

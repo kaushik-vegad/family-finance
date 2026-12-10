@@ -156,6 +156,12 @@ ThemeData buildAppTheme() {
       indicatorShape: pill,
     ),
     dividerTheme: const DividerThemeData(color: AppColors.outline),
+    progressIndicatorTheme: const ProgressIndicatorThemeData(
+      color: AppColors.violetSoft,
+      linearTrackColor: Color(0xFFEEEDFB),
+      linearMinHeight: 8,
+      borderRadius: BorderRadius.all(Radius.circular(99)),
+    ),
     snackBarTheme: SnackBarThemeData(
       behavior: SnackBarBehavior.floating,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
@@ -298,6 +304,44 @@ class GradientButton extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Large light page title with a one-line description, used at the top of
+/// every screen.
+class ScreenTitle extends StatelessWidget {
+  const ScreenTitle({super.key, required this.title, this.subtitle});
+
+  final String title;
+  final String? subtitle;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          title,
+          style: const TextStyle(
+            fontSize: 30,
+            height: 1.15,
+            fontWeight: FontWeight.w400,
+            color: AppColors.ink,
+          ),
+        ),
+        if (subtitle != null) ...[
+          const SizedBox(height: 6),
+          Text(
+            subtitle!,
+            style: const TextStyle(
+              fontSize: 14,
+              height: 1.35,
+              color: AppColors.inkSoft,
+            ),
+          ),
+        ],
+      ],
     );
   }
 }

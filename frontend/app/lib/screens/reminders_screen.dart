@@ -135,11 +135,11 @@ class _RemindersScreenState extends State<RemindersScreen> {
           child: ListView(
             padding: const EdgeInsets.fromLTRB(16, 16, 16, 48),
             children: [
-              Text(
-                'Credit-card bills, loan EMIs and recurring payments that are '
+              ScreenTitle(
+                title: 'Reminders',
+                subtitle: 'Credit-card bills, loan EMIs and recurring payments that are '
                 'overdue or coming up. A card or loan that already has a '
                 'recurring payment is shown once, as that payment.',
-                style: TextStyle(color: AppColors.inkSoft, fontSize: 13),
               ),
               const SizedBox(height: 12),
               Wrap(

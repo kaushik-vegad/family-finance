@@ -1362,18 +1362,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          'Accounts',
-                          style: Theme.of(context)
-                              .textTheme
-                              .headlineMedium
-                              ?.copyWith(fontWeight: FontWeight.w600),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          'Manage the personal and shared accounts in this household.',
-                          style: TextStyle(color: AppColors.inkSoft),
-                        ),
+                        ScreenTitle(title: 'Accounts', subtitle: 'Manage the personal and shared accounts in this household.'),
                       ],
                     ),
                   ),

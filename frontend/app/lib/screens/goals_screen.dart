@@ -912,18 +912,7 @@ class _GoalsScreenState extends State<GoalsScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          'Goals & Milestones',
-                          style: Theme.of(context)
-                              .textTheme
-                              .headlineMedium
-                              ?.copyWith(fontWeight: FontWeight.w600),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          'Plan savings targets and track each step for ${widget.householdName}.',
-                          style: TextStyle(color: AppColors.inkSoft),
-                        ),
+                        ScreenTitle(title: 'Goals & Milestones', subtitle: 'Plan savings targets and track each step for ${widget.householdName}.'),
                       ],
                     ),
                   ),

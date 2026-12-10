@@ -153,16 +153,7 @@ class _CategoriesScreenState extends State<CategoriesScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text('Categories',
-                          style: Theme.of(context)
-                              .textTheme
-                              .headlineMedium
-                              ?.copyWith(fontWeight: FontWeight.w600)),
-                      const SizedBox(height: 4),
-                      Text(
-                        'One list used by transactions, budgets and recurring items.',
-                        style: TextStyle(color: AppColors.inkSoft),
-                      ),
+                      ScreenTitle(title: 'Categories', subtitle: 'One list used by transactions, budgets and recurring items.'),
                     ],
                   ),
                 ),
