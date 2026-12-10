@@ -221,7 +221,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       final monthlyRows = await _client
           .from('transactions')
           .select(
-              'id, transaction_type, amount_minor, currency_code, transaction_date, reversal_of_id')
+              'id, transaction_type, amount_minor, currency_code, category_name, transaction_date, reversal_of_id')
           .eq('household_id', household['id'])
           .gte('transaction_date', monthStart)
           .order('transaction_date', ascending: false);
