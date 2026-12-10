@@ -141,7 +141,11 @@ class FinanceSidebar extends StatelessWidget {
   final ValueChanged<FinanceSection> onSelected;
   final bool compact;
 
-  static const _primary = Color(0xFF246BFD);
+  static const _primary = Color(0xFF6D28D9);
+
+  /// Every section in sidebar order. Also used by the phone "More" sheet.
+  static List<FinanceSection> get allSections => _sections;
+
   static const _sections = [
     FinanceSection.dashboard,
     FinanceSection.accounts,
@@ -275,9 +279,9 @@ class _NavigationItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const primary = Color(0xFF246BFD);
-    final foreground = selected ? primary : const Color(0xFF687385);
-    final background = selected ? const Color(0xFFEAF1FF) : Colors.transparent;
+    const primary = Color(0xFF6D28D9);
+    final foreground = selected ? primary : const Color(0xFF4B4A74);
+    final background = selected ? const Color(0xFFEDE9FE) : Colors.transparent;
 
     final item = Material(
       color: background,
