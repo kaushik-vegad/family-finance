@@ -1,3 +1,4 @@
+import 'dart:ui' as ui;
 import '../models/money_format.dart';
 import 'package:intl/intl.dart';
 import '../theme/app_theme.dart';
@@ -770,7 +771,7 @@ class _BalanceChartPainter extends CustomPainter {
       {Color color = AppColors.inkSoft, bool rightAlign = true}) {
     final tp = TextPainter(
       text: TextSpan(text: text, style: TextStyle(color: color, fontSize: 11)),
-      textDirection: TextDirection.ltr,
+      textDirection: ui.TextDirection.ltr,
     )..layout();
     tp.paint(canvas, Offset(rightAlign ? at.dx - tp.width : at.dx, at.dy - tp.height / 2));
   }
