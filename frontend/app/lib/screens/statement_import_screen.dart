@@ -587,47 +587,76 @@ class _StatementImportScreenState extends State<StatementImportScreen> {
     IconData? icon,
     Widget? trailing,
   }) {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(18),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                if (icon != null) ...[
-                  Icon(icon, color: _primaryColor, size: 20),
-                  const SizedBox(width: 8),
-                ],
-                Expanded(
-                  child: Text(title,
+    // Titles start with "1. ", "2. " and so on: show that as a step badge.
+    final match = RegExp(r'^(\d+)\.\s+(.*)$').firstMatch(title);
+    final step = match?.group(1);
+    final heading = match == null ? title : match.group(2)!;
+
+    return SoftCard(
+      padding: const EdgeInsets.all(20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              if (step != null)
+                Container(
+                  width: 34,
+                  height: 34,
+                  alignment: Alignment.center,
+                  margin: const EdgeInsets.only(right: 10),
+                  decoration: const BoxDecoration(
+                    gradient: AppGradients.primary,
+                    shape: BoxShape.circle,
+                  ),
+                  child: Text(step,
                       style: const TextStyle(
-                          fontSize: 16, fontWeight: FontWeight.w800)),
+                          color: Colors.white,
+                          fontWeight: FontWeight.w700,
+                          fontSize: 15)),
+                )
+              else if (icon != null)
+                Container(
+                  width: 34,
+                  height: 34,
+                  margin: const EdgeInsets.only(right: 10),
+                  decoration: BoxDecoration(
+                    color: AppColors.background,
+                    borderRadius: BorderRadius.circular(11),
+                  ),
+                  child: Icon(icon, color: AppColors.violet, size: 19),
                 ),
-                if (trailing != null) trailing,
-              ],
-            ),
-            const SizedBox(height: 14),
-            child,
-          ],
-        ),
+              Expanded(
+                child: Text(heading,
+                    style: const TextStyle(
+                        fontSize: 17, fontWeight: FontWeight.w700)),
+              ),
+              if (trailing != null) trailing,
+            ],
+          ),
+          const SizedBox(height: 16),
+          child,
+        ],
       ),
     );
   }
 
   Widget _banner(String text, Color color, IconData icon) {
     return Container(
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(10),
+        color: color.withValues(alpha: 0.10),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: color.withValues(alpha: 0.25)),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Icon(icon, color: color, size: 18),
-          const SizedBox(width: 8),
-          Expanded(child: Text(text, style: const TextStyle(fontSize: 13))),
+          const SizedBox(width: 10),
+          Expanded(
+              child: Text(text,
+                  style: const TextStyle(fontSize: 13, height: 1.35))),
         ],
       ),
     );
@@ -1041,8 +1070,11 @@ class _StatementImportScreenState extends State<StatementImportScreen> {
       );
 
       if (narrow) {
-        return Padding(
-          padding: const EdgeInsets.symmetric(vertical: 8),
+        return Container(
+          padding: const EdgeInsets.symmetric(vertical: 10),
+          decoration: const BoxDecoration(
+            border: Border(bottom: BorderSide(color: AppColors.outline)),
+          ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -1077,8 +1109,11 @@ class _StatementImportScreenState extends State<StatementImportScreen> {
         );
       }
 
-      return Padding(
-        padding: const EdgeInsets.symmetric(vertical: 6),
+      return Container(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        decoration: const BoxDecoration(
+          border: Border(bottom: BorderSide(color: AppColors.outline)),
+        ),
         child: Row(
           children: [
             check,
@@ -1108,9 +1143,9 @@ class _StatementImportScreenState extends State<StatementImportScreen> {
             failed
                 ? '${outcome.imported} of ${outcome.planned} transactions were saved before an error.'
                 : '${outcome.imported} transactions were added to ${_account?['name'] ?? 'the account'}.',
-            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 10),
           Text('Money out: ${_money(outcome.expenseMinor)}   ·   Money in: ${_money(outcome.incomeMinor)}'),
           if (outcome.duplicates > 0) ...[
             const SizedBox(height: 4),
