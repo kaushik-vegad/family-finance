@@ -6,6 +6,7 @@ enum FinanceSection {
   transactions,
   importStatement,
   recurring,
+  loans,
   categories,
   budget,
   forecast,
@@ -25,6 +26,7 @@ extension FinanceSectionDetails on FinanceSection {
         FinanceSection.transactions => 'Transactions',
         FinanceSection.importStatement => 'Import statements',
         FinanceSection.recurring => 'Recurring',
+        FinanceSection.loans => 'Loans & EMIs',
         FinanceSection.categories => 'Categories',
         FinanceSection.budget => 'Budget',
         FinanceSection.forecast => 'Safe to spend',
@@ -48,6 +50,8 @@ extension FinanceSectionDetails on FinanceSection {
           'Bring in a bank or credit-card statement from a CSV file.',
         FinanceSection.recurring =>
           'Rent, EMIs, subscriptions, salary and bills that repeat.',
+        FinanceSection.loans =>
+          'Loans, card EMIs, and money borrowed from or lent to people.',
         FinanceSection.categories =>
           'Organise expense and income categories used everywhere.',
         FinanceSection.budget => 'Plan monthly spending limits by category.',
@@ -75,6 +79,7 @@ extension FinanceSectionDetails on FinanceSection {
         FinanceSection.transactions => Icons.swap_horiz_rounded,
         FinanceSection.importStatement => Icons.upload_file_outlined,
         FinanceSection.recurring => Icons.event_repeat_outlined,
+        FinanceSection.loans => Icons.request_quote_outlined,
         FinanceSection.categories => Icons.category_outlined,
         FinanceSection.budget => Icons.pie_chart_outline_rounded,
         FinanceSection.forecast => Icons.savings_outlined,
@@ -93,6 +98,7 @@ extension FinanceSectionDetails on FinanceSection {
       this == FinanceSection.transactions ||
       this == FinanceSection.importStatement ||
       this == FinanceSection.recurring ||
+      this == FinanceSection.loans ||
       this == FinanceSection.categories ||
       this == FinanceSection.budget ||
       this == FinanceSection.forecast ||
@@ -124,6 +130,7 @@ class FinanceSidebar extends StatelessWidget {
     FinanceSection.transactions,
     FinanceSection.importStatement,
     FinanceSection.recurring,
+    FinanceSection.loans,
     FinanceSection.categories,
     FinanceSection.budget,
     FinanceSection.forecast,

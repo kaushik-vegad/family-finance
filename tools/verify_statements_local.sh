@@ -86,4 +86,7 @@ fi
 if [ -f "$ROOT/verify_statement_import.sql" ]; then
   run_checks verify_statement_import.sql "statement import checks" "ALL STATEMENT IMPORT CHECKS PASSED"
 fi
+if [ -f "$ROOT/verify_loans.sql" ]; then
+  run_checks verify_loans.sql "loan checks" "ALL LOAN CHECKS PASSED"
+fi
 echo "OK: all checks passed (throwaway database removed)."
