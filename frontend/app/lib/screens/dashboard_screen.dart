@@ -15,8 +15,14 @@ import '../models/cash_forecast.dart' show forecastDate;
 import '../models/reminders.dart';
 import '../services/reminder_service.dart';
 import 'statement_import_screen.dart';
+import '../models/bill_category.dart';
+import '../models/bill_parser.dart' show ParsedBill;
+import '../models/credit_card_statement.dart' show minorToInputText;
 import '../models/finance_category.dart';
+import '../services/bill_picker.dart';
 import '../services/category_service.dart';
+import '../services/statement_import_service.dart';
+import '../widgets/add_transaction_chooser.dart';
 import '../widgets/category_field.dart';
 import '../models/credit_card_math.dart';
 import '../services/investment_service.dart';
@@ -517,18 +523,33 @@ class _DashboardScreenState extends State<DashboardScreen> {
       return;
     }
     final householdId = _household!['id'].toString();
+    final picker = BillPicker();
+    final choice = await showAddTransactionChooser(context,
+        canReadPhotos: picker.canReadPhotos);
+    if (choice == null || !mounted) return;
     final categories = await CategoryService()
         .loadOrSeed(householdId, canWrite: _role != 'viewer');
     if (!mounted) return;
+
+    _TransactionPrefill? prefill;
+    if (choice != AddTransactionChoice.manual) {
+      prefill = await _readBill(picker, choice, householdId, categories);
+      if (prefill == null || !mounted) return;
+    }
+
     final result = await showDialog<_TransactionInput>(
       context: context,
       builder: (_) => _TransactionDialog(
         accounts: _accounts,
         householdId: householdId,
         categories: categories,
+        prefill: prefill,
       ),
     );
     if (result == null) return;
+    if (prefill != null && !await _confirmNotDuplicate(householdId, result)) {
+      return;
+    }
     try {
       await _client.from('transactions').insert({
         'household_id': _household!['id'],
@@ -547,6 +568,109 @@ class _DashboardScreenState extends State<DashboardScreen> {
       _show(error.message);
     } catch (error) {
       _show('Could not save transaction: $error');
+    }
+  }
+
+  /// Picks a bill, reads it on the device and returns what was found, ready
+  /// to fill the transaction form. Returns null if the person backed out or
+  /// the bill could not be read (they are told why).
+  Future<_TransactionPrefill?> _readBill(
+    BillPicker picker,
+    AddTransactionChoice choice,
+    String householdId,
+    List<FinanceCategory> categories,
+  ) async {
+    BillFile? file;
+    try {
+      file = await picker.choose(choice);
+    } on BillReadException catch (error) {
+      _show(error.message);
+      return null;
+    } catch (error) {
+      _show('Could not open the bill: $error');
+      return null;
+    }
+    if (file == null || !mounted) return null;
+
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => const PopScope(
+        canPop: false,
+        child: Center(child: CircularProgressIndicator()),
+      ),
+    );
+    ParsedBill? bill;
+    String? problem;
+    try {
+      bill = await picker.read(file);
+    } on BillReadException catch (error) {
+      problem = error.message;
+    } catch (error) {
+      problem = 'Could not read the bill: $error';
+    }
+    if (mounted) Navigator.of(context, rootNavigator: true).pop();
+    if (bill == null) {
+      _show(problem ?? 'Could not read the bill.');
+      return null;
+    }
+
+    final rules = (await StatementImportService().loadRules(householdId)).rules;
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final billDate = bill.date;
+    return _TransactionPrefill(
+      amountText:
+          bill.totalMinor == null ? '' : minorToInputText(bill.totalMinor!),
+      otherAmountsMinor: bill.candidatesMinor,
+      date: billDate == null || billDate.isAfter(today) ? today : billDate,
+      description: bill.suggestedDescription,
+      category: suggestBillCategory(bill, rules: rules, categories: categories),
+      notice: [
+        'Filled in from the bill. Please check everything before saving.',
+        if (bill.totalMinor == null) 'No amount was found: type the total.',
+        if (bill.totalMinor != null && bill.totalIsGuess)
+          'The bill has no "total" label, so the biggest amount was used.',
+        if (billDate == null) 'No date was found, so today is used.',
+      ].join(' '),
+    );
+  }
+
+  /// Warns when an expense with the same amount and date is already in the
+  /// account. Returns true to go ahead and save.
+  Future<bool> _confirmNotDuplicate(
+      String householdId, _TransactionInput result) async {
+    if (result.type != 'expense') return true;
+    try {
+      final day = DateTime(result.date.year, result.date.month, result.date.day);
+      final existing = await StatementImportService().loadExisting(
+        householdId: householdId,
+        accountId: result.accountId,
+        from: day,
+        to: day,
+      );
+      final duplicate = existing.any((e) =>
+          e.moneyOut && e.amountMinor == result.amountMinor && e.date == day);
+      if (!duplicate || !mounted) return true;
+      final proceed = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Already added?'),
+          content: Text(
+              'This account already has an expense of ${minorToInputText(result.amountMinor)} ${result.currency} on ${DateFormat('d MMM yyyy').format(day)}. Save this one as well?'),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(dialogContext, false),
+                child: const Text('Go back')),
+            FilledButton(
+                onPressed: () => Navigator.pop(dialogContext, true),
+                child: const Text('Save anyway')),
+          ],
+        ),
+      );
+      return proceed == true;
+    } catch (_) {
+      return true;
     }
   }
 
@@ -2942,15 +3066,32 @@ class _TransactionInput {
   final DateTime date;
 }
 
+/// What was read from a bill, to fill the form with.
+class _TransactionPrefill {
+  const _TransactionPrefill({
+    required this.amountText,
+    required this.date,
+    required this.description,
+    required this.category,
+    required this.notice,
+    this.otherAmountsMinor = const [],
+  });
+  final String amountText, description, category, notice;
+  final DateTime date;
+  final List<int> otherAmountsMinor;
+}
+
 class _TransactionDialog extends StatefulWidget {
   const _TransactionDialog({
     required this.accounts,
     required this.householdId,
     this.categories = const [],
+    this.prefill,
   });
   final List<Map<String, dynamic>> accounts;
   final String householdId;
   final List<FinanceCategory> categories;
+  final _TransactionPrefill? prefill;
   @override
   State<_TransactionDialog> createState() => _TransactionDialogState();
 }
@@ -2970,6 +3111,13 @@ class _TransactionDialogState extends State<_TransactionDialog> {
     final now = DateTime.now();
     _date = DateTime(now.year, now.month, now.day);
     _accountId = widget.accounts.first['id'] as String;
+    final prefill = widget.prefill;
+    if (prefill != null) {
+      _amount.text = prefill.amountText;
+      _description.text = prefill.description;
+      _category.text = prefill.category;
+      _date = DateTime(prefill.date.year, prefill.date.month, prefill.date.day);
+    }
     _syncTarget();
   }
 
@@ -3008,6 +3156,26 @@ class _TransactionDialogState extends State<_TransactionDialog> {
           child: SizedBox(
               width: 440,
               child: Column(mainAxisSize: MainAxisSize.min, children: [
+                if (widget.prefill != null) ...[
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF246BFD).withValues(alpha: 0.08),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Icon(Icons.document_scanner_outlined,
+                            size: 20, color: Color(0xFF246BFD)),
+                        const SizedBox(width: 10),
+                        Expanded(child: Text(widget.prefill!.notice)),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                ],
                 DropdownButtonFormField<String>(
                     value: _type,
                     decoration:
@@ -3059,6 +3227,27 @@ class _TransactionDialogState extends State<_TransactionDialog> {
                     decoration: InputDecoration(
                         labelText:
                             'Amount (${source?['currency_code'] ?? ''})')),
+                if ((widget.prefill?.otherAmountsMinor.length ?? 0) > 1) ...[
+                  const SizedBox(height: 8),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text('Other amounts on the bill:',
+                        style: TextStyle(
+                            color: Colors.grey.shade700, fontSize: 12)),
+                  ),
+                  const SizedBox(height: 4),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: Wrap(spacing: 8, runSpacing: 4, children: [
+                      for (final minor in widget.prefill!.otherAmountsMinor)
+                        ActionChip(
+                          label: Text(minorToInputText(minor)),
+                          onPressed: () => setState(
+                              () => _amount.text = minorToInputText(minor)),
+                        ),
+                    ]),
+                  ),
+                ],
                 const SizedBox(height: 12),
                 InkWell(
                     onTap: () async {
