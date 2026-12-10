@@ -5,7 +5,9 @@ import '../models/cash_forecast.dart' show daysBetween, forecastDate;
 import '../models/credit_card_statement.dart'
     show minorToInputText, parseMinorUnits;
 import '../models/investment.dart';
+import '../models/investment_auto.dart';
 import '../services/investment_service.dart';
+import '../services/mutual_fund_service.dart';
 
 String _money(int minor, String currency) {
   final value = minor / 100;
@@ -143,6 +145,19 @@ class _Holding {
   }
 
   bool get isClosed => details?['status']?.toString() == 'closed';
+
+  /// Yearly interest rate in basis points, when the holding grows on its own.
+  int? get rateBps => (details?['interest_rate_bps'] as num?)?.toInt();
+  String? get compounding => details?['compounding']?.toString();
+  DateTime? get maturityDate =>
+      DateTime.tryParse(details?['maturity_date']?.toString() ?? '');
+  String? get schemeCode {
+    final value = details?['mf_scheme_code']?.toString() ?? '';
+    return value.isEmpty ? null : value;
+  }
+
+  String? get schemeName => details?['mf_scheme_name']?.toString();
+  double? get units => parseNumber(details?['units']);
 }
 
 /// Investments: what you hold, what it is worth and what it has earned.
@@ -168,9 +183,11 @@ class InvestmentsScreen extends StatefulWidget {
 
 class _InvestmentsScreenState extends State<InvestmentsScreen> {
   final InvestmentService _service = InvestmentService();
+  final MutualFundService _funds = MutualFundService();
 
   bool _loading = true;
   bool _busy = false;
+  bool _refreshing = false;
   String? _error;
   List<Map<String, dynamic>> _details = [];
   List<Valuation> _valuations = [];
@@ -189,7 +206,70 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
   @override
   void initState() {
     super.initState();
-    _load();
+    _load().then((_) => _refreshNavs());
+  }
+
+  /// Looks up the latest NAV of every mutual fund that has a scheme and units
+  /// saved, and records units x NAV as that day's value. Quiet on failure.
+  Future<void> _refreshNavs({bool manual = false}) async {
+    if (!_canEdit || _refreshing || !mounted) return;
+    final funds = [
+      for (final row in _details)
+        if ((row['mf_scheme_code']?.toString() ?? '').isNotEmpty &&
+            (parseNumber(row['units']) ?? 0) > 0 &&
+            row['status']?.toString() != 'closed')
+          row,
+    ];
+    if (funds.isEmpty) {
+      if (manual) _toast('No mutual funds with a scheme and units yet.');
+      return;
+    }
+    setState(() => _refreshing = true);
+    var updated = 0;
+    var failed = 0;
+    try {
+      final latest = latestValuations(_valuations);
+      for (final row in funds) {
+        final accountId = row['account_id'].toString();
+        final nav =
+            await _funds.latestNav(row['mf_scheme_code'].toString());
+        final value = mutualFundValueMinor(parseNumber(row['units']), nav?.nav);
+        if (nav == null || value == null) {
+          failed++;
+          continue;
+        }
+        final current = latest[accountId];
+        if (current != null &&
+            current.valueMinor == value &&
+            !current.date.isBefore(nav.date)) {
+          continue;
+        }
+        try {
+          await _service.saveValuation(
+            householdId: widget.householdId,
+            accountId: accountId,
+            date: nav.date,
+            valueMinor: value,
+          );
+          updated++;
+        } catch (_) {
+          failed++;
+        }
+      }
+      if (updated > 0) {
+        await widget.onChanged();
+        await _load();
+      }
+      if (manual) {
+        _toast(updated > 0
+            ? 'Updated $updated ${updated == 1 ? 'fund' : 'funds'} to the latest NAV.'
+            : failed > 0
+                ? 'Could not reach the NAV service. Try again later.'
+                : 'Already up to date.');
+      }
+    } finally {
+      if (mounted) setState(() => _refreshing = false);
+    }
   }
 
   Future<void> _load() async {
@@ -274,17 +354,42 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
       final details = detailsByAccount[id];
       final openingDate = DateTime.tryParse(
           details?['opening_date']?.toString() ?? '');
+      final openingMinor =
+          (account['opening_balance_minor'] as num?)?.toInt() ?? 0;
+      var current = latest[id];
+      final rate = (details?['interest_rate_bps'] as num?)?.toInt();
+      if (rate != null) {
+        // Grows on its own: today's value comes from the rate, not from a
+        // typed-in value.
+        current = Valuation(
+          accountId: id,
+          date: _today,
+          valueMinor: accruedValueMinor(
+            AutoHolding(
+              accountId: id,
+              openingMinor: openingMinor,
+              openingDate: openingDate,
+              transfers: _transfers[id] ?? const [],
+              rateBps: rate,
+              compounding: details?['compounding']?.toString(),
+              maturityDate: DateTime.tryParse(
+                  details?['maturity_date']?.toString() ?? ''),
+            ),
+            _today,
+          ),
+        );
+      }
       final stats = computeHoldingStats(
-        openingMinor: (account['opening_balance_minor'] as num?)?.toInt() ?? 0,
+        openingMinor: openingMinor,
         openingDate: openingDate,
         transfers: _transfers[id] ?? const [],
-        valuation: latest[id],
+        valuation: current,
       );
       result.add(_Holding(
         account: account,
         details: details,
         stats: stats,
-        latest: latest[id],
+        latest: current,
         history: historyByAccount[id] ?? const [],
       ));
     }
@@ -367,7 +472,7 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
   Future<void> _edit(_Holding holding) async {
     final result = await showDialog<_EditInput>(
       context: context,
-      builder: (_) => _EditDialog(holding: holding),
+      builder: (_) => _EditDialog(holding: holding, funds: _funds),
     );
     if (result == null) return;
     await _run(
@@ -378,6 +483,7 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
         assetType: result.assetType,
         institution: result.institution,
         notes: result.notes,
+        auto: result.auto,
       ),
       success: 'Saved.',
     );
@@ -500,6 +606,23 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
                 style: TextStyle(color: Colors.grey.shade700, fontSize: 13),
               ),
               const SizedBox(height: 14),
+              if (_canEdit &&
+                  _details.any((row) =>
+                      (row['mf_scheme_code']?.toString() ?? '').isNotEmpty))
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: OutlinedButton.icon(
+                      onPressed:
+                          _refreshing ? null : () => _refreshNavs(manual: true),
+                      icon: const Icon(Icons.refresh, size: 18),
+                      label: Text(_refreshing
+                          ? 'Updating NAVs...'
+                          : 'Update mutual fund NAVs'),
+                    ),
+                  ),
+                ),
               if (currencies.length > 1)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 12),
@@ -675,10 +798,16 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
   }
 
   String _valueNote(_Holding h) {
+    final rate = h.rateBps;
+    if (rate != null) {
+      return 'Worked out automatically: ${(rate / 100).toStringAsFixed(2)}% a '
+          'year, ${compoundingLabel(h.compounding).toLowerCase()}';
+    }
     final date = h.stats.valueDate;
     if (date == null) return 'No value yet. Showing what you put in.';
     final age = daysBetween(date, _today);
     final parts = <String>['Value as of ${_date(date)}'];
+    if (h.schemeCode != null && (h.units ?? 0) > 0) parts.add('NAV updates itself');
     if (h.stats.newerFlowsCount > 0) {
       parts.add('${h.stats.newerFlowsCount} money '
           '${h.stats.newerFlowsCount == 1 ? 'move' : 'moves'} since');
@@ -763,10 +892,11 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
                 Wrap(
                   spacing: 4,
                   children: [
-                    TextButton(
-                      onPressed: _busy ? null : () => _updateValue(h),
-                      child: const Text('Update value'),
-                    ),
+                    if (h.rateBps == null)
+                      TextButton(
+                        onPressed: _busy ? null : () => _updateValue(h),
+                        child: const Text('Update value'),
+                      ),
                     TextButton(
                       onPressed:
                           _busy ? null : () => _moveMoney(h, moneyIn: true),
@@ -1217,17 +1347,19 @@ class _MoveMoneyDialogState extends State<_MoveMoneyDialog> {
 // ===========================================================================
 
 class _EditInput {
-  const _EditInput(this.assetType, this.institution, this.notes);
+  const _EditInput(this.assetType, this.institution, this.notes, this.auto);
 
   final String assetType;
   final String? institution;
   final String? notes;
+  final AutoValueSettings auto;
 }
 
 class _EditDialog extends StatefulWidget {
-  const _EditDialog({required this.holding});
+  const _EditDialog({required this.holding, required this.funds});
 
   final _Holding holding;
+  final MutualFundService funds;
 
   @override
   State<_EditDialog> createState() => _EditDialogState();
@@ -1237,22 +1369,236 @@ class _EditDialogState extends State<_EditDialog> {
   late String _type;
   late final TextEditingController _institution;
   late final TextEditingController _notes;
+  late final TextEditingController _rate;
+  late final TextEditingController _units;
+  late final TextEditingController _search;
+  late String _compounding;
+  DateTime? _maturity;
+  String? _schemeCode;
+  String? _schemeName;
+  List<FundScheme> _results = const [];
+  bool _searching = false;
+  String? _searchNote;
+  String? _error;
 
   @override
   void initState() {
     super.initState();
-    _type = widget.holding.assetType;
+    final h = widget.holding;
+    _type = h.assetType;
     if (!assetTypes.contains(_type)) _type = 'other';
-    _institution =
-        TextEditingController(text: widget.holding.institution ?? '');
-    _notes = TextEditingController(text: widget.holding.notes ?? '');
+    _institution = TextEditingController(text: h.institution ?? '');
+    _notes = TextEditingController(text: h.notes ?? '');
+    _rate = TextEditingController(
+        text: h.rateBps == null ? '' : (h.rateBps! / 100).toString());
+    _compounding = compoundingOptions.contains(h.compounding)
+        ? h.compounding!
+        : 'quarterly';
+    _maturity = h.maturityDate;
+    _schemeCode = h.schemeCode;
+    _schemeName = h.schemeName;
+    _units = TextEditingController(
+        text: h.units == null ? '' : h.units.toString());
+    _search = TextEditingController();
   }
 
   @override
   void dispose() {
     _institution.dispose();
     _notes.dispose();
+    _rate.dispose();
+    _units.dispose();
+    _search.dispose();
     super.dispose();
+  }
+
+  Future<void> _runSearch() async {
+    setState(() {
+      _searching = true;
+      _searchNote = null;
+    });
+    final found = await widget.funds.search(_search.text);
+    if (!mounted) return;
+    setState(() {
+      _searching = false;
+      _results = found;
+      _searchNote = found.isEmpty
+          ? 'No funds found. Type at least 3 letters of the fund name, or check your connection.'
+          : null;
+    });
+  }
+
+  Future<void> _pickMaturity() async {
+    final now = DateTime.now();
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _maturity ?? DateTime(now.year + 1, now.month, now.day),
+      firstDate: DateTime(now.year - 40, 1, 1),
+      lastDate: DateTime(now.year + 40, 12, 31),
+    );
+    if (picked != null) setState(() => _maturity = picked);
+  }
+
+  void _save() {
+    int? rateBps;
+    String? schemeCode;
+    String? schemeName;
+    double? units;
+
+    if (isInterestType(_type)) {
+      final text = _rate.text.trim();
+      if (text.isNotEmpty) {
+        final percent = parseNumber(text);
+        if (percent == null || percent < 0 || percent > 100) {
+          setState(() => _error = 'Enter the yearly interest rate as a number between 0 and 100.');
+          return;
+        }
+        rateBps = (percent * 100).round();
+      }
+    }
+    if (_type == 'mutual_funds' && _schemeCode != null) {
+      schemeCode = _schemeCode;
+      schemeName = _schemeName;
+      final text = _units.text.trim();
+      if (text.isEmpty) {
+        setState(() => _error = 'Enter how many units you hold, or remove the fund.');
+        return;
+      }
+      units = parseNumber(text);
+      if (units == null || units < 0) {
+        setState(() => _error = 'Units must be a number, like 125.532.');
+        return;
+      }
+    }
+
+    Navigator.of(context).pop(_EditInput(
+      _type,
+      _institution.text.trim().isEmpty ? null : _institution.text.trim(),
+      _notes.text.trim().isEmpty ? null : _notes.text.trim(),
+      AutoValueSettings(
+        rateBps: rateBps,
+        compounding: rateBps == null ? null : _compounding,
+        maturityDate: rateBps == null ? null : _maturity,
+        schemeCode: schemeCode,
+        schemeName: schemeName,
+        units: units,
+      ),
+    ));
+  }
+
+  List<Widget> _interestFields() {
+    return [
+      const SizedBox(height: 16),
+      const Text('Automatic value',
+          style: TextStyle(fontWeight: FontWeight.w700)),
+      const SizedBox(height: 4),
+      Text(
+        'Enter the yearly interest rate and the app works out the value from '
+        'what you put in, so you do not have to update it. Leave it empty to '
+        'type values in yourself.',
+        style: TextStyle(color: Colors.grey.shade700, fontSize: 12),
+      ),
+      const SizedBox(height: 12),
+      _textField(_rate, 'Interest rate, % a year (like 7.1)', number: true),
+      const SizedBox(height: 12),
+      _dropdown<String>(
+        label: 'Interest is',
+        value: _compounding,
+        items: [
+          for (final c in compoundingOptions)
+            DropdownMenuItem(value: c, child: Text(compoundingLabel(c))),
+        ],
+        onChanged: (value) => setState(() => _compounding = value ?? _compounding),
+      ),
+      const SizedBox(height: 12),
+      Row(
+        children: [
+          Expanded(
+            child: Text(
+              _maturity == null
+                  ? 'No maturity date'
+                  : 'Matures on ${_date(_maturity!)}',
+            ),
+          ),
+          TextButton(
+            onPressed: _pickMaturity,
+            child: Text(_maturity == null ? 'Set date' : 'Change'),
+          ),
+          if (_maturity != null)
+            TextButton(
+              onPressed: () => setState(() => _maturity = null),
+              child: const Text('Clear'),
+            ),
+        ],
+      ),
+    ];
+  }
+
+  List<Widget> _fundFields() {
+    return [
+      const SizedBox(height: 16),
+      const Text('Automatic value',
+          style: TextStyle(fontWeight: FontWeight.w700)),
+      const SizedBox(height: 4),
+      Text(
+        'Pick the fund and enter the units you hold. The app looks up the '
+        'latest NAV (from AMFI, through mfapi.in) and works out the value. '
+        'Update the units after you buy or sell.',
+        style: TextStyle(color: Colors.grey.shade700, fontSize: 12),
+      ),
+      const SizedBox(height: 12),
+      if (_schemeCode != null)
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                _schemeName ?? 'Scheme $_schemeCode',
+                style: const TextStyle(fontWeight: FontWeight.w600),
+              ),
+            ),
+            TextButton(
+              onPressed: () => setState(() {
+                _schemeCode = null;
+                _schemeName = null;
+              }),
+              child: const Text('Remove'),
+            ),
+          ],
+        )
+      else ...[
+        Row(
+          children: [
+            Expanded(child: _textField(_search, 'Search fund name')),
+            const SizedBox(width: 8),
+            FilledButton(
+              onPressed: _searching ? null : _runSearch,
+              child: Text(_searching ? '...' : 'Search'),
+            ),
+          ],
+        ),
+        if (_searchNote != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text(_searchNote!,
+                style: TextStyle(color: Colors.grey.shade700, fontSize: 12)),
+          ),
+        for (final scheme in _results)
+          ListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            title: Text(scheme.name, style: const TextStyle(fontSize: 13)),
+            onTap: () => setState(() {
+              _schemeCode = scheme.code;
+              _schemeName = scheme.name;
+              _results = const [];
+            }),
+          ),
+      ],
+      if (_schemeCode != null) ...[
+        const SizedBox(height: 12),
+        _textField(_units, 'Units you hold (like 125.532)', number: true),
+      ],
+    ];
   }
 
   @override
@@ -1260,10 +1606,11 @@ class _EditDialogState extends State<_EditDialog> {
     return AlertDialog(
       title: Text('Edit ${widget.holding.name}'),
       content: SizedBox(
-        width: 400,
+        width: 420,
         child: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               _dropdown<String>(
                 label: 'Type',
@@ -1272,13 +1619,23 @@ class _EditDialogState extends State<_EditDialog> {
                   for (final t in assetTypes)
                     DropdownMenuItem(value: t, child: Text(assetTypeLabel(t))),
                 ],
-                onChanged: (value) => setState(() => _type = value ?? _type),
+                onChanged: (value) => setState(() {
+                  _type = value ?? _type;
+                  _error = null;
+                }),
               ),
               const SizedBox(height: 12),
               _textField(_institution, 'Broker, bank or fund house',
                   maxLength: 100),
               const SizedBox(height: 4),
               _textField(_notes, 'Notes', maxLength: 500),
+              if (isInterestType(_type)) ..._interestFields(),
+              if (_type == 'mutual_funds') ..._fundFields(),
+              if (_error != null) ...[
+                const SizedBox(height: 12),
+                Text(_error!,
+                    style: const TextStyle(color: _badColor, fontSize: 13)),
+              ],
             ],
           ),
         ),
@@ -1288,14 +1645,7 @@ class _EditDialogState extends State<_EditDialog> {
           onPressed: () => Navigator.of(context).pop(),
           child: const Text('Cancel'),
         ),
-        FilledButton(
-          onPressed: () => Navigator.of(context).pop(_EditInput(
-            _type,
-            _institution.text.trim().isEmpty ? null : _institution.text.trim(),
-            _notes.text.trim().isEmpty ? null : _notes.text.trim(),
-          )),
-          child: const Text('Save'),
-        ),
+        FilledButton(onPressed: _save, child: const Text('Save')),
       ],
     );
   }
@@ -1405,6 +1755,26 @@ class _DetailsDialog extends StatelessWidget {
                   style: const TextStyle(color: _badColor, fontSize: 13),
                 ),
               ],
+              if (h.rateBps != null) ...[
+                const SizedBox(height: 12),
+                Text(
+                  'The value is worked out from what you put in, at '
+                  '${(h.rateBps! / 100).toStringAsFixed(2)}% a year '
+                  '(${compoundingLabel(h.compounding).toLowerCase()})'
+                  '${h.maturityDate == null ? '' : ', until maturity on ${_date(h.maturityDate!)}'}. '
+                  'It is an estimate; the bank\'s figure may differ slightly.',
+                  style: TextStyle(color: Colors.grey.shade800, fontSize: 13),
+                ),
+              ],
+              if (h.schemeCode != null) ...[
+                const SizedBox(height: 12),
+                Text(
+                  '${h.schemeName ?? 'Fund ${h.schemeCode}'}: '
+                  '${h.units == null ? 'no units saved' : '${h.units} units'}. '
+                  'The value is units times the latest NAV.',
+                  style: TextStyle(color: Colors.grey.shade800, fontSize: 13),
+                ),
+              ],
               if (h.notes != null) ...[
                 const SizedBox(height: 12),
                 Text(h.notes!,
@@ -1473,7 +1843,7 @@ class _DetailsDialog extends StatelessWidget {
                 .pop(const _DetailsOutcome(_DetailAction.edit)),
             child: const Text('Edit'),
           ),
-          if (!h.isClosed)
+          if (!h.isClosed && h.rateBps == null)
             FilledButton(
               onPressed: () => Navigator.of(context)
                   .pop(const _DetailsOutcome(_DetailAction.update)),

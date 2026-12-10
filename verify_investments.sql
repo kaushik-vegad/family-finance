@@ -274,6 +274,44 @@ BEGIN
     'refused creations leave no account behind');
 END $$;
 
+-- 8. Automatic value settings (migration 20261216000100) ------------------------------------------
+SELECT ff_test.login(ff_test.id('A'));
+UPDATE public.investment_details
+   SET mf_scheme_code = '118954', mf_scheme_name = 'Some Fund - Direct Plan - Growth',
+       units = 125.5320
+ WHERE account_id = ff_test.id('mf');
+UPDATE public.investment_details
+   SET interest_rate_bps = 710, compounding = 'quarterly', maturity_date = DATE '2030-01-01'
+ WHERE account_id = ff_test.id('gold');
+DO $$
+BEGIN
+  PERFORM ff_test.check_(
+    (SELECT units FROM public.investment_details WHERE account_id = ff_test.id('mf')) = 125.5320
+    AND (SELECT interest_rate_bps FROM public.investment_details WHERE account_id = ff_test.id('gold')) = 710,
+    'an owner can save units, a scheme and an interest rate');
+END $$;
+SELECT ff_test.expect_error(
+  format($f$UPDATE public.investment_details SET interest_rate_bps = 20000 WHERE account_id = %L$f$, ff_test.id('gold')),
+  'interest_rate_bps', 'a rate above 100% is refused');
+SELECT ff_test.expect_error(
+  format($f$UPDATE public.investment_details SET compounding = 'daily' WHERE account_id = %L$f$, ff_test.id('gold')),
+  'compounding', 'an unknown compounding is refused');
+SELECT ff_test.expect_error(
+  format($f$UPDATE public.investment_details SET mf_scheme_code = 'abc' WHERE account_id = %L$f$, ff_test.id('mf')),
+  'mf_scheme_code', 'a scheme code must be digits');
+SELECT ff_test.expect_error(
+  format($f$UPDATE public.investment_details SET units = -1 WHERE account_id = %L$f$, ff_test.id('mf')),
+  'units', 'negative units are refused');
+
+SELECT ff_test.login(ff_test.id('C'));
+DO $$
+DECLARE v_rows integer;
+BEGIN
+  UPDATE public.investment_details SET units = 999 WHERE account_id = ff_test.id('mf');
+  GET DIAGNOSTICS v_rows = ROW_COUNT;
+  PERFORM ff_test.check_(v_rows = 0, 'a viewer cannot change units');
+END $$;
+
 RESET ROLE;
 DO $$ BEGIN RAISE NOTICE 'ALL INVESTMENT CHECKS PASSED'; END $$;
 ROLLBACK;
