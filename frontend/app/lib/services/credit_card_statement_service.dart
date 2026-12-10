@@ -24,6 +24,25 @@ class CreditCardStatementService {
         .toList();
   }
 
+  /// Statements that still have something to pay, across several cards.
+  Future<List<CreditCardStatement>> loadOpenStatements(
+    List<String> accountIds,
+  ) async {
+    if (accountIds.isEmpty) return [];
+    final rows = await _client
+        .from('credit_card_statement_summary')
+        .select()
+        .inFilter('account_id', accountIds);
+    return rows
+        .map<CreditCardStatement>(
+          (row) => CreditCardStatement.fromJson(Map<String, dynamic>.from(row)),
+        )
+        .where((statement) =>
+            statement.status != StatementStatus.paid &&
+            statement.remainingMinor > 0)
+        .toList();
+  }
+
   Future<List<UnallocatedPayment>> loadUnallocatedPayments(
     String accountId,
   ) async {
