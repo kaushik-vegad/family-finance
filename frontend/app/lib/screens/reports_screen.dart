@@ -776,7 +776,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                   style: Theme.of(context)
                       .textTheme
                       .headlineMedium
-                      ?.copyWith(fontWeight: FontWeight.w800)),
+                      ?.copyWith(fontWeight: FontWeight.w600)),
               const SizedBox(height: 4),
               Text(
                 'Review income, expenses and spending patterns for ${widget.householdName}.',
