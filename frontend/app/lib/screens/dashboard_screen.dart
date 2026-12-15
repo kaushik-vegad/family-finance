@@ -65,6 +65,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   List<Map<String, dynamic>> _transactions = [];
   List<Map<String, dynamic>> _monthlyTransactions = [];
   final Set<String> _reversedTransactionIds = <String>{};
+  final Map<String, int> _marketValues = <String, int>{};
   bool _loading = true;
   String? _error;
   final TextEditingController _accountSearchController =
@@ -178,6 +179,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     if (posted > 0 && mounted) {
       _show('Posted $posted recurring '
           'transaction${posted == 1 ? '' : 's'}.');
+      await _refresh();
     }
   }
 
@@ -190,10 +192,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
       _error = null;
     });
 
-    if (postDueRecurring) {
-      await _postDueRecurring();
-      if (!mounted) return;
-    }
 
     try {
       final householdId = household['id'];
@@ -241,7 +239,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
             .select('reversal_of_id')
             .eq('household_id', householdId)
             .not('reversal_of_id', 'is', null),
-        InvestmentService().latestValues(householdId as String),
       ]);
 
       final membership = results[0] as Map<String, dynamic>;
@@ -250,7 +247,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
       final transactionRows = results[3] as List<dynamic>;
       final monthlyRows = results[4] as List<dynamic>;
       final reversalRows = results[5] as List<dynamic>;
-      final marketValues = results[6] as Map<String, int>;
 
       final creditCardDetailsByAccount = <String, Map<String, dynamic>>{
         for (final row in creditCardRows)
@@ -261,15 +257,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
           .map((row) => row['reversal_of_id']?.toString())
           .whereType<String>()
           .toSet();
-      // Investment market values came back with everything else above, so
-      // net worth and the totals use market value where one was typed in.
       if (!mounted) return;
       setState(() {
         _role = membership['role'] as String?;
         _accounts = List<Map<String, dynamic>>.from(accountRows).map((account) {
           final accountId = account['id'].toString();
           final market = account['account_type'] == 'investment'
-              ? marketValues[accountId]
+              ? _marketValues[accountId]
               : null;
           return {
             ...account,
@@ -285,15 +279,52 @@ class _DashboardScreenState extends State<DashboardScreen> {
           ..addAll(reversedIds);
         _loading = false;
       });
-      // Not awaited: the bell fills in when it is ready, without slowing the
-      // dashboard down.
+      if (postDueRecurring) {
+        // Also in the background: it writes, and anything it posts triggers
+        // its own refresh.
+        _postDueRecurring();
+      }
+      // Neither of these is awaited: they take several round trips each, and
+      // the dashboard is useful before they arrive. Each one updates what it
+      // owns when it is ready.
       _loadReminderBadge(household['id'] as String);
+      _loadMarketValues(householdId as String);
     } catch (error) {
       if (!mounted) return;
       setState(() {
         _error = error.toString();
         _loading = false;
       });
+    }
+  }
+
+  /// What investments are worth today. Several queries, so it runs after the
+  /// dashboard is on screen and only refreshes the balances it affects.
+  Future<void> _loadMarketValues(String householdId) async {
+    if (!_accounts.any((account) => account['account_type'] == 'investment')) {
+      return;
+    }
+    try {
+      final values = await InvestmentService().latestValues(householdId);
+      if (!mounted || values.isEmpty) return;
+      setState(() {
+        _marketValues
+          ..clear()
+          ..addAll(values);
+        _accounts = [
+          for (final account in _accounts)
+            if (account['account_type'] == 'investment' &&
+                values[account['id'].toString()] != null)
+              {
+                ...account,
+                'current_balance_minor': values[account['id'].toString()],
+              }
+            else
+              account,
+        ];
+      });
+    } catch (_) {
+      // Values are a nicety: without them balances stay as they are.
     }
   }
 
