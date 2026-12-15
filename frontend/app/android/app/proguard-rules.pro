@@ -9,3 +9,9 @@
 
 # Flutter's own embedding keeps its rules; nothing of ours needs protecting.
 -dontwarn io.flutter.embedding.**
+
+# If shrinking is ever turned back on, ML Kit must be kept whole: it looks its
+# recognisers up by reflection, so R8 cannot see that they are used.
+-keep class com.google.mlkit.** { *; }
+-keep class com.google.android.gms.internal.mlkit_** { *; }
+-keep class com.google.android.odml.** { *; }
