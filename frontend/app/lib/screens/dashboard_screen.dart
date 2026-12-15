@@ -112,7 +112,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       }
     });
 
-    _refresh();
+    _refresh(postDueRecurring: true);
   }
 
   Future<void> _loadProfileSummary() async {
@@ -162,7 +162,26 @@ class _DashboardScreenState extends State<DashboardScreen> {
     super.dispose();
   }
 
-  Future<void> _refresh() async {
+  /// Posts recurring items that have become due. Worth doing when the app
+  /// starts or the person pulls to refresh, but not after every saved
+  /// transaction: it writes to the database and only adds waiting.
+  Future<void> _postDueRecurring() async {
+    final household = _household;
+    if (household == null) return;
+    final ids = <String>{household['id'] as String};
+    final personalId = _personalWorkspaceId;
+    if (personalId != null) ids.add(personalId);
+    var posted = 0;
+    for (final id in ids) {
+      posted += await _recurringService.postDue(id);
+    }
+    if (posted > 0 && mounted) {
+      _show('Posted $posted recurring '
+          'transaction${posted == 1 ? '' : 's'}.');
+    }
+  }
+
+  Future<void> _refresh({bool postDueRecurring = false}) async {
     final household = _household;
     final user = _client.auth.currentUser;
     if (household == null || user == null) return;
@@ -171,75 +190,79 @@ class _DashboardScreenState extends State<DashboardScreen> {
       _error = null;
     });
 
-    // Post recurring items that have become due, for this workspace and for
-    // the personal one. This never fails the refresh: if the feature is not
-    // installed on the database yet, nothing is posted.
-    var postedRecurring = 0;
-    final dueWorkspaceIds = <String>{household['id'] as String};
-    final personalId = _personalWorkspaceId;
-    if (personalId != null) dueWorkspaceIds.add(personalId);
-    for (final id in dueWorkspaceIds) {
-      postedRecurring += await _recurringService.postDue(id);
-    }
-    if (postedRecurring > 0) {
-      _show('Posted $postedRecurring recurring '
-          'transaction${postedRecurring == 1 ? '' : 's'}.');
+    if (postDueRecurring) {
+      await _postDueRecurring();
+      if (!mounted) return;
     }
 
     try {
-      final membership = await _client
-          .from('household_members')
-          .select('role')
-          .eq('household_id', household['id'])
-          .eq('user_id', user.id)
-          .single();
-      final accountRows = await _client
-          .from('account_balances')
-          .select(
-              'id, household_id, name, account_type, visibility, owner_user_id, currency_code, opening_balance_minor, current_balance_minor, institution_name, last_four')
-          .eq('household_id', household['id'])
-          .order('name');
-      final creditCardRows = await _client
-          .from('credit_card_details')
-          .select(
-              'id, account_id, household_id, credit_limit_minor, statement_closing_day, payment_due_day, created_at, updated_at')
-          .eq('household_id', household['id']);
+      final householdId = household['id'];
+      final monthStart = DateFormat('yyyy-MM-dd').format(
+        DateTime(DateTime.now().year, DateTime.now().month, 1),
+      );
+
+      // None of these depend on each other, so they go out together. One
+      // after another they cost seven round trips, which is what made saving
+      // a transaction feel slow on mobile data.
+      final results = await Future.wait([
+        _client
+            .from('household_members')
+            .select('role')
+            .eq('household_id', householdId)
+            .eq('user_id', user.id)
+            .single(),
+        _client
+            .from('account_balances')
+            .select(
+                'id, household_id, name, account_type, visibility, owner_user_id, currency_code, opening_balance_minor, current_balance_minor, institution_name, last_four')
+            .eq('household_id', householdId)
+            .order('name'),
+        _client
+            .from('credit_card_details')
+            .select(
+                'id, account_id, household_id, credit_limit_minor, statement_closing_day, payment_due_day, created_at, updated_at')
+            .eq('household_id', householdId),
+        _client
+            .from('transactions')
+            .select(
+                'id, transaction_type, account_id, transfer_account_id, amount_minor, currency_code, category_name, description, transaction_date, created_by, reversal_of_id')
+            .eq('household_id', householdId)
+            .order('transaction_date', ascending: false)
+            .limit(100),
+        _client
+            .from('transactions')
+            .select(
+                'id, transaction_type, amount_minor, currency_code, category_name, transaction_date, reversal_of_id')
+            .eq('household_id', householdId)
+            .gte('transaction_date', monthStart)
+            .order('transaction_date', ascending: false),
+        _client
+            .from('transactions')
+            .select('reversal_of_id')
+            .eq('household_id', householdId)
+            .not('reversal_of_id', 'is', null),
+        InvestmentService().latestValues(householdId as String),
+      ]);
+
+      final membership = results[0] as Map<String, dynamic>;
+      final accountRows = results[1] as List<dynamic>;
+      final creditCardRows = results[2] as List<dynamic>;
+      final transactionRows = results[3] as List<dynamic>;
+      final monthlyRows = results[4] as List<dynamic>;
+      final reversalRows = results[5] as List<dynamic>;
+      final marketValues = results[6] as Map<String, int>;
+
       final creditCardDetailsByAccount = <String, Map<String, dynamic>>{
         for (final row in creditCardRows)
           row['account_id'].toString(): Map<String, dynamic>.from(row),
       };
-      final transactionRows = await _client
-          .from('transactions')
-          .select(
-              'id, transaction_type, account_id, transfer_account_id, amount_minor, currency_code, category_name, description, transaction_date, created_by, reversal_of_id')
-          .eq('household_id', household['id'])
-          .order('transaction_date', ascending: false)
-          .limit(100);
-      final monthStart = DateFormat('yyyy-MM-dd').format(
-        DateTime(DateTime.now().year, DateTime.now().month, 1),
-      );
-      final monthlyRows = await _client
-          .from('transactions')
-          .select(
-              'id, transaction_type, amount_minor, currency_code, category_name, transaction_date, reversal_of_id')
-          .eq('household_id', household['id'])
-          .gte('transaction_date', monthStart)
-          .order('transaction_date', ascending: false);
-      final reversalRows = await _client
-          .from('transactions')
-          .select('reversal_of_id')
-          .eq('household_id', household['id'])
-          .not('reversal_of_id', 'is', null);
+
       final reversedIds = reversalRows
           .map((row) => row['reversal_of_id']?.toString())
           .whereType<String>()
           .toSet();
-      // What each investment is worth (typed-in values). Holdings with a value
-      // show it as their balance, so net worth and totals use market value.
-      // Without any values, or before the feature is installed, nothing
-      // changes. The money actually put in stays as book_balance_minor.
-      final marketValues =
-          await InvestmentService().latestValues(household['id'] as String);
+      // Investment market values came back with everything else above, so
+      // net worth and the totals use market value where one was typed in.
       if (!mounted) return;
       setState(() {
         _role = membership['role'] as String?;
@@ -1073,6 +1096,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
       setState(() {
         _activeSection = selectedSection ?? FinanceSection.dashboard;
       });
+      // Transactions may have been added or reversed while that screen was
+      // open, so balances here are stale until we read them again.
+      await _refresh();
     }
   }
 
@@ -1219,7 +1245,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         householdName: household['name'] as String? ?? 'My household',
         accounts: List<Map<String, dynamic>>.from(_accounts),
         initialCurrency: currency,
-        onRefresh: _refresh,
+        onRefresh: () => _refresh(postDueRecurring: true),
       );
     }
 
@@ -1295,7 +1321,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   Widget _dashboardContent({required String currency, required bool isWide}) {
     return RefreshIndicator(
-      onRefresh: _refresh,
+      onRefresh: () => _refresh(postDueRecurring: true),
       child: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 1180),
@@ -1398,7 +1424,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       ..sort();
 
     return RefreshIndicator(
-      onRefresh: _refresh,
+      onRefresh: () => _refresh(postDueRecurring: true),
       child: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 1180),

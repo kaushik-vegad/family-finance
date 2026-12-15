@@ -66,8 +66,12 @@ android {
             } else {
                 signingConfigs.getByName("debug")
             }
-            isMinifyEnabled = true
-            isShrinkResources = true
+            // Code and resource shrinking is off: R8 strips the ML Kit text
+            // recognition classes and its bundled model, which breaks the bill
+            // scanner in release builds while debug builds work. Size is
+            // better addressed by splitting the APK per CPU.
+            isMinifyEnabled = false
+            isShrinkResources = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
