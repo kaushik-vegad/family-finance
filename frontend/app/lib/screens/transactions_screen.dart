@@ -10,6 +10,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../widgets/finance_sidebar.dart';
+import 'transaction_details_screen.dart';
+import '../widgets/category_field.dart';
 
 class TransactionsScreen extends StatefulWidget {
   const TransactionsScreen({
@@ -744,6 +746,214 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
     );
   }
 
+  /// One row per transaction, grouped under the day it happened, with that
+  /// day's total on the right. Tapping one opens its details.
+  Widget _transactionList(List<Map<String, dynamic>> rows) {
+    final sorted = List<Map<String, dynamic>>.from(rows)
+      ..sort((a, b) {
+        final dateA =
+            DateTime.tryParse(a['transaction_date']?.toString() ?? '') ??
+                DateTime(1970);
+        final dateB =
+            DateTime.tryParse(b['transaction_date']?.toString() ?? '') ??
+                DateTime(1970);
+        return dateB.compareTo(dateA);
+      });
+
+    final days = <String, List<Map<String, dynamic>>>{};
+    for (final row in sorted) {
+      final key = row['transaction_date']?.toString().split('T').first ?? '';
+      days.putIfAbsent(key, () => []).add(row);
+    }
+
+    final children = <Widget>[];
+    days.forEach((key, dayRows) {
+      final date = DateTime.tryParse(key);
+      // Money out minus money in for that day, ignoring transfers and
+      // anything that has been reversed.
+      var net = 0;
+      for (final row in dayRows) {
+        if (_isReversal(row) || _isReversedOriginal(row)) continue;
+        final type = row['transaction_type']?.toString();
+        final amount = ((row['amount_minor'] as num?) ?? 0).toInt();
+        if (type == 'expense') net -= amount;
+        if (type == 'income') net += amount;
+      }
+      final currency = dayRows.first['currency_code']?.toString() ?? 'INR';
+
+      children.add(Padding(
+        padding: const EdgeInsets.fromLTRB(4, 18, 4, 8),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                date == null
+                    ? key
+                    : DateFormat('EEEE, d MMMM').format(date),
+                style: const TextStyle(
+                    fontWeight: FontWeight.w700, fontSize: 15),
+              ),
+            ),
+            Text(
+              net == 0
+                  ? ''
+                  : '${net < 0 ? '−' : '+'}${_money(net.abs(), currency)}',
+              style: TextStyle(
+                fontWeight: FontWeight.w700,
+                fontSize: 14,
+                color: net < 0 ? AppColors.pinkText : AppColors.positive,
+              ),
+            ),
+          ],
+        ),
+      ));
+
+      children.add(SoftCard(
+        padding: EdgeInsets.zero,
+        child: Column(
+          children: [
+            for (var i = 0; i < dayRows.length; i++)
+              _transactionRow(dayRows[i], last: i == dayRows.length - 1),
+          ],
+        ),
+      ));
+    });
+
+    return Column(children: children);
+  }
+
+  Widget _transactionRow(Map<String, dynamic> row, {required bool last}) {
+    final type = row['transaction_type']?.toString() ?? 'expense';
+    final isIncome = type == 'income';
+    final isTransfer = type == 'transfer';
+    final reversed = _isReversedOriginal(row);
+    final isReversal = _isReversal(row);
+    final colour = isTransfer
+        ? AppColors.violet
+        : (isIncome ? AppColors.positive : AppColors.pinkText);
+    final rawCategory = row['category_name']?.toString().trim();
+    final category =
+        rawCategory == null || rawCategory.isEmpty ? 'Uncategorised' : rawCategory;
+    final note = row['description']?.toString().trim() ?? '';
+    final amount = ((row['amount_minor'] as num?) ?? 0).toInt();
+    final currency = row['currency_code']?.toString() ?? 'INR';
+
+    return InkWell(
+      onTap: () => _openDetails(row),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        decoration: BoxDecoration(
+          border: last
+              ? null
+              : const Border(bottom: BorderSide(color: AppColors.outline)),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 44,
+              height: 44,
+              decoration: BoxDecoration(
+                color: colour.withValues(alpha: 0.12),
+                shape: BoxShape.circle,
+              ),
+              child: Icon(categoryIcon(category), size: 21, color: colour),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    category,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontWeight: FontWeight.w600,
+                      fontSize: 15,
+                      color: reversed ? AppColors.inkSoft : AppColors.ink,
+                      decoration:
+                          reversed ? TextDecoration.lineThrough : null,
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    [
+                      if (note.isNotEmpty) note,
+                      _accountName(row['account_id']?.toString()),
+                    ].join(' · '),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                        color: AppColors.inkSoft, fontSize: 12.5),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 10),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Text(
+                  isTransfer
+                      ? _money(amount, currency)
+                      : '${isIncome ? '+' : '−'}${_money(amount, currency)}',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 15,
+                    color: reversed ? AppColors.inkSoft : colour,
+                    decoration: reversed ? TextDecoration.lineThrough : null,
+                  ),
+                ),
+                if (reversed || isReversal) ...[
+                  const SizedBox(height: 4),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 8, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: AppColors.background,
+                      borderRadius: BorderRadius.circular(99),
+                    ),
+                    child: Text(
+                      isReversal ? 'Reversal' : 'Reversed',
+                      style: const TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.inkSoft),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openDetails(Map<String, dynamic> row) async {
+    final transferId = row['transfer_account_id']?.toString();
+    final outcome = await Navigator.of(context).push<TransactionDetailsOutcome>(
+      MaterialPageRoute<TransactionDetailsOutcome>(
+        builder: (_) => TransactionDetailsScreen(
+          transaction: row,
+          accountName: _accountName(row['account_id']?.toString()),
+          transferAccountName:
+              transferId == null ? null : _accountName(transferId),
+          householdId: widget.householdId,
+          canWrite:
+              const ['owner', 'admin', 'member'].contains(widget.role),
+          isReversed: _isReversedOriginal(row),
+          isReversal: _isReversal(row),
+          onReverse: (transaction) async {
+            await _reverseTransaction(transaction);
+            return true;
+          },
+        ),
+      ),
+    );
+    if (outcome != null && mounted) await _loadTransactions(reset: true);
+  }
+
   Widget _transactionTable(List<Map<String, dynamic>> rows) {
     final sortedRows = List<Map<String, dynamic>>.from(rows);
     sortedRows.sort((a, b) {
@@ -1392,6 +1602,9 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                                           ),
                                         ),
                                       )
+                                    else if (MediaQuery.sizeOf(context).width <
+                                        700)
+                                      _transactionList(filtered)
                                     else
                                       _transactionTable(filtered),
                                     if (_hasMore) ...[
