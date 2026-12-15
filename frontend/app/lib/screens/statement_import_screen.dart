@@ -11,6 +11,7 @@ import '../services/category_service.dart';
 import '../services/spreadsheet_reader.dart';
 import '../services/statement_import_service.dart';
 import '../widgets/category_field.dart';
+import '../services/app_lock_service.dart';
 
 /// Import a bank or credit-card statement from a CSV file.
 ///
@@ -135,11 +136,12 @@ class _StatementImportScreenState extends State<StatementImportScreen> {
 
   Future<void> _pickFile() async {
     try {
-      final result = await FilePicker.platform.pickFiles(
+      final result = await AppLockService.instance.whilePicking(
+          () => FilePicker.platform.pickFiles(
         type: FileType.custom,
         allowedExtensions: const ['csv', 'txt', 'xls', 'xlsx'],
         withData: true,
-      );
+      ));
       if (result == null || result.files.isEmpty) return;
       final file = result.files.first;
       final bytes = file.bytes;

@@ -107,6 +107,11 @@ ThemeData buildAppTheme() {
       backgroundColor: Colors.white,
       surfaceTintColor: Colors.transparent,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
+      // Phones in landscape have very little height, and less again with the
+      // keyboard up. The default inset leaves a dialog with almost no room
+      // for its own content, so keep the margins small and let the content
+      // scroll inside what is left.
+      insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
     ),
     popupMenuTheme: PopupMenuThemeData(
       color: Colors.white,

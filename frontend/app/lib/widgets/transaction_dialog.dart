@@ -109,9 +109,9 @@ class _TransactionDialogState extends State<TransactionDialog> {
     final source = _source;
     final transfer = _type == 'transfer';
     return AlertDialog(
+      scrollable: true,
       title: const Text('Add transaction'),
-      content: SingleChildScrollView(
-          child: SizedBox(
+      content: SizedBox(
               width: 440,
               child: Column(mainAxisSize: MainAxisSize.min, children: [
                 if (widget.prefill != null) ...[
@@ -243,7 +243,7 @@ class _TransactionDialogState extends State<TransactionDialog> {
                       style:
                           TextStyle(color: Theme.of(context).colorScheme.error)),
                 ],
-              ]))),
+              ])),
       actions: [
         TextButton(
             onPressed: () => Navigator.pop(context),

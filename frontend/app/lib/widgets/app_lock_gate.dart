@@ -24,6 +24,11 @@ class _AppLockGateState extends State<AppLockGate>
   bool _locked = false;
   DateTime? _leftAt;
 
+  /// Until the first unlock, settings arriving late must still lock the app:
+  /// reload() reads them after this widget is built, so a cold start could
+  /// otherwise slip through without asking.
+  bool _unlockedOnce = false;
+
   @override
   void initState() {
     super.initState();
@@ -46,6 +51,12 @@ class _AppLockGateState extends State<AppLockGate>
     // lock you out of the screen you are on.
     if (_service.settings.value == null && _locked) {
       setState(() => _locked = false);
+      return;
+    }
+    // Settings read after start-up: lock now, since this is still the cold
+    // start the person has not unlocked yet.
+    if (_service.settings.value != null && !_locked && !_unlockedOnce) {
+      setState(() => _locked = true);
     }
   }
 
@@ -55,8 +66,15 @@ class _AppLockGateState extends State<AppLockGate>
     if (settings == null) return;
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden) {
+      // The camera, the gallery and the file picker all pause us. Coming back
+      // from one of those is not leaving the app.
+      if (_service.inOwnPicker) return;
       _leftAt ??= DateTime.now();
     } else if (state == AppLifecycleState.resumed) {
+      if (_service.inOwnPicker) {
+        _leftAt = null;
+        return;
+      }
       final lock = shouldLock(
         leftAt: _leftAt,
         now: DateTime.now(),
@@ -77,7 +95,10 @@ class _AppLockGateState extends State<AppLockGate>
           Positioned.fill(
             child: LockScreen(
               settings: settings,
-              onUnlocked: () => setState(() => _locked = false),
+              onUnlocked: () => setState(() {
+                _locked = false;
+                _unlockedOnce = true;
+              }),
             ),
           ),
       ],

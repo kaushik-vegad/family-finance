@@ -5,6 +5,7 @@ import 'package:image_picker/image_picker.dart';
 
 import '../models/bill_parser.dart';
 import 'bill_text_reader.dart';
+import 'app_lock_service.dart';
 
 /// How a new transaction is started.
 enum AddTransactionChoice { manual, takePhoto, choosePhoto, uploadPdf }
@@ -45,19 +46,23 @@ class BillPicker {
         return null;
       case AddTransactionChoice.takePhoto:
       case AddTransactionChoice.choosePhoto:
-        final file = await _picker.pickImage(
-          source: choice == AddTransactionChoice.takePhoto
-              ? ImageSource.camera
-              : ImageSource.gallery,
-          maxWidth: 2600,
-          imageQuality: 92,
+        final file = await AppLockService.instance.whilePicking(
+          () => _picker.pickImage(
+            source: choice == AddTransactionChoice.takePhoto
+                ? ImageSource.camera
+                : ImageSource.gallery,
+            maxWidth: 2600,
+            imageQuality: 92,
+          ),
         );
         return file == null ? null : BillFile.photo(file.path);
       case AddTransactionChoice.uploadPdf:
-        final result = await FilePicker.platform.pickFiles(
-          type: FileType.custom,
-          allowedExtensions: const ['pdf'],
-          withData: true,
+        final result = await AppLockService.instance.whilePicking(
+          () => FilePicker.platform.pickFiles(
+            type: FileType.custom,
+            allowedExtensions: const ['pdf'],
+            withData: true,
+          ),
         );
         if (result == null || result.files.isEmpty) return null;
         final bytes = result.files.first.bytes;
