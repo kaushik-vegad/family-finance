@@ -1,5 +1,6 @@
 import '../models/money_format.dart';
 import 'package:material_ui/material_ui.dart';
+import '../theme/app_theme.dart';
 
 class AccountInput {
   const AccountInput({
@@ -277,12 +278,7 @@ class _AccountDialogState extends State<AccountDialog> {
                 ),
                 if (_validationError != null) ...[
                   const SizedBox(height: 12),
-                  Text(
-                    _validationError!,
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.error,
-                    ),
-                  ),
+                  DialogErrorText(_validationError!),
                 ],
               ],
             ),
@@ -452,9 +448,7 @@ class _EditAccountDialogState extends State<EditAccountDialog> {
               ),
               if (_error != null) ...[
                 const SizedBox(height: 12),
-                Text(_error!,
-                    style:
-                        TextStyle(color: Theme.of(context).colorScheme.error)),
+                DialogErrorText(_error!),
               ],
             ],
           ),
@@ -598,12 +592,7 @@ class _CreditCardSettingsDialogState extends State<CreditCardSettingsDialog> {
                 ),
                 if (_error != null) ...[
                   const SizedBox(height: 12),
-                  Text(
-                    _error!,
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.error,
-                    ),
-                  ),
+                  DialogErrorText(_error!),
                 ],
               ],
             ),
