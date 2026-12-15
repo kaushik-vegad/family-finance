@@ -109,11 +109,11 @@ class _AccountDialogState extends State<AccountDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
+        scrollable: true,
         title: const Text('Add account'),
         content: SizedBox(
           width: 440,
-          child: SingleChildScrollView(
-            child: Column(
+          child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
                 TextField(
@@ -286,7 +286,6 @@ class _AccountDialogState extends State<AccountDialog> {
                 ],
               ],
             ),
-          ),
         ),
         actions: [
           TextButton(
@@ -397,11 +396,11 @@ class _EditAccountDialogState extends State<EditAccountDialog> {
     final currency = account['currency_code']?.toString() ?? '';
     final type = account['account_type']?.toString() ?? 'other';
     return AlertDialog(
+      scrollable: true,
       title: const Text('Edit account'),
       content: SizedBox(
         width: 440,
-        child: SingleChildScrollView(
-          child: Column(
+        child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               TextField(
@@ -459,7 +458,6 @@ class _EditAccountDialogState extends State<EditAccountDialog> {
               ],
             ],
           ),
-        ),
       ),
       actions: [
         TextButton(
@@ -549,11 +547,11 @@ class _CreditCardSettingsDialogState extends State<CreditCardSettingsDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
+        scrollable: true,
         title: const Text('Credit-card settings'),
         content: SizedBox(
           width: 440,
-          child: SingleChildScrollView(
-            child: Column(
+          child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
                 TextField(
@@ -609,7 +607,6 @@ class _CreditCardSettingsDialogState extends State<CreditCardSettingsDialog> {
                 ],
               ],
             ),
-          ),
         ),
         actions: [
           TextButton(

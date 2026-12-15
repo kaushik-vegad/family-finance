@@ -14,6 +14,26 @@ class AppLockService {
   /// The current settings; null when the lock is off.
   final ValueNotifier<AppLockSettings?> settings = ValueNotifier(null);
 
+  /// True while the app itself has opened the camera, the gallery or a file
+  /// picker. Android pauses us for those, which otherwise looks exactly like
+  /// the person leaving the app, and they would come back to a PIN prompt.
+  bool _inOwnPicker = false;
+  bool get inOwnPicker => _inOwnPicker;
+
+  /// Runs [action] without the lock treating it as leaving the app.
+  Future<T> whilePicking<T>(Future<T> Function() action) async {
+    _inOwnPicker = true;
+    try {
+      return await action();
+    } finally {
+      // The resume event arrives just after the picker closes, so hold the
+      // flag a moment longer.
+      Future<void>.delayed(const Duration(seconds: 2), () {
+        _inOwnPicker = false;
+      });
+    }
+  }
+
   SupabaseClient get _client => Supabase.instance.client;
 
   /// Reads the settings from the signed-in account.
