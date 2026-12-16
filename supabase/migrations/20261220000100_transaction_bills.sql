@@ -64,10 +64,15 @@ alter table public.transaction_bill_items enable row level security;
 
 -- Who may see or write a bill: whoever may see the account it is on. The
 -- account already carries the personal-or-shared rule.
+--
+-- Each policy is dropped first, so this file can be run again safely if an
+-- earlier run stopped partway.
+drop policy if exists "transaction_bills_select" on public.transaction_bills;
 create policy "transaction_bills_select" on public.transaction_bills
 for select to authenticated
 using (private.can_access_account(account_id, household_id));
 
+drop policy if exists "transaction_bills_insert" on public.transaction_bills;
 create policy "transaction_bills_insert" on public.transaction_bills
 for insert to authenticated
 with check (
@@ -76,6 +81,7 @@ with check (
   and created_by = auth.uid()
 );
 
+drop policy if exists "transaction_bills_delete" on public.transaction_bills;
 create policy "transaction_bills_delete" on public.transaction_bills
 for delete to authenticated
 using (
@@ -83,10 +89,12 @@ using (
   and private.can_access_account(account_id, household_id)
 );
 
+drop policy if exists "transaction_bill_items_select" on public.transaction_bill_items;
 create policy "transaction_bill_items_select" on public.transaction_bill_items
 for select to authenticated
 using (private.can_access_account(account_id, household_id));
 
+drop policy if exists "transaction_bill_items_insert" on public.transaction_bill_items;
 create policy "transaction_bill_items_insert" on public.transaction_bill_items
 for insert to authenticated
 with check (
@@ -96,6 +104,7 @@ with check (
 
 -- Only the category and the wording can be changed afterwards; the amounts
 -- stay as the bill printed them.
+drop policy if exists "transaction_bill_items_update" on public.transaction_bill_items;
 create policy "transaction_bill_items_update" on public.transaction_bill_items
 for update to authenticated
 using (
@@ -107,6 +116,7 @@ with check (
   and private.can_access_account(account_id, household_id)
 );
 
+drop policy if exists "transaction_bill_items_delete" on public.transaction_bill_items;
 create policy "transaction_bill_items_delete" on public.transaction_bill_items
 for delete to authenticated
 using (
