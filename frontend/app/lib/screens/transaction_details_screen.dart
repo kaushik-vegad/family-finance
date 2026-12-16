@@ -461,15 +461,21 @@ class _RepeatSheetState extends State<_RepeatSheet> {
             style: TextStyle(color: AppColors.inkSoft, fontSize: 13),
           ),
           const SizedBox(height: 16),
-          for (final option in _options)
-            RadioListTile<String>(
-              value: option.$1,
-              groupValue: _frequency,
-              onChanged: (value) =>
-                  setState(() => _frequency = value ?? 'monthly'),
-              title: Text(option.$2),
-              contentPadding: EdgeInsets.zero,
+          RadioGroup<String>(
+            groupValue: _frequency,
+            onChanged: (value) =>
+                setState(() => _frequency = value ?? 'monthly'),
+            child: Column(
+              children: [
+                for (final option in _options)
+                  RadioListTile<String>(
+                    value: option.$1,
+                    title: Text(option.$2),
+                    contentPadding: EdgeInsets.zero,
+                  ),
+              ],
             ),
+          ),
           const Divider(color: AppColors.outline),
           SwitchListTile(
             value: _autoPost,
