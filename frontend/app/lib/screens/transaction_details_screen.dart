@@ -1,14 +1,17 @@
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../models/finance_category.dart';
 import '../models/money_format.dart';
+import '../services/bill_service.dart';
+import '../services/category_service.dart';
 import '../services/recurring_transaction_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/category_field.dart';
 
 /// What the details screen sends back, so the screen underneath knows whether
 /// anything changed.
-enum TransactionDetailsOutcome { none, reversed, madeRecurring }
+enum TransactionDetailsOutcome { none, reversed, madeRecurring, split }
 
 /// Everything known about one transaction, on a full screen: the amount up
 /// top, then where it came from, when it happened, and what you can do with
@@ -48,10 +51,37 @@ class TransactionDetailsScreen extends StatefulWidget {
 
 class _TransactionDetailsScreenState extends State<TransactionDetailsScreen> {
   final RecurringTransactionService _recurring = RecurringTransactionService();
+  final BillService _bills = BillService();
   bool _busy = false;
+  SavedBill? _bill;
+  List<FinanceCategory> _categories = const [];
   TransactionDetailsOutcome _outcome = TransactionDetailsOutcome.none;
 
   Map<String, dynamic> get _row => widget.transaction;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadBill();
+  }
+
+  Future<void> _loadBill() async {
+    final id = _row['id']?.toString();
+    if (id == null) return;
+    final bill = await _bills.loadForTransaction(id);
+    if (!mounted || bill == null) return;
+    setState(() => _bill = bill);
+    // Only needed once there is a bill to put categories on.
+    final householdId = _row['household_id']?.toString();
+    if (householdId == null) return;
+    try {
+      final categories =
+          await CategoryService().loadOrSeed(householdId, canWrite: false);
+      if (mounted) setState(() => _categories = categories);
+    } catch (_) {
+      // The picker falls back to free text.
+    }
+  }
 
   String get _type => _row['transaction_type']?.toString() ?? 'expense';
   bool get _isIncome => _type == 'income';
@@ -236,7 +266,26 @@ class _TransactionDetailsScreenState extends State<TransactionDetailsScreen> {
                   ),
                 ),
               ],
+              if (_bill != null && _bill!.hasDetail) ...[
+                const SizedBox(height: 18),
+                _billCard(_bill!),
+              ],
+              if (_bill != null && _bill!.items.isNotEmpty) ...[
+                const SizedBox(height: 14),
+                _itemsCard(_bill!),
+              ],
               const SizedBox(height: 18),
+              if (_canSplit())
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: _action(
+                    icon: Icons.call_split_rounded,
+                    title: 'Split by category',
+                    subtitle:
+                        'Replace this with one entry per category on the bill',
+                    onTap: _busy ? null : _split,
+                  ),
+                ),
               if (canRepeat)
                 _action(
                   icon: Icons.repeat_rounded,
@@ -272,6 +321,392 @@ class _TransactionDetailsScreenState extends State<TransactionDetailsScreen> {
         ),
       ),
     );
+  }
+
+  // -------------------------------------------------------------------------
+  // The bill behind the transaction
+  // -------------------------------------------------------------------------
+
+  Widget _billCard(SavedBill bill) {
+    final money = moneyFormat(_currency);
+    final facts = <List<String>>[
+      if ((bill.sellerName ?? '').trim().isNotEmpty)
+        ['Billed by', bill.sellerName!.trim()],
+      if ((bill.invoiceNumber ?? '').trim().isNotEmpty)
+        ['Invoice no.', bill.invoiceNumber!.trim()],
+      if (bill.invoiceDate != null)
+        ['Bill date', DateFormat('d MMM yyyy').format(bill.invoiceDate!)],
+      if ((bill.gstin ?? '').trim().isNotEmpty) ['GSTIN', bill.gstin!.trim()],
+      if (bill.taxMinor != null && bill.taxMinor! > 0)
+        ['GST paid', money.format(bill.taxMinor! / 100)],
+    ];
+
+    return SoftCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 34,
+                height: 34,
+                decoration: BoxDecoration(
+                  color: AppColors.sky.withValues(alpha: 0.5),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Icon(
+                  bill.source == 'photo'
+                      ? Icons.photo_camera_outlined
+                      : Icons.receipt_long_outlined,
+                  size: 18,
+                  color: AppColors.skyText,
+                ),
+              ),
+              const SizedBox(width: 10),
+              const Expanded(child: CardTitle('From the bill')),
+            ],
+          ),
+          if (facts.isNotEmpty) const SizedBox(height: 12),
+          for (final fact in facts)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SizedBox(
+                    width: 96,
+                    child: Text(
+                      fact[0],
+                      style: const TextStyle(
+                          color: AppColors.inkSoft, fontSize: 12.5),
+                    ),
+                  ),
+                  Expanded(
+                    child: Text(
+                      fact[1],
+                      style: const TextStyle(
+                        color: AppColors.ink,
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          if ((bill.rawText ?? '').trim().isNotEmpty)
+            Theme(
+              data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+              child: ExpansionTile(
+                tilePadding: EdgeInsets.zero,
+                childrenPadding: EdgeInsets.zero,
+                title: const Text(
+                  'What the bill said',
+                  style: TextStyle(
+                      color: AppColors.violet,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600),
+                ),
+                children: [
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: AppColors.background,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: AppColors.outline),
+                    ),
+                    child: SelectableText(
+                      bill.rawText!.trim(),
+                      style: const TextStyle(
+                        color: AppColors.inkSoft,
+                        fontSize: 11.5,
+                        height: 1.45,
+                        fontFamily: 'monospace',
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _itemsCard(SavedBill bill) {
+    final money = moneyFormat(_currency);
+    final difference = _amountMinor - bill.itemsTotalMinor;
+
+    return SoftCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          CardTitle('What was bought (${bill.items.length})'),
+          const SizedBox(height: 4),
+          Text(
+            widget.canWrite
+                ? 'Tap a line to rename it or put it under its own category.'
+                : 'Read from the bill.',
+            style: const TextStyle(color: AppColors.inkSoft, fontSize: 12),
+          ),
+          const SizedBox(height: 10),
+          for (final item in bill.items)
+            InkWell(
+              onTap: widget.canWrite && !widget.isReversed
+                  ? () => _editItem(bill, item)
+                  : null,
+              borderRadius: BorderRadius.circular(12),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 9),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            item.description,
+                            style: const TextStyle(
+                                color: AppColors.ink, fontSize: 13.5),
+                          ),
+                          if ((item.categoryName ?? '').isNotEmpty)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 3),
+                              child: Text(
+                                item.categoryName!,
+                                style: const TextStyle(
+                                  color: AppColors.violet,
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Text(
+                      money.format(item.amountMinor / 100),
+                      style: const TextStyle(
+                        color: AppColors.ink,
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          const Divider(height: 22, color: AppColors.outline),
+          Row(
+            children: [
+              const Expanded(
+                child: Text('Lines add up to',
+                    style:
+                        TextStyle(color: AppColors.inkSoft, fontSize: 12.5)),
+              ),
+              Text(
+                money.format(bill.itemsTotalMinor / 100),
+                style: const TextStyle(
+                    color: AppColors.ink,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700),
+              ),
+            ],
+          ),
+          if (difference != 0)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                difference > 0
+                    ? '${money.format(difference / 100)} more was charged than the lines cover — delivery, handling or rounding.'
+                    : 'The lines come to ${money.format(-difference / 100)} more than was charged.',
+                style:
+                    const TextStyle(color: AppColors.inkSoft, fontSize: 11.5),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  /// Renaming a line, giving it its own category, or dropping it when the
+  /// reader picked up something that was not a product.
+  Future<void> _editItem(SavedBill bill, SavedBillItem item) async {
+    final name = TextEditingController(text: item.description);
+    final category = TextEditingController(text: item.categoryName ?? '');
+    final householdId = _row['household_id']?.toString() ?? '';
+
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (sheetContext) => Padding(
+        padding: EdgeInsets.only(
+          bottom: MediaQuery.of(sheetContext).viewInsets.bottom,
+        ),
+        child: Container(
+          decoration: const BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+          ),
+          padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: AppColors.outline,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              const CardTitle('This line'),
+              const SizedBox(height: 12),
+              TextField(
+                controller: name,
+                decoration: const InputDecoration(labelText: 'What it was'),
+              ),
+              const SizedBox(height: 12),
+              CategoryField(
+                controller: category,
+                householdId: householdId,
+                categories: _categories,
+                kind: _isIncome ? 'income' : 'expense',
+                canCreate: false,
+                label: 'Its own category',
+                hint: 'Leave empty to follow the transaction',
+              ),
+              const SizedBox(height: 18),
+              Row(
+                children: [
+                  TextButton.icon(
+                    onPressed: () => Navigator.pop(sheetContext, 'delete'),
+                    icon: const Icon(Icons.delete_outline,
+                        size: 18, color: AppColors.negative),
+                    label: const Text('Remove line',
+                        style: TextStyle(color: AppColors.negative)),
+                  ),
+                  const Spacer(),
+                  TextButton(
+                    onPressed: () => Navigator.pop(sheetContext),
+                    child: const Text('Cancel'),
+                  ),
+                  const SizedBox(width: 6),
+                  GradientButton(
+                    label: 'Save',
+                    onPressed: () => Navigator.pop(sheetContext, 'save'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    final newName = name.text.trim();
+    final newCategory = category.text.trim();
+    name.dispose();
+    category.dispose();
+    if (action == null) return;
+
+    try {
+      if (action == 'delete') {
+        await _bills.deleteItem(item.id);
+      } else {
+        if (newName.isNotEmpty && newName != item.description) {
+          await _bills.renameItem(item.id, newName);
+        }
+        if (newCategory != (item.categoryName ?? '')) {
+          await _bills.setItemCategory(
+              item.id, newCategory.isEmpty ? null : newCategory);
+        }
+      }
+      await _reloadBill();
+    } catch (error) {
+      _show('Could not update that line: $error');
+    }
+  }
+
+  Future<void> _reloadBill() async {
+    final id = _row['id']?.toString();
+    if (id == null) return;
+    final bill = await _bills.loadForTransaction(id);
+    if (mounted) setState(() => _bill = bill);
+  }
+
+  /// Splitting only makes sense once at least one line sits under a category
+  /// of its own.
+  bool _canSplit() {
+    final bill = _bill;
+    if (bill == null || bill.items.isEmpty) return false;
+    if (!widget.canWrite || widget.isReversed || widget.isReversal) {
+      return false;
+    }
+    if (_isTransfer) return false;
+    final own = bill.items
+        .where((item) => (item.categoryName ?? '').trim().isNotEmpty)
+        .map((item) => item.categoryName!.trim())
+        .toSet();
+    if (own.isEmpty) return false;
+    // Two groups at least: either two different categories of their own, or
+    // one plus the lines still following the transaction.
+    final rest = bill.items
+        .any((item) => (item.categoryName ?? '').trim().isEmpty);
+    return own.length > 1 || rest;
+  }
+
+  Future<void> _split() async {
+    final bill = _bill;
+    if (bill == null) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Split this bill?'),
+        content: const Text(
+          'This entry will be reversed and replaced by one entry per '
+          'category, on the same date and account. Both the reversal and the '
+          'new entries stay in your history.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Not now'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Split it'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    setState(() => _busy = true);
+    try {
+      final written =
+          await _bills.splitByCategory(transaction: _row, bill: bill);
+      if (!mounted) return;
+      if (written == 0) {
+        setState(() => _busy = false);
+        _show('Nothing to split: every line is under the same category.');
+        return;
+      }
+      _outcome = TransactionDetailsOutcome.split;
+      Navigator.of(context).pop(_outcome);
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _busy = false);
+      _show('Could not split the bill: $error');
+    }
   }
 
   String _kindLabel() {

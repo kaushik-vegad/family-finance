@@ -14,6 +14,7 @@ import 'net_worth_screen.dart';
 import 'reminders_screen.dart';
 import '../models/cash_forecast.dart' show forecastDate;
 import '../models/reminders.dart';
+import '../services/bill_service.dart';
 import '../services/reminder_service.dart';
 import 'statement_import_screen.dart';
 import '../models/bill_category.dart';
@@ -66,6 +67,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
   List<Map<String, dynamic>> _monthlyTransactions = [];
   final Set<String> _reversedTransactionIds = <String>{};
   final Map<String, int> _marketValues = <String, int>{};
+
+  /// What was read from the bill being added, kept until the transaction it
+  /// belongs to exists.
+  ParsedBill? _pendingBill;
+  String? _pendingBillSource;
   bool _loading = true;
   String? _error;
   final TextEditingController _accountSearchController =
@@ -623,6 +629,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     if (!mounted) return;
 
     TransactionPrefill? prefill;
+    _pendingBill = null;
     if (choice != AddTransactionChoice.manual) {
       prefill = await _readBill(picker, choice, householdId, categories);
       if (prefill == null || !mounted) return;
@@ -642,7 +649,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       return;
     }
     try {
-      await _client.from('transactions').insert({
+      final row = <String, dynamic>{
         'household_id': _household!['id'],
         'transaction_type': result.type,
         'account_id': result.accountId,
@@ -653,7 +660,27 @@ class _DashboardScreenState extends State<DashboardScreen> {
         'description': result.description.isEmpty ? null : result.description,
         'transaction_date': DateFormat('yyyy-MM-dd').format(result.date),
         'created_by': _client.auth.currentUser!.id,
-      });
+      };
+      final bill = _pendingBill;
+      if (bill == null) {
+        await _client.from('transactions').insert(row);
+      } else {
+        // Keep the bill itself with the transaction: the shop, the invoice
+        // number, the tax and what was bought.
+        final saved = await _client
+            .from('transactions')
+            .insert(row)
+            .select('id')
+            .single();
+        _pendingBill = null;
+        await BillService().saveForTransaction(
+          transactionId: saved['id'].toString(),
+          householdId: householdId,
+          accountId: result.accountId,
+          bill: bill,
+          source: _pendingBillSource ?? 'pdf',
+        );
+      }
       await _refresh();
     } on PostgrestException catch (error) {
       _show(error.message);
@@ -701,6 +728,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
       problem = 'Could not read the bill: $error';
     }
     if (mounted) Navigator.of(context, rootNavigator: true).pop();
+    _pendingBill = bill;
+    _pendingBillSource =
+        choice == AddTransactionChoice.photo ? 'photo' : 'pdf';
     if (bill == null) {
       _show(problem ?? 'Could not read the bill.');
       return null;
@@ -723,6 +753,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
         if (bill.totalMinor != null && bill.totalIsGuess)
           'The bill has no "total" label, so the biggest amount was used.',
         if (billDate == null) 'No date was found, so today is used.',
+        if (bill.items.isNotEmpty)
+          '${bill.items.length} items were read and will be kept with it.',
       ].join(' '),
     );
   }
