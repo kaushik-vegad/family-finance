@@ -128,11 +128,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
     if (user == null) return;
 
     try {
-      final profile = await _client
-          .from('profiles')
-          .select('display_name')
-          .eq('id', user.id)
-          .maybeSingle();
+      final profile = await timed(
+          'profile name',
+          () => _client
+              .from('profiles')
+              .select('display_name')
+              .eq('id', user.id)
+              .maybeSingle());
 
       if (!mounted) return;
 
@@ -181,7 +183,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
     if (personalId != null) ids.add(personalId);
     var posted = 0;
     for (final id in ids) {
-      posted += await _recurringService.postDue(id);
+      posted += await timed(
+          'recurring: post what is due', () => _recurringService.postDue(id));
     }
     if (posted > 0 && mounted) {
       _show('Posted $posted recurring '
@@ -260,6 +263,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
           row['account_id'].toString(): Map<String, dynamic>.from(row),
       };
 
+      mark('dashboard: data in hand');
       final reversedIds = reversalRows
           .map((row) => row['reversal_of_id']?.toString())
           .whereType<String>()
@@ -312,7 +316,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
       return;
     }
     try {
-      final values = await InvestmentService().latestValues(householdId);
+      final values = await timed('investment values (several queries)',
+          () => InvestmentService().latestValues(householdId));
       if (!mounted || values.isEmpty) return;
       setState(() {
         _marketValues
@@ -337,7 +342,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   Future<void> _loadReminderBadge(String householdId) async {
     try {
-      final data = await ReminderService().load(householdId, _accounts);
+      final data = await timed('reminders (several queries)',
+          () => ReminderService().load(householdId, _accounts));
       final count = urgentCount(buildReminders(
         today: forecastDate(DateTime.now()),
         windowDays: 7,

@@ -5,6 +5,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../models/app_lock.dart';
 import '../services/app_lock_service.dart';
+import '../services/perf_log.dart';
 
 /// Covers the app with a PIN screen when the app lock is on: when the app is
 /// opened, and when you come back after the chosen time away. The app
@@ -33,6 +34,7 @@ class _AppLockGateState extends State<AppLockGate>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    mark('lock: reading the PIN setting');
     _service.reload();
     _locked = _service.settings.value != null;
     _service.settings.addListener(_onSettings);

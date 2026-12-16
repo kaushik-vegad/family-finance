@@ -25,3 +25,13 @@ Future<T> timed<T>(String name, Future<T> Function() run) async {
         '${failed ? ' (failed)' : ''}');
   }
 }
+
+/// Runs from the moment the app starts, so a step can report when it
+/// happened rather than only how long it took.
+final Stopwatch sinceStart = Stopwatch()..start();
+
+/// Notes that something happened, and how far into the launch it was.
+void mark(String name) {
+  if (!perfLogging) return;
+  debugPrint('[perf] $name — ${sinceStart.elapsedMilliseconds} ms since start');
+}
