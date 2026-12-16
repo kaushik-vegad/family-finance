@@ -49,6 +49,12 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
   String? _error;
 
   String _search = '';
+
+  /// The search box lives behind the magnifier in the bar, and the filters
+  /// stay folded away until they are wanted: both took up the whole screen
+  /// before you reached a single transaction.
+  bool _searchOpen = false;
+  bool _filtersOpen = false;
   String _typeFilter = 'all';
   String _accountFilter = 'all';
   String _categoryFilter = 'all';
@@ -293,7 +299,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
         );
   }
 
-  List<Widget> _summaryCards() {
+  List<Widget> _summaryCards({double width = 220}) {
     final currencies =
         _currencyFilter == 'all' ? _currencies : <String>[_currencyFilter];
     final visibleCurrencies = currencies.isEmpty ? <String>['INR'] : currencies;
@@ -304,66 +310,60 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
       final expenses = _totalFor('expense', currency);
       final netCashFlow = income - expenses;
       cards.addAll([
+        _summaryCard('Money in', currency, income, AppColors.positive,
+            Icons.trending_up, width),
+        _summaryCard('Money out', currency, expenses, AppColors.pinkText,
+            Icons.trending_down, width),
         _summaryCard(
-          'Income',
-          currency,
-          income,
-          AppColors.positive,
-          Icons.trending_up,
-        ),
-        _summaryCard(
-          'Expenses',
-          currency,
-          expenses,
-          AppColors.pinkText,
-          Icons.trending_down,
-        ),
-        _summaryCard(
-          'Net cash flow',
-          currency,
-          netCashFlow,
-          netCashFlow >= 0 ? AppColors.violet : AppColors.pinkText,
-          Icons.show_chart,
-        ),
+            'Net',
+            currency,
+            netCashFlow,
+            netCashFlow >= 0 ? AppColors.violet : AppColors.pinkText,
+            Icons.show_chart,
+            width),
       ]);
     }
-    cards.add(_countSummaryCard(_filteredTransactions.length));
+    cards.add(_countSummaryCard(_filteredTransactions.length, width));
     return cards;
   }
 
-  Widget _countSummaryCard(int count) {
+  Widget _countSummaryCard(int count, double width) {
     return SizedBox(
-      width: 220,
-      child: Card(
-        child: Padding(
-          padding: const EdgeInsets.all(14),
-          child: Row(
-            children: [
-              const CircleAvatar(
-                backgroundColor: Color(0x1A246BFD),
-                foregroundColor: AppColors.violet,
-                child: Icon(Icons.receipt_long_outlined),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Transactions shown',
-                      style:
-                          TextStyle(color: AppColors.inkSoft, fontSize: 12),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      count.toString(),
-                      style: const TextStyle(fontWeight: FontWeight.w800),
-                    ),
-                  ],
+      width: width,
+      child: SoftCard(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  width: 30,
+                  height: 30,
+                  decoration: BoxDecoration(
+                    color: AppColors.violet.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: const Icon(Icons.receipt_long_outlined,
+                      size: 17, color: AppColors.violet),
                 ),
-              ),
-            ],
-          ),
+                const SizedBox(width: 8),
+                const Expanded(
+                  child: Text('Shown',
+                      style:
+                          TextStyle(color: AppColors.inkSoft, fontSize: 12)),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              count.toString(),
+              style: const TextStyle(
+                  fontWeight: FontWeight.w800,
+                  fontSize: 17,
+                  color: AppColors.ink),
+            ),
+          ],
         ),
       ),
     );
@@ -375,37 +375,43 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
     int amount,
     Color color,
     IconData icon,
+    double width,
   ) {
     return SizedBox(
-      width: 220,
-      child: Card(
-        child: Padding(
-          padding: const EdgeInsets.all(14),
-          child: Row(
-            children: [
-              CircleAvatar(
-                backgroundColor: color.withValues(alpha: 0.12),
-                foregroundColor: color,
-                child: Icon(icon),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('$label · ${currencyLabel(currency)}',
-                        style: TextStyle(
-                            color: AppColors.inkSoft, fontSize: 12)),
-                    const SizedBox(height: 4),
-                    Text(_money(amount, currency),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontWeight: FontWeight.w800)),
-                  ],
+      width: width,
+      child: SoftCard(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  width: 30,
+                  height: 30,
+                  decoration: BoxDecoration(
+                    color: color.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Icon(icon, size: 17, color: color),
                 ),
-              ),
-            ],
-          ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          color: AppColors.inkSoft, fontSize: 12)),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(_money(amount, currency),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                    fontWeight: FontWeight.w800, fontSize: 17, color: color)),
+          ],
         ),
       ),
     );
@@ -1223,15 +1229,19 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
             onPressed: _loading ? null : () => _loadTransactions(reset: true),
             icon: const Icon(Icons.refresh),
           ),
-          if (!isViewer)
-            IconButton(
-              tooltip: 'Add transaction',
-              onPressed: () async {
-                await widget.onAddTransaction();
-                if (mounted) await _loadTransactions(reset: true);
-              },
-              icon: const Icon(Icons.add_circle_outline),
-            ),
+          IconButton(
+            tooltip: _searchOpen ? 'Close search' : 'Search transactions',
+            onPressed: () {
+              setState(() {
+                _searchOpen = !_searchOpen;
+                if (!_searchOpen) {
+                  _searchController.clear();
+                  _search = '';
+                }
+              });
+            },
+            icon: Icon(_searchOpen ? Icons.search_off : Icons.search),
+          ),
           IconButton(
             tooltip: 'Export loaded filtered rows as CSV',
             onPressed: _exporting || filtered.isEmpty ? null : _exportCsv,
@@ -1308,38 +1318,85 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                                     const ScreenTitle(
                                       title: 'Transactions',
                                       subtitle:
-                                          'Review, filter and export your household financial activity.',
+                                          'Everything in and out, newest first.',
                                     ),
-                                    const SizedBox(height: 20),
-                                    Wrap(
-                                      spacing: 12,
-                                      runSpacing: 12,
-                                      children: _summaryCards(),
+                                    const SizedBox(height: 16),
+                                    LayoutBuilder(
+                                      builder: (context, box) {
+                                        // Two to a row on a phone, as many as
+                                        // fit on a wider screen.
+                                        final columns =
+                                            box.maxWidth < 560 ? 2 : 4;
+                                        final tile = (box.maxWidth -
+                                                12 * (columns - 1)) /
+                                            columns;
+                                        return Wrap(
+                                          spacing: 12,
+                                          runSpacing: 12,
+                                          children:
+                                              _summaryCards(width: tile),
+                                        );
+                                      },
                                     ),
-                                    const SizedBox(height: 24),
+                                    if (_searchOpen) ...[
+                                      const SizedBox(height: 16),
+                                      TextField(
+                                        controller: _searchController,
+                                        autofocus: true,
+                                        onChanged: (value) =>
+                                            setState(() => _search = value),
+                                        decoration: InputDecoration(
+                                          hintText:
+                                              'Search description, category or account',
+                                          prefixIcon: const Icon(Icons.search),
+                                          suffixIcon: _search.isEmpty
+                                              ? null
+                                              : IconButton(
+                                                  tooltip: 'Clear search',
+                                                  onPressed: () {
+                                                    _searchController.clear();
+                                                    setState(
+                                                        () => _search = '');
+                                                  },
+                                                  icon:
+                                                      const Icon(Icons.close),
+                                                ),
+                                        ),
+                                      ),
+                                    ],
+                                    const SizedBox(height: 16),
                                     Row(
                                       children: [
                                         Expanded(
-                                          child: Text(
-                                            'Filters',
-                                            style: Theme.of(context)
-                                                .textTheme
-                                                .titleMedium
-                                                ?.copyWith(
-                                                    fontWeight:
-                                                        FontWeight.w700),
+                                          child: TextButton.icon(
+                                            style: TextButton.styleFrom(
+                                              alignment:
+                                                  Alignment.centerLeft,
+                                              padding: EdgeInsets.zero,
+                                            ),
+                                            onPressed: () => setState(() =>
+                                                _filtersOpen = !_filtersOpen),
+                                            icon: Icon(
+                                                _filtersOpen
+                                                    ? Icons.expand_less
+                                                    : Icons.tune_rounded,
+                                                size: 18),
+                                            label: Text(_filtersOpen
+                                                ? 'Hide filters'
+                                                : 'Filters'),
                                           ),
                                         ),
-                                        TextButton.icon(
-                                          onPressed: _clearFilters,
-                                          icon: const Icon(Icons.filter_alt_off,
-                                              size: 18),
-                                          label:
-                                              const Text('Reset all filters'),
-                                        ),
+                                        if (_filtersOpen)
+                                          TextButton.icon(
+                                            onPressed: _clearFilters,
+                                            icon: const Icon(
+                                                Icons.filter_alt_off,
+                                                size: 18),
+                                            label: const Text('Reset'),
+                                          ),
                                       ],
                                     ),
-                                    Card(
+                                    if (_filtersOpen) Card(
                                       child: Padding(
                                         padding: const EdgeInsets.all(18),
                                         child: Wrap(
@@ -1508,36 +1565,6 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                                               onChanged: (value) => setState(
                                                   () => _statusFilter =
                                                       value ?? 'all'),
-                                            ),
-                                            SizedBox(
-                                              width: 320,
-                                              child: TextField(
-                                                controller: _searchController,
-                                                onChanged: (value) => setState(
-                                                    () => _search = value),
-                                                decoration: InputDecoration(
-                                                  labelText:
-                                                      'Search transactions',
-                                                  hintText:
-                                                      'Description, category or account',
-                                                  prefixIcon:
-                                                      const Icon(Icons.search),
-                                                  suffixIcon: _search.isEmpty
-                                                      ? null
-                                                      : IconButton(
-                                                          tooltip:
-                                                              'Clear search',
-                                                          onPressed: () {
-                                                            _searchController
-                                                                .clear();
-                                                            setState(() =>
-                                                                _search = '');
-                                                          },
-                                                          icon: const Icon(
-                                                              Icons.close),
-                                                        ),
-                                                ),
-                                              ),
                                             ),
                                           ],
                                         ),
