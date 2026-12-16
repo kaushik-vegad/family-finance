@@ -7,6 +7,7 @@ import 'screens/login_screen.dart';
 import 'screens/setup_screen.dart';
 import 'theme/app_theme.dart';
 import 'widgets/app_lock_gate.dart';
+import 'services/perf_log.dart';
 
 class FamilyFinanceApp extends StatelessWidget {
   const FamilyFinanceApp({super.key, required this.supabaseConfigured});
@@ -63,18 +64,22 @@ class _WorkspaceGateState extends State<_WorkspaceGate> {
     final client = Supabase.instance.client;
     final user = client.auth.currentUser;
     if (user == null) return [];
-    final memberships = await client
-        .from('household_members')
-        .select('household_id, role')
-        .eq('user_id', user.id);
+    final memberships = await timed(
+        'start: my workspaces',
+        () => client
+            .from('household_members')
+            .select('household_id, role')
+            .eq('user_id', user.id));
     final ids =
         memberships.map((row) => row['household_id'] as String).toList();
     if (ids.isEmpty) return [];
-    return client
-        .from('households')
-        .select('id, name, base_currency, workspace_type, created_at')
-        .inFilter('id', ids)
-        .order('created_at');
+    return timed(
+        'start: workspace details',
+        () => client
+            .from('households')
+            .select('id, name, base_currency, workspace_type, created_at')
+            .inFilter('id', ids)
+            .order('created_at'));
   }
 
   @override
