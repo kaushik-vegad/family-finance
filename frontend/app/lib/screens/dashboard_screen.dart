@@ -15,6 +15,7 @@ import 'reminders_screen.dart';
 import '../models/cash_forecast.dart' show forecastDate;
 import '../models/reminders.dart';
 import '../services/bill_service.dart';
+import '../services/perf_log.dart';
 import '../services/reminder_service.dart';
 import 'statement_import_screen.dart';
 import '../models/bill_category.dart';
@@ -208,44 +209,44 @@ class _DashboardScreenState extends State<DashboardScreen> {
       // None of these depend on each other, so they go out together. One
       // after another they cost seven round trips, which is what made saving
       // a transaction feel slow on mobile data.
-      final results = await Future.wait([
-        _client
+      final results = await timed('dashboard: all six queries', () => Future.wait([
+        timed('  membership', () => _client
             .from('household_members')
             .select('role')
             .eq('household_id', householdId)
             .eq('user_id', user.id)
-            .single(),
-        _client
+            .single()),
+        timed('  account balances', () => _client
             .from('account_balances')
             .select(
                 'id, household_id, name, account_type, visibility, owner_user_id, currency_code, opening_balance_minor, current_balance_minor, institution_name, last_four')
             .eq('household_id', householdId)
-            .order('name'),
-        _client
+            .order('name')),
+        timed('  credit cards', () => _client
             .from('credit_card_details')
             .select(
                 'id, account_id, household_id, credit_limit_minor, statement_closing_day, payment_due_day, created_at, updated_at')
-            .eq('household_id', householdId),
-        _client
+            .eq('household_id', householdId)),
+        timed('  latest 100 transactions', () => _client
             .from('transactions')
             .select(
                 'id, transaction_type, account_id, transfer_account_id, amount_minor, currency_code, category_name, description, transaction_date, created_by, reversal_of_id')
             .eq('household_id', householdId)
             .order('transaction_date', ascending: false)
-            .limit(100),
-        _client
+            .limit(100)),
+        timed('  this month', () => _client
             .from('transactions')
             .select(
                 'id, transaction_type, amount_minor, currency_code, category_name, transaction_date, reversal_of_id')
             .eq('household_id', householdId)
             .gte('transaction_date', monthStart)
-            .order('transaction_date', ascending: false),
-        _client
+            .order('transaction_date', ascending: false)),
+        timed('  reversals', () => _client
             .from('transactions')
             .select('reversal_of_id')
             .eq('household_id', householdId)
-            .not('reversal_of_id', 'is', null),
-      ]);
+            .not('reversal_of_id', 'is', null)),
+      ]));
 
       final membership = results[0] as Map<String, dynamic>;
       final accountRows = results[1] as List<dynamic>;
@@ -673,7 +674,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
       };
       final bill = _pendingBill;
       if (bill == null) {
-        await _client.from('transactions').insert(row);
+        await timed('save transaction',
+            () => _client.from('transactions').insert(row));
       } else {
         // Keep the bill itself with the transaction: the shop, the invoice
         // number, the tax and what was bought.
