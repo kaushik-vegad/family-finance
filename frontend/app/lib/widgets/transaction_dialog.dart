@@ -23,6 +23,10 @@ class TransactionInput {
 }
 
 /// What was read from a bill, to fill the form with.
+/// What the dialog sends back when the camera button is tapped instead of
+/// Save: the caller reads a bill and opens the dialog again, filled in.
+const String kScanBillRequested = '__scan_bill__';
+
 class TransactionPrefill {
   const TransactionPrefill({
     required this.amountText,
@@ -44,11 +48,15 @@ class TransactionDialog extends StatefulWidget {
     required this.householdId,
     this.categories = const [],
     this.prefill,
+    this.canScanBill = false,
   });
   final List<Map<String, dynamic>> accounts;
   final String householdId;
   final List<FinanceCategory> categories;
   final TransactionPrefill? prefill;
+
+  /// Shows the camera button that reads a bill and fills the form in.
+  final bool canScanBill;
   @override
   State<TransactionDialog> createState() => _TransactionDialogState();
 }
@@ -110,7 +118,24 @@ class _TransactionDialogState extends State<TransactionDialog> {
     final transfer = _type == 'transfer';
     return AlertDialog(
       scrollable: true,
-      title: const Text('Add transaction'),
+      title: Row(
+        children: [
+          const Expanded(child: Text('Add transaction')),
+          if (widget.canScanBill)
+            Tooltip(
+              message: 'Fill this in from a bill',
+              child: IconButton(
+                onPressed: () =>
+                    Navigator.pop(context, kScanBillRequested),
+                icon: const Icon(Icons.photo_camera_outlined),
+                color: AppColors.violet,
+                style: IconButton.styleFrom(
+                  backgroundColor: AppColors.violet.withValues(alpha: 0.10),
+                ),
+              ),
+            ),
+        ],
+      ),
       content: SizedBox(
               width: 440,
               child: Column(mainAxisSize: MainAxisSize.min, children: [
