@@ -78,6 +78,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
   /// belongs to exists.
   ParsedBill? _pendingBill;
   String? _pendingBillSource;
+
+  /// True when each line of that bill becomes an entry of its own.
+  bool _pendingBillPerItem = false;
   bool _loading = true;
   String? _error;
   final TextEditingController _accountSearchController =
@@ -126,6 +129,61 @@ class _DashboardScreenState extends State<DashboardScreen> {
     });
 
     _refresh(postDueRecurring: true);
+  }
+
+  /// One entry for the whole bill, or one for each line? Both keep the bill
+  /// itself, with its invoice number, against what they write.
+  Future<bool?> _askHowToSaveBill(ParsedBill bill) async {
+    final money = moneyFormat(_household?['base_currency']?.toString() ?? 'INR');
+    final lines = bill.items.length;
+    return showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text('$lines lines on this bill'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('How would you like it recorded?'),
+            const SizedBox(height: 12),
+            for (final item in bill.items.take(4))
+              Padding(
+                padding: const EdgeInsets.only(bottom: 4),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        item.description,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                            fontSize: 12.5, color: AppColors.inkSoft),
+                      ),
+                    ),
+                    Text(money.format(item.amountMinor / 100),
+                        style: const TextStyle(
+                            fontSize: 12.5, color: AppColors.inkSoft)),
+                  ],
+                ),
+              ),
+            if (lines > 4)
+              Text('and ${lines - 4} more',
+                  style: const TextStyle(
+                      fontSize: 12.5, color: AppColors.inkSoft)),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('One entry'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: Text('$lines separate entries'),
+          ),
+        ],
+      ),
+    );
   }
 
   /// What the app has done since it started, and what each step cost. Here
@@ -724,7 +782,30 @@ class _DashboardScreenState extends State<DashboardScreen> {
         'created_by': _client.auth.currentUser!.id,
       };
       final bill = _pendingBill;
-      if (bill == null) {
+      if (bill != null && _pendingBillPerItem) {
+        // One entry for each line, all pointing at the same bill.
+        _pendingBill = null;
+        final written = await timed(
+            'save bill as separate entries',
+            () => BillService().saveAsSeparateEntries(
+                  householdId: householdId,
+                  accountId: result.accountId,
+                  currency: result.currency,
+                  date: result.date,
+                  totalMinor: result.amountMinor,
+                  fallbackCategory: result.category,
+                  shopName: result.description.isEmpty
+                      ? (bill.merchant ?? 'Bill')
+                      : result.description,
+                  bill: bill,
+                  source: _pendingBillSource ?? 'pdf',
+                ));
+        if (written > 0) {
+          _show('Saved $written entries from this bill.');
+        } else {
+          _show('Could not save the lines separately.');
+        }
+      } else if (bill == null) {
         await timed('save transaction',
             () => _client.from('transactions').insert(row));
       } else {
@@ -799,6 +880,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
       return null;
     }
 
+    // A bill with several lines can be kept as one entry or recorded line by
+    // line. Asked once, here, rather than buried in the form.
+    _pendingBillPerItem = false;
+    if (bill.items.length >= 2 && mounted) {
+      _pendingBillPerItem = await _askHowToSaveBill(bill) ?? false;
+      if (!mounted) return null;
+    }
+
     final rules = (await StatementImportService().loadRules(householdId)).rules;
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
@@ -816,8 +905,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
         if (bill.totalMinor != null && bill.totalIsGuess)
           'The bill has no "total" label, so the biggest amount was used.',
         if (billDate == null) 'No date was found, so today is used.',
-        if (bill.items.isNotEmpty)
-          '${bill.items.length} items were read and will be kept with it.',
+        if (bill.items.isNotEmpty && !_pendingBillPerItem)
+          '${bill.items.length} lines were read and will be kept with it.',
+        if (_pendingBillPerItem)
+          'Saving will write ${bill.items.length} separate entries, one for '
+              'each line, all from this bill.',
       ].join(' '),
     );
   }

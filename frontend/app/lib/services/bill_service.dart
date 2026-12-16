@@ -168,16 +168,19 @@ class BillService {
     }
   }
 
-  /// The bill kept against a transaction, or null when there is none (or the
+  /// The bill behind a transaction, or null when there is none (or the
   /// tables are not installed yet).
-  Future<SavedBill?> loadForTransaction(String transactionId) async {
+  ///
+  /// [billId] is set on entries that were saved a line at a time, where one
+  /// bill stands behind several entries.
+  Future<SavedBill?> loadForTransaction(String transactionId,
+      {String? billId}) async {
     try {
-      final rows = await _client
-          .from('transaction_bills')
-          .select(
-              'id, transaction_id, seller_name, invoice_number, invoice_date, gstin, tax_minor, total_minor, raw_text, source')
-          .eq('transaction_id', transactionId)
-          .limit(1);
+      var query = _client.from('transaction_bills').select(
+          'id, transaction_id, seller_name, invoice_number, invoice_date, gstin, tax_minor, total_minor, raw_text, source');
+      final rows = billId == null
+          ? await query.eq('transaction_id', transactionId).limit(1)
+          : await query.eq('id', billId).limit(1);
       if (rows.isEmpty) return null;
       final bill = Map<String, dynamic>.from(rows.first);
 
@@ -195,6 +198,105 @@ class BillService {
     } catch (_) {
       return null;
     }
+  }
+
+  /// Saves a scanned bill as one entry per line, all pointing at the same
+  /// bill, so a shop trip is recorded the way it was actually spent.
+  ///
+  /// Anything the lines do not account for — delivery, handling, rounding —
+  /// becomes one more entry, so the entries always come to what was charged.
+  /// Returns how many entries were written, or 0 if nothing could be saved.
+  Future<int> saveAsSeparateEntries({
+    required String householdId,
+    required String accountId,
+    required String currency,
+    required DateTime date,
+    required int totalMinor,
+    required String fallbackCategory,
+    required String shopName,
+    required ParsedBill bill,
+    required String source,
+  }) async {
+    final user = _client.auth.currentUser;
+    if (user == null || bill.items.length < 2) return 0;
+
+    final inserted = await _client
+        .from('transaction_bills')
+        .insert({
+          'household_id': householdId,
+          'account_id': accountId,
+          'seller_name': bill.sellerName ?? bill.merchant,
+          'invoice_number': bill.invoiceNumber,
+          'invoice_date': bill.date == null ? null : toDbDate(bill.date!),
+          'gstin': bill.gstin,
+          'tax_minor': bill.taxMinor,
+          'total_minor': totalMinor,
+          'source': source,
+          'raw_text': bill.text.length > 20000
+              ? bill.text.substring(0, 20000)
+              : bill.text,
+          'created_by': user.id,
+        })
+        .select('id')
+        .single();
+    final billId = inserted['id'].toString();
+
+    final label = shopName.trim().isEmpty ? 'Bill' : shopName.trim();
+    final day = toDbDate(date);
+    final rows = <Map<String, dynamic>>[
+      for (final item in bill.items)
+        {
+          'household_id': householdId,
+          'transaction_type': 'expense',
+          'account_id': accountId,
+          'amount_minor': item.amountMinor,
+          'currency_code': currency,
+          'category_name': (item.category?.trim().isNotEmpty ?? false)
+              ? item.category!.trim()
+              : fallbackCategory,
+          'description': '$label · ${item.description}',
+          'transaction_date': day,
+          'created_by': user.id,
+          'bill_id': billId,
+        },
+    ];
+
+    final covered =
+        bill.items.fold<int>(0, (sum, item) => sum + item.amountMinor);
+    final remainder = totalMinor - covered;
+    if (remainder > 0) {
+      rows.add({
+        'household_id': householdId,
+        'transaction_type': 'expense',
+        'account_id': accountId,
+        'amount_minor': remainder,
+        'currency_code': currency,
+        'category_name': fallbackCategory,
+        'description': '$label · Other charges',
+        'transaction_date': day,
+        'created_by': user.id,
+        'bill_id': billId,
+      });
+    }
+
+    final saved = await _client.from('transactions').insert(rows).select('id');
+
+    await _client.from('transaction_bill_items').insert([
+      for (var i = 0; i < bill.items.length; i++)
+        {
+          'bill_id': billId,
+          'household_id': householdId,
+          'account_id': accountId,
+          'line_no': i + 1,
+          'description': bill.items[i].description,
+          'hsn': bill.items[i].hsn,
+          'quantity': bill.items[i].quantity,
+          'amount_minor': bill.items[i].amountMinor,
+          'category_name': bill.items[i].category,
+          if (i < saved.length) 'transaction_id': saved[i]['id'],
+        },
+    ]);
+    return rows.length;
   }
 
   /// Puts one line under its own category, or back under the transaction's

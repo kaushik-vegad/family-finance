@@ -106,7 +106,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
             'id, household_id, transaction_type, account_id, '
             'transfer_account_id, amount_minor, currency_code, '
             'category_name, description, transaction_date, created_by, created_at, '
-            'reversal_of_id, reversal_reason',
+            'reversal_of_id, reversal_reason, bill_id',
           )
           .eq('household_id', widget.householdId)
           .order('transaction_date', ascending: false)
