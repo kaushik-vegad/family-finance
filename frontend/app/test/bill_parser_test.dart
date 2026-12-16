@@ -235,4 +235,78 @@ Net Amount 41,500.00
       expect(bill.date, DateTime(2026, 12, 2));
     });
   });
+
+  group('invoice details', () {
+    // A tax invoice as a PDF reader lays it out: the product name wraps over
+    // several lines around its numbered row.
+    const invoice = '''
+Tax Invoice
+Seller Name: Hridya 1 Trade Enterprise Private Limited
+Shop no 4, Gotri Road, Vadodara, Gujarat 390023, India
+GSTIN: 24AAHCH5982N1ZY
+Invoice No. 2612240030383411
+Order No. PMRLRVADH05336A
+Invoice Date: 09-12-2026
+SR Description MRP/RSP HSN Qty Taxable CGST SGST Amount
+      Amul Gold
+      Full Cream
+      Fresh Milk
+  1              37.00   04012000   3   111.00  0.00%  0.00%   111.00
+       Pouch 500
+          ml
+       Maggi
+     Masala-ae-
+       Magic
+  2     Sabzi    60.00   21039040   1    57.14  2.50%  2.50%    60.00
+Item Total 344.00
+Handling Fee 10.00
+CGST 1.43
+S/UT GST 1.43
+Invoice Value 354.00
+''';
+
+    test('reads the shop, the invoice number and the GST', () {
+      final bill = read(invoice);
+      expect(bill.sellerName, 'Hridya 1 Trade Enterprise Private Limited');
+      expect(bill.invoiceNumber, '2612240030383411');
+      expect(bill.gstin, '24AAHCH5982N1ZY');
+      expect(bill.date, DateTime(2026, 12, 9));
+      // CGST plus state GST.
+      expect(bill.taxMinor, 286);
+    });
+
+    test('reads the lines and what each one cost', () {
+      final bill = read(invoice);
+      expect(bill.items.length, 2);
+      expect(bill.items.first.amountMinor, 11100);
+      expect(bill.items.first.hsn, '04012000');
+      expect(bill.items.first.description, contains('Amul Gold'));
+      expect(bill.items[1].amountMinor, 6000);
+      expect(bill.items[1].description, contains('Maggi'));
+      // The shop's own address is never taken for a product.
+      expect(bill.items.first.description, isNot(contains('Vadodara')));
+    });
+
+    test('reads a plain shop bill with one item to a line', () {
+      final bill = read('''
+Corner Store
+Milk 1L            62.00
+Brown bread        45.00
+Bananas x6         38.50
+Total             145.50
+''');
+      expect(bill.totalMinor, 14550);
+      expect(bill.items.length, 3);
+      expect(bill.items.map((item) => item.amountMinor),
+          containsAll(<int>[6200, 4500, 3850]));
+      expect(bill.items.last.quantity, 6);
+    });
+
+    test('leaves the lines empty when the bill has no table', () {
+      final bill = read('Chai stall\nTotal 40.00');
+      expect(bill.items, isEmpty);
+      expect(bill.invoiceNumber, isNull);
+    });
+  });
+
 }

@@ -523,7 +523,7 @@ final _sellerLabel = RegExp(
     r'(?:seller|sold\s*by|merchant|vendor|billed\s*by)\s*(?:name)?\s*[:-]\s*(.{3,80})',
     caseSensitive: false);
 final _gstinPattern =
-    RegExp(r'\b(\d{2}[A-Z]{5}\d{4}[A-Z][A-Z0-9][A-Z0-9])\b');
+    RegExp(r'\b(\d{2}[A-Z]{5}\d{4}[A-Z][A-Z0-9][A-Z0-9][A-Z0-9])\b');
 
 String? _findLabelled(List<String> lines, RegExp pattern) {
   for (final line in lines) {
@@ -664,8 +664,12 @@ final _tableHeaderWords = RegExp(
     r'^(no|sr|description|mrp|rsp|rate|amt|amount|gst|cgst|sgst|cess|total|qty|hsn|disc|taxable|unit|item|product|s/ut|seller|shop|invoice|order|bill|ship|place|date|page)\b',
     caseSensitive: false);
 
-final _trailingAmount =
-    RegExp(r'^(.*?[A-Za-z]{3}[^\d]*?)\s+(?:x\s*(\d+)\s+)?' r'([\d,]+(?:\.\d{1,2})?)\s*$');
+// "Milk 1L            62.00", "Bananas x6   38.50": a name, then what it cost.
+// Sizes and pack counts sit inside the name, so digits are allowed there and
+// any number left dangling at the end of it is trimmed off afterwards.
+final _trailingAmount = RegExp(
+    r'^(.*[A-Za-z]{3}.*?)\s+(?:x\s*(\d+)\s+)?([\d,]+(?:\.\d{1,2})?)\s*$');
+final _danglingNumber = RegExp(r'[\s,]*[\d.,]+$');
 
 List<BillItem> _plainItems(List<String> lines) {
   final items = <BillItem>[];
@@ -673,8 +677,11 @@ List<BillItem> _plainItems(List<String> lines) {
     if (_skipItemWords.hasMatch(line)) continue;
     final match = _trailingAmount.firstMatch(line.trim());
     if (match == null) continue;
-    final description =
-        match.group(1)!.replaceAll(RegExp(r'\s+'), ' ').trim();
+    final description = match
+        .group(1)!
+        .replaceAll(_danglingNumber, '')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
     if (description.length < 3) continue;
     final amounts = _amountsIn(match.group(3)!);
     if (amounts.isEmpty) continue;
