@@ -764,6 +764,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       }
       result = answer as TransactionInput;
     }
+    final input = result;
 
     if (prefill != null && !await _confirmNotDuplicate(householdId, result)) {
       return;
@@ -789,14 +790,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
             'save bill as separate entries',
             () => BillService().saveAsSeparateEntries(
                   householdId: householdId,
-                  accountId: result.accountId,
-                  currency: result.currency,
-                  date: result.date,
-                  totalMinor: result.amountMinor,
-                  fallbackCategory: result.category,
-                  shopName: result.description.isEmpty
+                  accountId: input.accountId,
+                  currency: input.currency,
+                  date: input.date,
+                  totalMinor: input.amountMinor,
+                  fallbackCategory: input.category,
+                  shopName: input.description.isEmpty
                       ? (bill.merchant ?? 'Bill')
-                      : result.description,
+                      : input.description,
                   bill: bill,
                   source: _pendingBillSource ?? 'pdf',
                 ));
