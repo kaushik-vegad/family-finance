@@ -24,6 +24,14 @@ dependencies:
   google_mlkit_text_recognition: '>=0.15.0 <2.0.0'
   pdfrx: ^3.6.0
 
+dependency_overrides:
+  # pdfrx brings in jni 1.2.0, which pub.dev has retracted. That version looks
+  # Android classes up with a type descriptor instead of a name, so opening a
+  # PDF on the phone throws:
+  #   ClassNotFoundException: Didn't find class "Landroid/content/Context;"
+  # 1.2.1 is the fix. Remove this override once pdfrx requires 1.2.1 itself.
+  jni: ^1.2.1
+
 dev_dependencies:
   flutter_test:
     sdk: flutter
