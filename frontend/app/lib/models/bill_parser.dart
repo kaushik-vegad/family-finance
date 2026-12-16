@@ -18,6 +18,7 @@ class BillItem {
     this.unitPriceMinor,
     this.taxMinor,
     this.hsn,
+    this.category,
   });
 
   final String description;
@@ -30,6 +31,10 @@ class BillItem {
   /// kind of goods better than the shop's own wording.
   final String? hsn;
 
+  /// Worked out from this line's own words, so one bill can be split between
+  /// categories without typing each one in.
+  final String? category;
+
   Map<String, dynamic> toJson() => {
         'description': description,
         'amount_minor': amountMinor,
@@ -37,6 +42,7 @@ class BillItem {
         if (unitPriceMinor != null) 'unit_price_minor': unitPriceMinor,
         if (taxMinor != null) 'tax_minor': taxMinor,
         if (hsn != null) 'hsn': hsn,
+        if (category != null) 'category': category,
       };
 }
 
@@ -138,8 +144,8 @@ ParsedBill parseBillText(String text, {DateTime? today}) {
     invoiceNumber: _findLabelled(lines, _invoiceNumberLabel),
     sellerName: _findLabelled(lines, _sellerLabel),
     gstin: _findGstin(lines),
-    taxMinor: _findTax(lines, lower),
-    items: findBillItems(lines),
+    taxMinor: _findTax(lines, lower, totalMinor: amounts.total),
+    items: findBillItems(lines, totalMinor: amounts.total),
   );
 }
 
@@ -544,32 +550,59 @@ String? _findGstin(List<String> lines) {
   return null;
 }
 
-final _taxLabel = RegExp(
-    r'total\s*(?:gst|tax)|(?:gst|tax)\s*(?:total|amount|amt)|\bcgst\b.*\bsgst\b');
+final _taxTotalLabel = RegExp(
+    r'total\s*(?:gst|tax)|(?:gst|tax)\s*(?:total|amount|amt)');
 
-/// The tax printed on the bill. Prefers a labelled total; otherwise adds the
-/// CGST and SGST lines together, which is how Indian bills usually show it.
-int? _findTax(List<String> lines, List<String> lower) {
-  for (var i = 0; i < lines.length; i++) {
-    if (!_taxLabel.hasMatch(lower[i])) continue;
-    final amounts = _amountsIn(lines[i]);
-    if (amounts.isNotEmpty) return amounts.last.minor;
+/// The tax printed on the bill, when it can be read with confidence.
+///
+/// Taken from a labelled total, else the totals row of a GST breakup table
+/// ("T: 623.36  21.07  21.07 ... 665.50"), else the CGST and SGST lines added
+/// together. Rates ("2.50%") and rule numbers are not tax, so only money
+/// printed with paise counts, and anything near the size of the bill itself
+/// is rejected as a misread.
+int? _findTax(List<String> lines, List<String> lower, {int? totalMinor}) {
+  bool plausible(int? tax) {
+    if (tax == null || tax <= 0) return false;
+    if (totalMinor != null && totalMinor > 0 && tax > totalMinor * 0.3) {
+      return false;
+    }
+    return true;
   }
+
+  List<_Amount> withPaise(String line) =>
+      _amountsIn(line).where((a) => a.hasPaise).toList();
+
+  for (var i = 0; i < lines.length; i++) {
+    if (!_taxTotalLabel.hasMatch(lower[i])) continue;
+    final amounts = withPaise(lines[i]);
+    if (amounts.isNotEmpty && plausible(amounts.last.minor)) {
+      return amounts.last.minor;
+    }
+  }
+
+  // The totals row of a GST breakup: taxable, CGST, SGST, then the total.
+  for (var i = 0; i < lines.length; i++) {
+    if (!RegExp(r'^\s*t\s*[:.]').hasMatch(lower[i])) continue;
+    final amounts = withPaise(lines[i]);
+    if (amounts.length < 4) continue;
+    final tax = amounts[1].minor + amounts[2].minor;
+    if (plausible(tax)) return tax;
+  }
+
   var cgst = 0;
   var sgst = 0;
   for (var i = 0; i < lines.length; i++) {
-    final amounts = _amountsIn(lines[i]);
+    final amounts = withPaise(lines[i]);
     if (amounts.isEmpty) continue;
     if (RegExp(r'\bcgst\b').hasMatch(lower[i]) && cgst == 0) {
       cgst = amounts.last.minor;
     }
-    if (RegExp(r'\bs/?ut\s*gst\b|\bsgst\b').hasMatch(lower[i]) &&
-        sgst == 0) {
+    if (RegExp(r'\bs/?ut\s*gst\b|\bsgst\b').hasMatch(lower[i]) && sgst == 0) {
       sgst = amounts.last.minor;
     }
   }
   final sum = cgst + sgst;
-  return sum > 0 ? sum : null;
+  return plausible(sum) ? sum : null;
 }
 
 // A numbered row of an invoice table: "3   48.00  07061000  1  48.00 ... 47.00"
@@ -579,17 +612,89 @@ final _skipItemWords = RegExp(
     r'total|invoice|gstin|fssai|hsn|qty|amount|subtotal|discount|delivery|handling|round|payable|tax\s*invoice|place\s*of|date|order\s*no|bill\s*to|ship\s*to|page|signature|terms|declaration|thank',
     caseSensitive: false);
 
-/// What was bought, read from an invoice table.
+/// What was bought, read from a bill.
 ///
-/// Two layouts are handled. A numbered table, where each row starts with a
-/// serial number and the description may wrap onto the lines above it (the
-/// usual shape of an Indian tax invoice). Failing that, plain lines of the
-/// form "description .... amount", as a simple shop bill prints them.
-List<BillItem> findBillItems(List<String> lines) {
-  final numbered = _numberedItems(lines);
-  if (numbered.length >= 2) return numbered;
-  final plain = _plainItems(lines);
-  return plain.length >= 2 ? plain : const [];
+/// Three layouts are handled, in order: a line that starts with its tax code
+/// (how a supermarket till prints it), a numbered invoice table where the
+/// product name wraps around its row, and plain "name .... amount" lines.
+///
+/// Nothing here is trusted blindly. A bill is full of numbers that are not
+/// money — postcodes, phone numbers, tax codes, rule numbers — so a line only
+/// counts when the amount is printed with paise, and the lines are thrown
+/// away altogether when they come to more than the bill itself.
+List<BillItem> findBillItems(List<String> lines, {int? totalMinor}) {
+  for (final read in [
+    _hsnPrefixedItems(lines),
+    _numberedItems(lines),
+    _plainItems(lines),
+  ]) {
+    final checked = _sensible(read, totalMinor);
+    if (checked.length >= 2) return checked;
+  }
+  return const [];
+}
+
+/// Throws out lines that cannot be right. Without this a misread address or
+/// rule number turns into a lakh-rupee purchase.
+List<BillItem> _sensible(List<BillItem> items, int? totalMinor) {
+  if (items.isEmpty) return items;
+  if (totalMinor == null || totalMinor <= 0) return items;
+
+  // No single line can cost more than the whole bill.
+  final kept = items.where((item) => item.amountMinor <= totalMinor).toList();
+  if (kept.length < 2) return const [];
+
+  // Together they should come to about the bill, or less: a bill often also
+  // carries delivery or handling that no line accounts for. Much more than
+  // the bill means the wrong numbers were read.
+  final sum = kept.fold<int>(0, (total, item) => total + item.amountMinor);
+  if (sum > totalMinor * 1.2) return const [];
+  return kept;
+}
+
+// The category for one line of a bill. The shop-level words say what kind of
+// shop it is; these say what the thing itself is, which is what a line needs.
+final _itemGrocery = RegExp(
+    r'\b(milk|bread|butter|cheese|paneer|curd|dahi|egg|rice|atta|flour|dal|pulse|sugar|salt|masala|spice|tea|coffee|biscuit|snack|chips|namkeen|noodle|maggi|pasta|oil|ghee|vegetable|sabzi|fruit|potato|tomato|onion|carrot|peas|matar|gajar|banana|apple|lemon|chilli|ginger|garlic|juice|water)\b',
+    caseSensitive: false);
+final _itemMedicine = RegExp(
+    r'\b(tablet|tablets|capsule|syrup|medicine|paracetamol|dolo|crocin|ointment|antiseptic|bandage|sanitiz|mask)\b',
+    caseSensitive: false);
+final _itemHousehold = RegExp(
+    r'\b(dabba|container|bottle|tiffin|lunch\s*box|soap|shampoo|detergent|surf|cleaner|brush|broom|tissue|napkin|plastic|steel|bucket|mug|plate)\b',
+    caseSensitive: false);
+
+/// What one line of a bill is, read from its own words. Null when its words
+/// say nothing useful, which leaves the line under the whole bill's category.
+String? _itemCategory(String description) {
+  final lower = description.toLowerCase();
+  if (_itemMedicine.hasMatch(lower)) return 'Medicines';
+  if (_fuelWords.hasMatch(lower)) return 'Fuel';
+  if (_itemGrocery.hasMatch(lower)) return 'Groceries';
+  if (_itemHousehold.hasMatch(lower)) return 'Shopping';
+  return _categoryFromWords(lower);
+}
+
+/// "732393 SL SP PURI DABBA 7   2   99.00   198.00" — the tax code first,
+/// then the name, then quantity, rate and what it came to.
+List<BillItem> _hsnPrefixedItems(List<String> lines) {
+  final items = <BillItem>[];
+  for (final line in lines) {
+    final match = RegExp(r'^\s*(\d{6,8})\s+(.+)$').firstMatch(line);
+    if (match == null) continue;
+    final rest = match.group(2)!;
+    final amounts = _amountsIn(rest).where((a) => a.hasPaise).toList();
+    if (amounts.isEmpty) continue;
+    final description = _wordsOnly(rest);
+    if (description.length < 3 || _notAProduct.hasMatch(description)) continue;
+    items.add(BillItem(
+      description: description,
+      amountMinor: amounts.last.minor,
+      hsn: match.group(1),
+      category: _itemCategory(description),
+    ));
+  }
+  return items;
 }
 
 List<BillItem> _numberedItems(List<String> lines) {
@@ -616,9 +721,16 @@ List<BillItem> _numberedItems(List<String> lines) {
     final line = lines[i];
     final match = _numberedRow.firstMatch(line);
     final serial = match == null ? null : int.tryParse(match.group(1)!);
-    final rowAmounts = match == null ? const <_Amount>[] : _amountsIn(match.group(2)!);
+    // Only money printed with paise counts: a postcode or a rule number is
+    // not what a line cost.
+    final rowAmounts = match == null
+        ? const <_Amount>[]
+        : _amountsIn(match.group(2)!).where((a) => a.hasPaise).toList();
 
-    if (match == null || serial != expected || rowAmounts.isEmpty) {
+    if (match == null ||
+        serial != expected ||
+        rowAmounts.isEmpty ||
+        _taxGroupLine.hasMatch(line)) {
       final words = _wordsOnly(line);
       if (words.length >= 2 && !_tableHeaderWords.hasMatch(words)) {
         above.add(words);
@@ -643,11 +755,15 @@ List<BillItem> _numberedItems(List<String> lines) {
     above.clear();
     if (description.isEmpty) continue;
 
+    // An address or a clause of the terms is not a thing that was bought.
+    if (_notAProduct.hasMatch(description)) continue;
+
     items.add(BillItem(
       description: description,
       // The last amount on an invoice row is what that line cost.
       amountMinor: rowAmounts.last.minor,
       hsn: _hsnPattern.firstMatch(rest)?.group(1),
+      category: _itemCategory(description),
     ));
     expected++;
   }
@@ -659,6 +775,16 @@ String _wordsOnly(String line) => line
     .replaceAll(RegExp(r'[\d.,%+|₹]+'), ' ')
     .replaceAll(RegExp(r'\s+'), ' ')
     .trim();
+
+/// "1) CGST @ 2.50%, SGST @ 2.50%" groups the lines below it by tax rate; it
+/// looks like a numbered row, but nothing was bought on it.
+final _taxGroupLine =
+    RegExp(r'c?gst\s*@|@\s*\d+(\.\d+)?\s*%', caseSensitive: false);
+
+/// Addresses, rules and other prose a reader can mistake for a product.
+final _notAProduct = RegExp(
+    r'\b(road|street|floor|nagar|india|rule|terms|signature|declaration|customer\s*care|phone|email|registered|office)\b',
+    caseSensitive: false);
 
 final _tableHeaderWords = RegExp(
     r'^(no|sr|description|mrp|rsp|rate|amt|amount|gst|cgst|sgst|cess|total|qty|hsn|disc|taxable|unit|item|product|s/ut|seller|shop|invoice|order|bill|ship|place|date|page)\b',
@@ -685,10 +811,12 @@ List<BillItem> _plainItems(List<String> lines) {
     if (description.length < 3) continue;
     final amounts = _amountsIn(match.group(3)!);
     if (amounts.isEmpty) continue;
+    if (_notAProduct.hasMatch(description)) continue;
     items.add(BillItem(
       description: description,
       amountMinor: amounts.first.minor,
       quantity: match.group(2) == null ? null : num.tryParse(match.group(2)!),
+      category: _itemCategory(description),
     ));
   }
   return items;

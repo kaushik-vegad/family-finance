@@ -309,4 +309,79 @@ Total             145.50
     });
   });
 
+
+  group('bills that must not be misread', () {
+    // A supermarket till: the tax code first, then the name, then quantity,
+    // rate and what the line came to. The "1)" and "2)" lines group the
+    // items by tax rate and are not purchases.
+    const dmart = '''
+DMart
+AVENUE SUPERMARTS LTD.
+GSTIN : 24AACCA8432H1ZW
+TAX INVOICE
+Bill No : 391312003-003903  Bill Dt : 10/12/2026
+HSN    Particulars        Qty/Kg  N/Rate   Value
+  1) CGST @ 2.50%, SGST @ 2.50%
+732393 SL SP PURI DABBA 7      2    99.00   198.00
+732393 SL SINGLE LUNCH-ncs     1   129.00   129.00
+732393 SL PURI DABBA NO 6      1    69.00    69.00
+732393 SL LASER SMALL DABB     2    85.00   170.00
+  2) CGST @ 9.00%, SGST @ 9.00%
+330790 BABY FUN 80 W-80nos     1    99.50    99.50
+Items: 5   Qty: 7      665.50
+T:   623.36   21.07   21.07   ....   665.50
+Card Payment : 665.50
+''';
+
+    test('reads a till receipt line by line', () {
+      final bill = read(dmart);
+      expect(bill.totalMinor, 66550);
+      expect(bill.items.length, 5);
+      expect(bill.items.first.description, contains('PURI DABBA'));
+      expect(bill.items.first.amountMinor, 19800);
+      expect(bill.items.last.amountMinor, 9950);
+      // The lines come to the printed item total.
+      expect(
+          bill.items.fold<int>(0, (sum, item) => sum + item.amountMinor),
+          66550);
+    });
+
+    test('reads the GST from the breakup, not from a rate', () {
+      // 21.07 + 21.07, not the 2.50 of "CGST @ 2.50%".
+      expect(read(dmart).taxMinor, 4214);
+    });
+
+    test('ignores postcodes and rule numbers in an address', () {
+      final bill = read('''
+Tax Invoice
+Invoice Value 354.00
+First Floor, 773, Sarjapur Main Road, Bangalore, Karnataka 560103, India
+in accordance with Rule 31D of the CGST Rules 2017
+''');
+      // Nothing here was bought, and none of those numbers is money.
+      expect(bill.items, isEmpty);
+      expect(bill.taxMinor, isNull);
+    });
+
+    test('drops the lines when they come to far more than the bill', () {
+      final bill = read('''
+Total 100.00
+1  Something  5,60,103.00
+2  Another    3,91,101.00
+''');
+      expect(bill.items, isEmpty);
+    });
+
+    test('puts a line under a category of its own when the words say so', () {
+      final bill = read('''
+Total 500.00
+1  Petrol fuel filling   300.00
+2  Paracetamol tablets   200.00
+''');
+      expect(bill.items.length, 2);
+      expect(bill.items.first.category, 'Fuel');
+      expect(bill.items.last.category, 'Medicines');
+    });
+  });
+
 }

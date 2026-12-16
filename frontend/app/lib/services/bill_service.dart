@@ -156,6 +156,9 @@ class BillService {
             'unit_price_minor': bill.items[i].unitPriceMinor,
             'tax_minor': bill.items[i].taxMinor,
             'amount_minor': bill.items[i].amountMinor,
+            // Worked out from the line's own words, so a bill can be split
+            // between categories without typing each one in.
+            'category_name': bill.items[i].category,
           },
       ]);
       return true;
