@@ -9,6 +9,37 @@
 
 import 'statement_import.dart' show parseStatementDate;
 
+/// One line of a bill: what was bought, how many, and what it cost.
+class BillItem {
+  const BillItem({
+    required this.description,
+    required this.amountMinor,
+    this.quantity,
+    this.unitPriceMinor,
+    this.taxMinor,
+    this.hsn,
+  });
+
+  final String description;
+  final int amountMinor;
+  final num? quantity;
+  final int? unitPriceMinor;
+  final int? taxMinor;
+
+  /// The tax code printed on Indian invoices. Kept because it identifies the
+  /// kind of goods better than the shop's own wording.
+  final String? hsn;
+
+  Map<String, dynamic> toJson() => {
+        'description': description,
+        'amount_minor': amountMinor,
+        if (quantity != null) 'quantity': quantity,
+        if (unitPriceMinor != null) 'unit_price_minor': unitPriceMinor,
+        if (taxMinor != null) 'tax_minor': taxMinor,
+        if (hsn != null) 'hsn': hsn,
+      };
+}
+
 class ParsedBill {
   const ParsedBill({
     required this.text,
@@ -19,6 +50,11 @@ class ParsedBill {
     this.categoryHint,
     this.notes = const [],
     this.totalIsGuess = false,
+    this.invoiceNumber,
+    this.sellerName,
+    this.gstin,
+    this.taxMinor,
+    this.items = const [],
   });
 
   /// The text the bill was read from.
@@ -45,6 +81,23 @@ class ParsedBill {
   /// True when the bill had no "total" label and the biggest amount with
   /// paise was taken instead.
   final bool totalIsGuess;
+
+  /// The invoice or bill number printed on it. Two bills with the same number
+  /// from the same shop are the same bill.
+  final String? invoiceNumber;
+
+  /// The shop's registered name, where the bill gives one separately from the
+  /// brand (an online order is usually billed by a local partner).
+  final String? sellerName;
+
+  /// The shop's GST registration number.
+  final String? gstin;
+
+  /// Total tax on the bill, when it is printed.
+  final int? taxMinor;
+
+  /// What was bought, when the bill lists it in a readable way.
+  final List<BillItem> items;
 
   /// Text for the transaction description.
   String get suggestedDescription {
@@ -82,6 +135,11 @@ ParsedBill parseBillText(String text, {DateTime? today}) {
     merchant: brand?.name ?? _firstLineName(lines),
     categoryHint: brand?.category ?? _categoryFromWords(whole),
     notes: _findNotes(whole),
+    invoiceNumber: _findLabelled(lines, _invoiceNumberLabel),
+    sellerName: _findLabelled(lines, _sellerLabel),
+    gstin: _findGstin(lines),
+    taxMinor: _findTax(lines, lower),
+    items: findBillItems(lines),
   );
 }
 
@@ -452,4 +510,179 @@ List<String> _findNotes(String lowerText) {
     if (notes.length >= 3) break;
   }
   return notes;
+}
+
+
+// ---------------------------------------------------------------------------
+// Invoice details: who issued it, its number, the tax, and what was bought
+// ---------------------------------------------------------------------------
+
+final _invoiceNumberLabel =
+    RegExp(r'(?:invoice|bill|receipt)\s*(?:no|number|#)\s*[:.#-]?\s*([A-Za-z0-9/-]{4,})', caseSensitive: false);
+final _sellerLabel = RegExp(
+    r'(?:seller|sold\s*by|merchant|vendor|billed\s*by)\s*(?:name)?\s*[:-]\s*(.{3,80})',
+    caseSensitive: false);
+final _gstinPattern =
+    RegExp(r'\b(\d{2}[A-Z]{5}\d{4}[A-Z][A-Z0-9][A-Z0-9])\b');
+
+String? _findLabelled(List<String> lines, RegExp pattern) {
+  for (final line in lines) {
+    final match = pattern.firstMatch(line);
+    if (match != null) {
+      final value = match.group(1)?.trim();
+      if (value != null && value.isNotEmpty) return value;
+    }
+  }
+  return null;
+}
+
+String? _findGstin(List<String> lines) {
+  for (final line in lines) {
+    final match = _gstinPattern.firstMatch(line.toUpperCase());
+    if (match != null) return match.group(1);
+  }
+  return null;
+}
+
+final _taxLabel = RegExp(
+    r'total\s*(?:gst|tax)|(?:gst|tax)\s*(?:total|amount|amt)|\bcgst\b.*\bsgst\b');
+
+/// The tax printed on the bill. Prefers a labelled total; otherwise adds the
+/// CGST and SGST lines together, which is how Indian bills usually show it.
+int? _findTax(List<String> lines, List<String> lower) {
+  for (var i = 0; i < lines.length; i++) {
+    if (!_taxLabel.hasMatch(lower[i])) continue;
+    final amounts = _amountsIn(lines[i]);
+    if (amounts.isNotEmpty) return amounts.last.minor;
+  }
+  var cgst = 0;
+  var sgst = 0;
+  for (var i = 0; i < lines.length; i++) {
+    final amounts = _amountsIn(lines[i]);
+    if (amounts.isEmpty) continue;
+    if (RegExp(r'\bcgst\b').hasMatch(lower[i]) && cgst == 0) {
+      cgst = amounts.last.minor;
+    }
+    if (RegExp(r'\bs/?ut\s*gst\b|\bsgst\b').hasMatch(lower[i]) &&
+        sgst == 0) {
+      sgst = amounts.last.minor;
+    }
+  }
+  final sum = cgst + sgst;
+  return sum > 0 ? sum : null;
+}
+
+// A numbered row of an invoice table: "3   48.00  07061000  1  48.00 ... 47.00"
+final _numberedRow = RegExp(r'^\s*(\d{1,3})[.)]?\s+(.*\d.*)$');
+final _hsnPattern = RegExp(r'\b(\d{6,8})\b');
+final _skipItemWords = RegExp(
+    r'total|invoice|gstin|fssai|hsn|qty|amount|subtotal|discount|delivery|handling|round|payable|tax\s*invoice|place\s*of|date|order\s*no|bill\s*to|ship\s*to|page|signature|terms|declaration|thank',
+    caseSensitive: false);
+
+/// What was bought, read from an invoice table.
+///
+/// Two layouts are handled. A numbered table, where each row starts with a
+/// serial number and the description may wrap onto the lines above it (the
+/// usual shape of an Indian tax invoice). Failing that, plain lines of the
+/// form "description .... amount", as a simple shop bill prints them.
+List<BillItem> findBillItems(List<String> lines) {
+  final numbered = _numberedItems(lines);
+  if (numbered.length >= 2) return numbered;
+  final plain = _plainItems(lines);
+  return plain.length >= 2 ? plain : const [];
+}
+
+List<BillItem> _numberedItems(List<String> lines) {
+  // An invoice table wraps a product name over several lines around its row,
+  // so a row's name is built from the few lines just above it plus any words
+  // on the row itself. Anything before the table header is the shop's own
+  // address and must not be taken for a product.
+  var start = 0;
+  for (var i = 0; i < lines.length; i++) {
+    final lower = lines[i].toLowerCase();
+    if (lower.contains('hsn') &&
+        (lower.contains('qty') ||
+            lower.contains('quantity') ||
+            lower.contains('description'))) {
+      start = i + 1;
+    }
+  }
+
+  final items = <BillItem>[];
+  final above = <String>[];
+  var expected = 1;
+
+  for (var i = start; i < lines.length; i++) {
+    final line = lines[i];
+    final match = _numberedRow.firstMatch(line);
+    final serial = match == null ? null : int.tryParse(match.group(1)!);
+    final rowAmounts = match == null ? const <_Amount>[] : _amountsIn(match.group(2)!);
+
+    if (match == null || serial != expected || rowAmounts.isEmpty) {
+      final words = _wordsOnly(line);
+      if (words.length >= 2 && !_tableHeaderWords.hasMatch(words)) {
+        above.add(words);
+        if (above.length > 4) above.removeAt(0);
+      }
+      continue;
+    }
+
+    // A fragment that starts in lower case, or closes a bracket, is the tail
+    // of the item above, not the start of this one.
+    while (above.isNotEmpty &&
+        (above.first.startsWith(RegExp('[a-z]')) || above.first.endsWith(')'))) {
+      above.removeAt(0);
+    }
+
+    final rest = match.group(2)!;
+    final inline = _wordsOnly(rest);
+    final description = [
+      ...above,
+      if (inline.length >= 2) inline,
+    ].join(' ').replaceAll(RegExp(r'\s+'), ' ').trim();
+    above.clear();
+    if (description.isEmpty) continue;
+
+    items.add(BillItem(
+      description: description,
+      // The last amount on an invoice row is what that line cost.
+      amountMinor: rowAmounts.last.minor,
+      hsn: _hsnPattern.firstMatch(rest)?.group(1),
+    ));
+    expected++;
+  }
+  return items;
+}
+
+/// The words of a line, with the numbers, percentages and rules stripped out.
+String _wordsOnly(String line) => line
+    .replaceAll(RegExp(r'[\d.,%+|₹]+'), ' ')
+    .replaceAll(RegExp(r'\s+'), ' ')
+    .trim();
+
+final _tableHeaderWords = RegExp(
+    r'^(no|sr|description|mrp|rsp|rate|amt|amount|gst|cgst|sgst|cess|total|qty|hsn|disc|taxable|unit|item|product|s/ut|seller|shop|invoice|order|bill|ship|place|date|page)\b',
+    caseSensitive: false);
+
+final _trailingAmount =
+    RegExp(r'^(.*?[A-Za-z]{3}[^\d]*?)\s+(?:x\s*(\d+)\s+)?' r'([\d,]+(?:\.\d{1,2})?)\s*$');
+
+List<BillItem> _plainItems(List<String> lines) {
+  final items = <BillItem>[];
+  for (final line in lines) {
+    if (_skipItemWords.hasMatch(line)) continue;
+    final match = _trailingAmount.firstMatch(line.trim());
+    if (match == null) continue;
+    final description =
+        match.group(1)!.replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (description.length < 3) continue;
+    final amounts = _amountsIn(match.group(3)!);
+    if (amounts.isEmpty) continue;
+    items.add(BillItem(
+      description: description,
+      amountMinor: amounts.first.minor,
+      quantity: match.group(2) == null ? null : num.tryParse(match.group(2)!),
+    ));
+  }
+  return items;
 }
