@@ -31,3 +31,7 @@ supabase/.branches/
 **/GeneratedPluginRegistrant.h
 # Local environment file with Supabase address and publishable key
 .ff_env
+
+# Built apps: large binaries do not belong in git history.
+*.apk
+*.aab
