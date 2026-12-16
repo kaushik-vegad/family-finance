@@ -32,6 +32,18 @@ jobs:
           channel: stable
           cache: true
 
+      # Reported, not enforced: a failing test shows as a warning on the run
+      # but still lets the APK build, so a test problem never leaves you
+      # without an app to install. Check this step's log before sending the
+      # APK to anyone.
+      - name: Analyze and test
+        working-directory: frontend/app
+        continue-on-error: true
+        run: |
+          flutter pub get
+          flutter analyze --no-fatal-infos
+          flutter test
+
       - name: Restore signing key
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
