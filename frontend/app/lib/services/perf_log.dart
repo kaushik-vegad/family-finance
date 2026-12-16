@@ -1,18 +1,52 @@
 import 'package:flutter/foundation.dart';
 
-/// Times one step and prints how long it took, so a slow screen can be traced
-/// to the step that costs the time. Prints nothing in a release build.
+/// Timings for the steps the app takes, so a slow screen can be traced to the
+/// step that costs the time.
 ///
-/// On by default in a debug build. To see the same numbers in a release
-/// build, which is what an installed app really does, run it with
-/// `--dart-define=PERF=true`.
-///
-/// Read the output with `flutter run` or `flutter logs`; every line starts
-/// with [perf].
+/// Steps are always recorded, whatever the build, and the last few hundred
+/// can be read in the app under "Speed check" in the account menu. Printing
+/// them to the console is on in a debug build; to print them from a release
+/// build as well, run with `--dart-define=PERF=true`.
 const bool perfLogging = bool.fromEnvironment('PERF', defaultValue: kDebugMode);
 
+/// Runs from the moment the app starts, so a step can report when it
+/// happened rather than only how long it took.
+final Stopwatch sinceStart = Stopwatch()..start();
+
+/// One thing the app did, and what it cost.
+class PerfEvent {
+  PerfEvent(this.name, this.milliseconds, this.atMilliseconds,
+      {this.failed = false});
+
+  final String name;
+
+  /// How long the step took. Null for a step that is only a moment in time.
+  final int? milliseconds;
+
+  /// How far into the launch it happened.
+  final int atMilliseconds;
+  final bool failed;
+
+  @override
+  String toString() {
+    final when = '${(atMilliseconds / 1000).toStringAsFixed(1)}s';
+    final cost = milliseconds == null ? '' : ' — ${milliseconds}ms';
+    return '[$when] ${name.trim()}$cost${failed ? ' (failed)' : ''}';
+  }
+}
+
+/// The most recent steps, oldest first.
+final List<PerfEvent> perfEvents = <PerfEvent>[];
+
+void _record(PerfEvent event) {
+  perfEvents.add(event);
+  // Keep the list from growing all session.
+  if (perfEvents.length > 300) perfEvents.removeAt(0);
+  if (perfLogging) debugPrint('[perf] $event');
+}
+
+/// Times one step.
 Future<T> timed<T>(String name, Future<T> Function() run) async {
-  if (!perfLogging) return run();
   final watch = Stopwatch()..start();
   var failed = false;
   try {
@@ -21,17 +55,18 @@ Future<T> timed<T>(String name, Future<T> Function() run) async {
     failed = true;
     rethrow;
   } finally {
-    debugPrint('[perf] $name: ${watch.elapsedMilliseconds} ms'
-        '${failed ? ' (failed)' : ''}');
+    _record(PerfEvent(name, watch.elapsedMilliseconds,
+        sinceStart.elapsedMilliseconds, failed: failed));
   }
 }
 
-/// Runs from the moment the app starts, so a step can report when it
-/// happened rather than only how long it took.
-final Stopwatch sinceStart = Stopwatch()..start();
-
-/// Notes that something happened, and how far into the launch it was.
+/// Notes that something happened, without timing it.
 void mark(String name) {
-  if (!perfLogging) return;
-  debugPrint('[perf] $name — ${sinceStart.elapsedMilliseconds} ms since start');
+  _record(PerfEvent(name, null, sinceStart.elapsedMilliseconds));
+}
+
+/// Every step as text, ready to be copied out of the app.
+String perfReport() {
+  if (perfEvents.isEmpty) return 'Nothing recorded yet.';
+  return perfEvents.map((event) => event.toString()).join('\n');
 }

@@ -123,6 +123,46 @@ class _DashboardScreenState extends State<DashboardScreen> {
     _refresh(postDueRecurring: true);
   }
 
+  /// What the app has done since it started, and what each step cost. Here
+  /// so a slow phone can be looked at without a computer attached.
+  Future<void> _showSpeedCheck() async {
+    final report = perfReport();
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Speed check'),
+        content: SizedBox(
+          width: 460,
+          child: SingleChildScrollView(
+            child: SelectableText(
+              report,
+              style: const TextStyle(fontSize: 11.5, height: 1.5),
+            ),
+          ),
+        ),
+        actions: [
+          TextButton.icon(
+            onPressed: () async {
+              await Clipboard.setData(ClipboardData(text: report));
+              if (dialogContext.mounted) {
+                ScaffoldMessenger.of(dialogContext).showSnackBar(
+                  const SnackBar(content: Text('Copied.')),
+                );
+              }
+            },
+            icon: const Icon(Icons.copy_rounded, size: 18),
+            label: const Text('Copy'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _loadProfileSummary() async {
     final user = _client.auth.currentUser;
     if (user == null) return;
@@ -1926,6 +1966,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
               if (value == 'join_family') await _joinFamilyWorkspace();
               if (value == 'members') await _manageMembers();
               if (value == 'settings') _selectSection(FinanceSection.settings);
+              if (value == 'speed') await _showSpeedCheck();
               if (value == 'signout') await _client.auth.signOut();
             },
             itemBuilder: (_) => [
@@ -2021,6 +2062,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 child: ListTile(
                   leading: Icon(Icons.settings_outlined),
                   title: Text('Settings'),
+                  contentPadding: EdgeInsets.zero,
+                  iconColor: AppColors.violet,
+                ),
+              ),
+              const PopupMenuItem(
+                value: 'speed',
+                child: ListTile(
+                  leading: Icon(Icons.speed_rounded),
+                  title: Text('Speed check'),
                   contentPadding: EdgeInsets.zero,
                   iconColor: AppColors.violet,
                 ),
