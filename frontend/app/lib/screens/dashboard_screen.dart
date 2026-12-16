@@ -788,7 +788,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     if (mounted) Navigator.of(context, rootNavigator: true).pop();
     _pendingBill = bill;
     _pendingBillSource =
-        choice == AddTransactionChoice.photo ? 'photo' : 'pdf';
+        choice == AddTransactionChoice.uploadPdf ? 'pdf' : 'photo';
     if (bill == null) {
       _show(problem ?? 'Could not read the bill.');
       return null;
