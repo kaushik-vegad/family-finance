@@ -3,46 +3,39 @@ import 'package:material_ui/material_ui.dart';
 
 import '../services/bill_picker.dart';
 
-/// Asks how the person wants to start a new transaction: typing it in, or from
-/// a bill (photo or PDF). Returns null if they close the dialog.
+/// Asks where the bill is: the camera, the gallery, or a PDF. Returns null if
+/// they close the dialog.
 ///
 /// [canReadPhotos] is false on the web, where only a PDF bill can be read.
-Future<AddTransactionChoice?> showAddTransactionChooser(
+Future<AddTransactionChoice?> showBillSourceChooser(
   BuildContext context, {
   required bool canReadPhotos,
 }) {
   return showDialog<AddTransactionChoice>(
     context: context,
     builder: (dialogContext) => SimpleDialog(
-      title: const Text('Add transaction'),
+      title: const Text('Read a bill'),
       children: [
-        _option(
-          dialogContext,
-          icon: Icons.edit_outlined,
-          title: 'Enter manually',
-          subtitle: 'Type the amount, date and category yourself',
-          choice: AddTransactionChoice.manual,
-        ),
         if (canReadPhotos) ...[
           _option(
             dialogContext,
             icon: Icons.photo_camera_outlined,
-            title: 'Take a photo of a bill',
+            title: 'Take a photo',
             subtitle: 'Read on your phone, not uploaded',
             choice: AddTransactionChoice.takePhoto,
           ),
           _option(
             dialogContext,
             icon: Icons.photo_library_outlined,
-            title: 'Choose a bill photo',
-            subtitle: 'From your gallery',
+            title: 'Choose from gallery',
+            subtitle: 'A photo you already have',
             choice: AddTransactionChoice.choosePhoto,
           ),
         ],
         _option(
           dialogContext,
           icon: Icons.picture_as_pdf_outlined,
-          title: 'Upload a bill (PDF)',
+          title: 'Upload a PDF bill',
           subtitle: 'Amazon, Flipkart, Swiggy, Zepto and other invoices',
           choice: AddTransactionChoice.uploadPdf,
         ),

@@ -165,14 +165,17 @@ class _LockScreenState extends State<LockScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: const Color(0xFFF6F8FC),
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 360),
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Column(
+    return GradientBackdrop(
+      child: Material(
+        color: Colors.transparent,
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 360),
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: SoftCard(
+                padding: const EdgeInsets.all(24),
+                child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
                 const Icon(Icons.lock_outline,
@@ -221,11 +224,13 @@ class _LockScreenState extends State<LockScreen> {
                   onPressed: () => Supabase.instance.client.auth.signOut(),
                   child: const Text('Forgot PIN? Sign out'),
                 ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
       ),
-    );
+    ),
+  );
   }
 }

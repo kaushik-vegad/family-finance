@@ -621,30 +621,40 @@ class _DashboardScreenState extends State<DashboardScreen> {
     }
     final householdId = _household!['id'].toString();
     final picker = BillPicker();
-    final choice = await showAddTransactionChooser(context,
-        canReadPhotos: picker.canReadPhotos);
-    if (choice == null || !mounted) return;
     final categories = await CategoryService()
         .loadOrSeed(householdId, canWrite: _role != 'viewer');
     if (!mounted) return;
 
+    // The form opens straight away. The camera button on it reads a bill and
+    // opens the form again with everything filled in.
     TransactionPrefill? prefill;
+    TransactionInput? result;
     _pendingBill = null;
-    if (choice != AddTransactionChoice.manual) {
-      prefill = await _readBill(picker, choice, householdId, categories);
-      if (prefill == null || !mounted) return;
+    while (result == null) {
+      final answer = await showDialog<Object>(
+        context: context,
+        builder: (_) => TransactionDialog(
+          accounts: _accounts,
+          householdId: householdId,
+          categories: categories,
+          prefill: prefill,
+          canScanBill: true,
+        ),
+      );
+      if (answer == null || !mounted) return;
+      if (answer == kScanBillRequested) {
+        final choice = await showBillSourceChooser(context,
+            canReadPhotos: picker.canReadPhotos);
+        if (choice == null || !mounted) continue;
+        final scanned = await _readBill(picker, choice, householdId, categories);
+        if (!mounted) return;
+        // Nothing read: the form opens again with whatever was there before.
+        if (scanned != null) prefill = scanned;
+        continue;
+      }
+      result = answer as TransactionInput;
     }
 
-    final result = await showDialog<TransactionInput>(
-      context: context,
-      builder: (_) => TransactionDialog(
-        accounts: _accounts,
-        householdId: householdId,
-        categories: categories,
-        prefill: prefill,
-      ),
-    );
-    if (result == null) return;
     if (prefill != null && !await _confirmNotDuplicate(householdId, result)) {
       return;
     }
@@ -1397,46 +1407,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
               _netWorthCard(currency),
               const SizedBox(height: 14),
               _spendingCard(currency),
-              const SizedBox(height: 24),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text('Accounts',
-                      style: Theme.of(context)
-                          .textTheme
-                          .titleLarge
-                          ?.copyWith(fontWeight: FontWeight.bold)),
-                  TextButton.icon(
-                    onPressed: () => _selectSection(FinanceSection.accounts),
-                    icon: const Icon(Icons.arrow_forward, size: 16),
-                    label: const Text('View all'),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              if (_accounts.isEmpty)
-                const EmptyCard(
-                  icon: Icons.account_balance_outlined,
-                  title: 'No accounts yet',
-                  message:
-                      'Add a bank, cash, wallet or other account to begin.',
-                )
-              else ...[
-                _accountGrid(isWide, accounts: _dashboardAccounts(isWide)),
-                if (_accounts.length > _dashboardAccounts(isWide).length) ...[
-                  const SizedBox(height: 12),
-                  Center(
-                    child: TextButton(
-                      onPressed: () =>
-                          _selectSection(FinanceSection.accounts),
-                      child: Text(
-                        '${_accounts.length - _dashboardAccounts(isWide).length} more '
-                        '${_accounts.length - _dashboardAccounts(isWide).length == 1 ? 'account' : 'accounts'} · View all',
-                      ),
-                    ),
-                  ),
-                ],
-              ],
               const SizedBox(height: 22),
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -2066,10 +2036,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
       floatingActionButton:
           _role == 'viewer' || _activeSection != FinanceSection.dashboard
               ? null
-              : FloatingActionButton.extended(
+              : FloatingActionButton(
                   onPressed: _addTransaction,
-                  icon: const Icon(Icons.add),
-                  label: const Text('Add transaction'),
+                  tooltip: 'Add transaction',
+                  child: const Icon(Icons.add, size: 28),
                 ),
       body: LayoutBuilder(
           builder: (context, constraints) {
@@ -2432,31 +2402,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
         ],
       ),
     );
-  }
-
-  /// The accounts worth showing on the dashboard: the ones you spend from and
-  /// your cards first, then anything else, largest balance first. Loans and
-  /// investments have their own screens, so they only fill empty space here.
-  List<Map<String, dynamic>> _dashboardAccounts(bool isWide) {
-    int size(Map<String, dynamic> account) =>
-        ((account['current_balance_minor'] as num?)?.toInt() ?? 0).abs();
-
-    final everyday = [
-      for (final account in _accounts)
-        if (_spendableTypes.contains(account['account_type']?.toString()) ||
-            account['account_type']?.toString() == 'credit_card')
-          account,
-    ]..sort((a, b) {
-        final aCard = a['account_type']?.toString() == 'credit_card' ? 1 : 0;
-        final bCard = b['account_type']?.toString() == 'credit_card' ? 1 : 0;
-        return aCard != bCard
-            ? aCard.compareTo(bCard)
-            : size(b).compareTo(size(a));
-      });
-
-    // Nothing everyday yet: show a few of whatever there is.
-    if (everyday.isEmpty) return _accounts.take(isWide ? 3 : 2).toList();
-    return everyday;
   }
 
   Widget _accountGrid(
