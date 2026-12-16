@@ -124,20 +124,37 @@ class LockScreen extends StatefulWidget {
 }
 
 class _LockScreenState extends State<LockScreen> {
-  final TextEditingController _pin = TextEditingController();
+  /// What has been tapped so far. A keypad of its own, rather than the
+  /// phone's keyboard: it is what a lock screen is expected to look like,
+  /// and it cannot be autofilled or autocorrected.
+  String _entered = '';
   int _failed = 0;
   String? _message;
   bool _checking = false;
 
-  @override
-  void dispose() {
-    _pin.dispose();
-    super.dispose();
+  /// A PIN of this length unlocks as soon as the last digit is tapped. A
+  /// longer one needs the tick.
+  static const int _unlockAtLength = 4;
+
+  void _tap(String digit) {
+    if (_checking || _entered.length >= 6) return;
+    HapticFeedback.selectionClick();
+    setState(() {
+      _entered += digit;
+      _message = null;
+    });
+    if (_entered.length == _unlockAtLength) _submit();
+  }
+
+  void _backspace() {
+    if (_checking || _entered.isEmpty) return;
+    HapticFeedback.selectionClick();
+    setState(() => _entered = _entered.substring(0, _entered.length - 1));
   }
 
   Future<void> _submit() async {
     if (_checking) return;
-    final pin = _pin.text;
+    final pin = _entered;
     if (!isValidPin(pin)) {
       setState(() => _message = 'Enter your 4 to 6 digit PIN.');
       return;
@@ -152,7 +169,7 @@ class _LockScreenState extends State<LockScreen> {
       return;
     }
     _failed++;
-    _pin.clear();
+    _entered = '';
     if (_failed >= maxPinAttempts) {
       await Supabase.instance.client.auth.signOut();
       return;
@@ -170,69 +187,191 @@ class _LockScreenState extends State<LockScreen> {
     return GradientBackdrop(
       child: Material(
         color: Colors.transparent,
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 360),
-            child: Padding(
-              padding: const EdgeInsets.all(24),
-              child: SoftCard(
-                padding: const EdgeInsets.all(24),
+        child: SafeArea(
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 360),
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.symmetric(horizontal: 28),
                 child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Icon(Icons.lock_outline,
-                    size: 44, color: AppColors.violet),
-                const SizedBox(height: 12),
-                const Text('Family Finance is locked',
-                    style:
-                        TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
-                const SizedBox(height: 4),
-                Text('Enter your PIN to continue.',
-                    style: TextStyle(color: AppColors.inkSoft)),
-                const SizedBox(height: 20),
-                TextField(
-                  controller: _pin,
-                  autofocus: true,
-                  obscureText: true,
-                  maxLength: 6,
-                  textAlign: TextAlign.center,
-                  keyboardType: TextInputType.number,
-                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                  style: const TextStyle(fontSize: 22, letterSpacing: 8),
-                  decoration: const InputDecoration(
-                    counterText: '',
-                    hintText: 'PIN',
-                    border: OutlineInputBorder(),
-                  ),
-                  onSubmitted: (_) => _submit(),
-                ),
-                if (_message != null) ...[
-                  const SizedBox(height: 8),
-                  Text(_message!,
-                      textAlign: TextAlign.center,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 56,
+                      height: 56,
+                      decoration: const BoxDecoration(
+                        gradient: AppGradients.primary,
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Icon(Icons.lock_rounded,
+                          color: Colors.white, size: 26),
+                    ),
+                    const SizedBox(height: 18),
+                    const Text(
+                      'Enter your PIN',
+                      style: TextStyle(
+                          fontSize: 21,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.ink),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      _checking ? 'Checking…' : 'Family Finance is locked',
                       style: const TextStyle(
-                          color: AppColors.negative, fontSize: 13)),
-                ],
-                const SizedBox(height: 16),
-                SizedBox(
-                  width: double.infinity,
-                  child: FilledButton(
-                    onPressed: _checking ? null : _submit,
-                    child: Text(_checking ? 'Checking...' : 'Unlock'),
-                  ),
+                          color: AppColors.inkSoft, fontSize: 13),
+                    ),
+                    const SizedBox(height: 26),
+                    _dots(),
+                    SizedBox(
+                      height: 34,
+                      child: _message == null
+                          ? null
+                          : Padding(
+                              padding: const EdgeInsets.only(top: 12),
+                              child: Text(
+                                _message!,
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                    color: AppColors.negative, fontSize: 12.5),
+                              ),
+                            ),
+                    ),
+                    const SizedBox(height: 6),
+                    _keypad(),
+                    const SizedBox(height: 10),
+                    TextButton(
+                      onPressed: () =>
+                          Supabase.instance.client.auth.signOut(),
+                      child: const Text('Forgot PIN? Sign out'),
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 8),
-                TextButton(
-                  onPressed: () => Supabase.instance.client.auth.signOut(),
-                  child: const Text('Forgot PIN? Sign out'),
-                ),
-                ],
               ),
             ),
           ),
         ),
       ),
-    ),
-  );
+    );
+  }
+
+  /// One dot for each digit tapped, six in all.
+  Widget _dots() {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        for (var i = 0; i < 6; i++)
+          AnimatedContainer(
+            duration: const Duration(milliseconds: 120),
+            margin: const EdgeInsets.symmetric(horizontal: 7),
+            width: i < _entered.length ? 14 : 12,
+            height: i < _entered.length ? 14 : 12,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: i < _entered.length
+                  ? AppColors.violet
+                  : Colors.white.withValues(alpha: 0.75),
+              border: Border.all(
+                color: i < _entered.length
+                    ? AppColors.violet
+                    : AppColors.outline,
+                width: 1.4,
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _keypad() {
+    return Column(
+      children: [
+        for (final row in const [
+          ['1', '2', '3'],
+          ['4', '5', '6'],
+          ['7', '8', '9'],
+        ])
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [for (final digit in row) _key(digit)],
+          ),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            // Keeps the 0 under the 8, the way a phone's own keypad sits.
+            _blank(),
+            _key('0'),
+            _action(
+              icon: Icons.backspace_outlined,
+              onTap: _backspace,
+              semantics: 'Delete the last digit',
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        // A longer PIN needs this; a four-digit one unlocks on its own.
+        AnimatedOpacity(
+          opacity: _entered.length > _unlockAtLength ? 1 : 0,
+          duration: const Duration(milliseconds: 150),
+          child: SizedBox(
+            width: 200,
+            child: GradientButton(
+              label: 'Unlock',
+              onPressed: _entered.length > _unlockAtLength && !_checking
+                  ? _submit
+                  : null,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _key(String digit) => _action(
+        label: digit,
+        onTap: () => _tap(digit),
+        semantics: digit,
+      );
+
+  Widget _blank() => const SizedBox(width: 78, height: 70);
+
+  Widget _action({
+    String? label,
+    IconData? icon,
+    required VoidCallback onTap,
+    required String semantics,
+  }) {
+    return Semantics(
+      button: true,
+      label: semantics,
+      child: SizedBox(
+        width: 78,
+        height: 70,
+        child: Center(
+          child: Material(
+            color: Colors.white.withValues(alpha: 0.72),
+            shape: const CircleBorder(),
+            child: InkWell(
+              customBorder: const CircleBorder(),
+              onTap: _checking ? null : onTap,
+              child: SizedBox(
+                width: 62,
+                height: 62,
+                child: Center(
+                  child: label != null
+                      ? Text(
+                          label,
+                          style: const TextStyle(
+                              fontSize: 24,
+                              fontWeight: FontWeight.w600,
+                              color: AppColors.ink),
+                        )
+                      : Icon(icon, size: 22, color: AppColors.inkSoft),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }

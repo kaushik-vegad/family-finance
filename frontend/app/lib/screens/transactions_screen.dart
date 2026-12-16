@@ -1210,6 +1210,16 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
     return GradientBackdrop(
         child: Scaffold(
       backgroundColor: Colors.transparent,
+      floatingActionButton: isViewer
+          ? null
+          : FloatingActionButton(
+              onPressed: () async {
+                await widget.onAddTransaction();
+                if (mounted) await _loadTransactions(reset: true);
+              },
+              tooltip: 'Add transaction',
+              child: const Icon(Icons.add, size: 28),
+            ),
       bottomNavigationBar: isPhone
           ? PhoneNavBar(
               selectedSection: FinanceSection.transactions,

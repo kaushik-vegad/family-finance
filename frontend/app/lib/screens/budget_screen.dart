@@ -707,28 +707,28 @@ class _BudgetScreenState extends State<BudgetScreen> {
     String? footnote,
   }) {
     return SoftCard(
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.all(12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
               Container(
-                width: 30,
-                height: 30,
+                width: 26,
+                height: 26,
                 decoration: BoxDecoration(
                   color: color.withValues(alpha: 0.11),
-                  borderRadius: BorderRadius.circular(10),
+                  borderRadius: BorderRadius.circular(9),
                 ),
-                child: Icon(icon, color: color, size: 17),
+                child: Icon(icon, color: color, size: 15),
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: 6),
               Expanded(
                 child: Text(label,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
-                        color: AppColors.inkSoft, fontSize: 12)),
+                        color: AppColors.inkSoft, fontSize: 11.5)),
               ),
             ],
           ),
@@ -740,7 +740,7 @@ class _BudgetScreenState extends State<BudgetScreen> {
               value,
               maxLines: 1,
               style: TextStyle(
-                  fontSize: 17, fontWeight: FontWeight.w800, color: color),
+                  fontSize: 16, fontWeight: FontWeight.w800, color: color),
             ),
           ),
           if (footnote != null) ...[
@@ -757,10 +757,10 @@ class _BudgetScreenState extends State<BudgetScreen> {
 
   Widget _summaryRow(List<Widget> cards) {
     return LayoutBuilder(builder: (context, c) {
-      const gap = 14.0;
+      const gap = 10.0;
       final cols = c.maxWidth >= 720
           ? cards.length
-          : (cards.length >= 2 ? 2 : 1);
+          : (cards.length >= 3 ? 3 : cards.length);
       final w = (c.maxWidth - gap * (cols - 1)) / cols;
       return Wrap(
         spacing: gap,
@@ -1199,21 +1199,29 @@ class _BudgetScreenState extends State<BudgetScreen> {
               ),
               if (_canEdit) ...[
                 const SizedBox(height: 12),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
+                Row(
                   children: [
-                    FilledButton.icon(
-                      onPressed: _loading ? null : () => _showBudgetDialog(),
-                      icon: const Icon(Icons.add, size: 18),
-                      label: const Text('Add budget'),
+                    Expanded(
+                      child: FilledButton.icon(
+                        onPressed:
+                            _loading ? null : () => _showBudgetDialog(),
+                        icon: const Icon(Icons.add, size: 18),
+                        label: const Text('Add budget'),
+                      ),
                     ),
-                    OutlinedButton.icon(
-                      onPressed:
-                          _loading || _copying ? null : _copyLastMonth,
-                      icon:
-                          const Icon(Icons.content_copy_outlined, size: 18),
-                      label: const Text('Copy last month'),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed:
+                            _loading || _copying ? null : _copyLastMonth,
+                        icon: const Icon(Icons.content_copy_outlined,
+                            size: 18),
+                        label: Text(
+                          _copying ? 'Copying…' : 'Copy last month',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
                     ),
                   ],
                 ),

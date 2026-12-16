@@ -69,6 +69,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
   final Set<String> _reversedTransactionIds = <String>{};
   final Map<String, int> _marketValues = <String, int>{};
 
+  /// Searching and filtering accounts are both out of the way until wanted:
+  /// the page should start with the accounts themselves.
+  bool _accountSearchOpen = false;
+  bool _accountFiltersOpen = false;
+
   /// What was read from the bill being added, kept until the transaction it
   /// belongs to exists.
   ParsedBill? _pendingBill;
@@ -1533,56 +1538,38 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 ],
               ),
               const SizedBox(height: 20),
-              Wrap(
-                spacing: 12,
-                runSpacing: 12,
-                children: [
-                  _accountStatCard(
-                    'Total accounts',
-                    '${accounts.length}',
-                    Icons.account_balance_wallet_outlined,
-                    AppColors.violet,
-                  ),
-                  _accountStatCard(
-                    'Personal accounts',
-                    '${accounts.where((account) => account['visibility'] == 'personal').length}',
-                    Icons.person_outline,
-                    AppColors.positive,
-                  ),
-                  _accountStatCard(
-                    'Shared accounts',
-                    '${accounts.where((account) => account['visibility'] == 'shared').length}',
-                    Icons.groups_outlined,
-                    AppColors.violet,
-                  ),
-                ],
-              ),
+              _statRow([
+                ('Total', '${accounts.length}',
+                    Icons.account_balance_wallet_outlined, AppColors.violet),
+                (
+                  'Personal',
+                  '${accounts.where((account) => account['visibility'] == 'personal').length}',
+                  Icons.person_outline,
+                  AppColors.positive
+                ),
+                (
+                  'Shared',
+                  '${accounts.where((account) => account['visibility'] == 'shared').length}',
+                  Icons.groups_outlined,
+                  AppColors.violet
+                ),
+              ]),
               if (currencies.isNotEmpty) ...[
-                const SizedBox(height: 22),
-                Text(
-                  'Balances by currency',
-                  style: Theme.of(context)
-                      .textTheme
-                      .titleMedium
-                      ?.copyWith(fontWeight: FontWeight.w800),
-                ),
-                const SizedBox(height: 10),
-                Wrap(
-                  spacing: 12,
-                  runSpacing: 12,
-                  children: currencies.map((currency) {
-                    final currencyAccounts = accounts
-                        .where(
-                            (account) => account['currency_code'] == currency)
-                        .toList();
-                    return _accountStatCard(
-                      currency,
-                      _money(_totalBalance(currencyAccounts), currency),
+                const SizedBox(height: 14),
+                _statRow([
+                  for (final currency in currencies)
+                    (
+                      'Balance · $currency',
+                      _money(
+                          _totalBalance(accounts
+                              .where((account) =>
+                                  account['currency_code'] == currency)
+                              .toList()),
+                          currency),
                       Icons.payments_outlined,
-                      AppColors.violet,
-                    );
-                  }).toList(),
-                ),
+                      AppColors.violet
+                    ),
+                ]),
               ],
               const SizedBox(height: 24),
               Row(
@@ -1603,97 +1590,102 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 ],
               ),
               const SizedBox(height: 12),
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(14),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: [
-                          _accountFilterChip('All accounts', 'all'),
-                          _accountFilterChip('Personal', 'personal'),
-                          _accountFilterChip('Shared', 'shared'),
-                        ],
-                      ),
+              SoftCard(
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        _accountFilterChip('All accounts', 'all'),
+                        _accountFilterChip('Personal', 'personal'),
+                        _accountFilterChip('Shared', 'shared'),
+                      ],
+                    ),
+                    // The search box belongs to the magnifier in the bar; the
+                    // rest of the filters stay folded away until wanted.
+                    if (_accountSearchOpen) ...[
                       const SizedBox(height: 12),
-                      LayoutBuilder(
-                        builder: (context, constraints) {
-                          final search = TextField(
-                            controller: _accountSearchController,
-                            onChanged: (value) =>
-                                setState(() => _accountSearch = value),
-                            decoration: InputDecoration(
-                              labelText: 'Search accounts',
-                              hintText: 'Name, bank, last 4 digits or currency',
-                              prefixIcon: const Icon(Icons.search),
-                              suffixIcon: _accountSearch.isEmpty
-                                  ? null
-                                  : IconButton(
-                                      tooltip: 'Clear search',
-                                      onPressed: () {
-                                        _accountSearchController.clear();
-                                        setState(() => _accountSearch = '');
-                                      },
-                                      icon: const Icon(Icons.close),
-                                    ),
-                            ),
-                          );
-                          final typeFilter = DropdownButtonFormField<String>(
-                            initialValue: _accountTypeFilter,
-                            isExpanded: true,
-                            decoration: const InputDecoration(
-                              labelText: 'Account type',
-                              prefixIcon: Icon(Icons.filter_list),
-                            ),
-                            items: const [
-                              DropdownMenuItem(
-                                  value: 'all', child: Text('All types')),
-                              DropdownMenuItem(
-                                  value: 'bank', child: Text('Bank')),
-                              DropdownMenuItem(
-                                  value: 'cash', child: Text('Cash')),
-                              DropdownMenuItem(
-                                  value: 'wallet', child: Text('Wallet')),
-                              DropdownMenuItem(
-                                  value: 'credit_card',
-                                  child: Text('Credit card')),
-                              DropdownMenuItem(
-                                  value: 'investment',
-                                  child: Text('Investment')),
-                              DropdownMenuItem(
-                                  value: 'loan', child: Text('Loan')),
-                              DropdownMenuItem(
-                                  value: 'receivable',
-                                  child: Text('Money lent')),
-                              DropdownMenuItem(
-                                  value: 'other', child: Text('Other')),
-                            ],
-                            onChanged: (value) => setState(
-                                () => _accountTypeFilter = value ?? 'all'),
-                          );
-                          if (constraints.maxWidth < 620) {
-                            return Column(
-                              children: [
-                                search,
-                                const SizedBox(height: 10),
-                                typeFilter,
-                              ],
-                            );
-                          }
-                          return Row(
-                            children: [
-                              Expanded(flex: 3, child: search),
-                              const SizedBox(width: 12),
-                              Expanded(flex: 2, child: typeFilter),
-                            ],
-                          );
-                        },
+                      TextField(
+                        controller: _accountSearchController,
+                        autofocus: true,
+                        onChanged: (value) =>
+                            setState(() => _accountSearch = value),
+                        decoration: InputDecoration(
+                          hintText:
+                              'Name, bank, last 4 digits or currency',
+                          prefixIcon: const Icon(Icons.search),
+                          suffixIcon: _accountSearch.isEmpty
+                              ? null
+                              : IconButton(
+                                  tooltip: 'Clear search',
+                                  onPressed: () {
+                                    _accountSearchController.clear();
+                                    setState(() => _accountSearch = '');
+                                  },
+                                  icon: const Icon(Icons.close),
+                                ),
+                        ),
                       ),
                     ],
-                  ),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton.icon(
+                        style: TextButton.styleFrom(
+                          padding: EdgeInsets.zero,
+                          alignment: Alignment.centerLeft,
+                        ),
+                        onPressed: () => setState(() =>
+                            _accountFiltersOpen = !_accountFiltersOpen),
+                        icon: Icon(
+                            _accountFiltersOpen
+                                ? Icons.expand_less
+                                : Icons.tune_rounded,
+                            size: 18),
+                        label: Text(_accountFiltersOpen
+                            ? 'Hide filters'
+                            : 'Filters'),
+                      ),
+                    ),
+                    if (_accountFiltersOpen) ...[
+                      const SizedBox(height: 10),
+                      DropdownButtonFormField<String>(
+                        initialValue: _accountTypeFilter,
+                        isExpanded: true,
+                        decoration: const InputDecoration(
+                          labelText: 'Account type',
+                          prefixIcon: Icon(Icons.filter_list),
+                        ),
+                        items: const [
+                          DropdownMenuItem(
+                              value: 'all', child: Text('All types')),
+                          DropdownMenuItem(
+                              value: 'bank', child: Text('Bank')),
+                          DropdownMenuItem(
+                              value: 'cash', child: Text('Cash')),
+                          DropdownMenuItem(
+                              value: 'wallet', child: Text('Wallet')),
+                          DropdownMenuItem(
+                              value: 'credit_card',
+                              child: Text('Credit card')),
+                          DropdownMenuItem(
+                              value: 'investment',
+                              child: Text('Investment')),
+                          DropdownMenuItem(
+                              value: 'loan', child: Text('Loan')),
+                          DropdownMenuItem(
+                              value: 'receivable',
+                              child: Text('Money lent')),
+                          DropdownMenuItem(
+                              value: 'other', child: Text('Other')),
+                        ],
+                        onChanged: (value) => setState(
+                            () => _accountTypeFilter = value ?? 'all'),
+                      ),
+                    ],
+                  ],
                 ),
               ),
               const SizedBox(height: 16),
@@ -1719,50 +1711,79 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
+  /// Small tiles, as many to a line as fit: three on a phone, so the page
+  /// starts with the accounts rather than with a screenful of counters.
+  Widget _statRow(List<(String, String, IconData, Color)> tiles) {
+    if (tiles.isEmpty) return const SizedBox.shrink();
+    return LayoutBuilder(
+      builder: (context, box) {
+        const gap = 10.0;
+        final columns = box.maxWidth >= 720
+            ? tiles.length.clamp(1, 4)
+            : (tiles.length >= 3 ? 3 : tiles.length);
+        final width = (box.maxWidth - gap * (columns - 1)) / columns;
+        return Wrap(
+          spacing: gap,
+          runSpacing: gap,
+          children: [
+            for (final tile in tiles)
+              SizedBox(
+                width: width,
+                child: _accountStatCard(
+                    tile.$1, tile.$2, tile.$3, tile.$4),
+              ),
+          ],
+        );
+      },
+    );
+  }
+
   Widget _accountStatCard(
     String label,
     String value,
     IconData icon,
     Color tint,
   ) {
-    return SizedBox(
-      width: 250,
-      child: Card(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Row(
+    return SoftCard(
+      padding: const EdgeInsets.all(12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
             children: [
               Container(
-                width: 42,
-                height: 42,
+                width: 26,
+                height: 26,
                 decoration: BoxDecoration(
                   color: tint.withValues(alpha: 0.11),
-                  borderRadius: BorderRadius.circular(13),
+                  borderRadius: BorderRadius.circular(9),
                 ),
-                child: Icon(icon, color: tint),
+                child: Icon(icon, color: tint, size: 15),
               ),
-              const SizedBox(width: 12),
+              const SizedBox(width: 6),
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(label,
-                        style: TextStyle(
-                            color: AppColors.inkSoft, fontSize: 12)),
-                    const SizedBox(height: 4),
-                    Text(
-                      value,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                          fontSize: 17, fontWeight: FontWeight.w800),
-                    ),
-                  ],
-                ),
+                child: Text(label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                        color: AppColors.inkSoft, fontSize: 11.5)),
               ),
             ],
           ),
-        ),
+          const SizedBox(height: 7),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              value,
+              maxLines: 1,
+              style: const TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w800,
+                  color: AppColors.ink),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -1941,6 +1962,21 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 label: Text(isFamilyWorkspace ? 'Family' : 'Personal'),
                 visualDensity: VisualDensity.compact,
               ),
+            ),
+          if (_activeSection == FinanceSection.accounts)
+            IconButton(
+              tooltip: _accountSearchOpen ? 'Close search' : 'Search accounts',
+              onPressed: () {
+                setState(() {
+                  _accountSearchOpen = !_accountSearchOpen;
+                  if (!_accountSearchOpen) {
+                    _accountSearchController.clear();
+                    _accountSearch = '';
+                  }
+                });
+              },
+              icon: Icon(
+                  _accountSearchOpen ? Icons.search_off : Icons.search),
             ),
           IconButton(
               tooltip: _urgentReminders == 0
