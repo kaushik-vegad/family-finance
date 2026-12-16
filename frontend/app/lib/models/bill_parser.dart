@@ -181,7 +181,7 @@ List<_Amount> _amountsIn(String line) {
 final _subtotalWords = RegExp(r'sub\s*-?\s*total|taxable');
 final _savingWords = RegExp(r'saving|saved|you\s+save');
 final _strongTotalWords = RegExp(
-    r'grand\s*total|net\s*payable|amount\s*payable|total\s*payable|payable\s*amount|amount\s*to\s*pay|\bto\s*pay\b|\bamount\s*due\b|\bbalance\s*due\b');
+    r'(card|cash|upi|wallet|net\s*banking)\s*payment|payment\s*by\s*(card|cash|upi)|amount\s*received|grand\s*total|net\s*payable|amount\s*payable|total\s*payable|payable\s*amount|amount\s*to\s*pay|\bto\s*pay\b|\bamount\s*due\b|\bbalance\s*due\b');
 final _mediumTotalWords = RegExp(
     r'invoice\s*(total|value)|order\s*total|total\s*amount|net\s*amount|net\s*total|bill\s*amount|bill\s*total|total\s*bill|amount\s*paid|total\s*paid|paid\s*amount|total\s*value|total\s*due');
 final _plainTotalWord = RegExp(r'\btotal\b');

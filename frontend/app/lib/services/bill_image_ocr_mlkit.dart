@@ -6,21 +6,33 @@ import 'dart:io' show Platform;
 
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
 
+import '../models/ocr_rows.dart';
+
 /// ML Kit only exists on Android and iOS.
 bool get photoScanSupported => Platform.isAndroid || Platform.isIOS;
 
-/// Returns the text in the image, one line of the bill per line of text.
+/// Returns the text in the image, one printed row of the bill per line.
+///
+/// ML Kit groups what it reads into blocks, and on a bill a block is usually
+/// a column, so its own order puts every product name first and every price
+/// after. Each line is placed back into its row by where it sits on the
+/// photo, so a product and its price end up on the same line again.
 Future<String> recognizeImageFile(String path) async {
   final recognizer = TextRecognizer(script: TextRecognitionScript.latin);
   try {
     final result = await recognizer.processImage(InputImage.fromFilePath(path));
-    final text = StringBuffer();
-    for (final block in result.blocks) {
-      for (final line in block.lines) {
-        text.writeln(line.text);
-      }
-    }
-    return text.toString();
+    final pieces = <OcrPiece>[
+      for (final block in result.blocks)
+        for (final line in block.lines)
+          OcrPiece(
+            line.text,
+            line.boundingBox.left,
+            line.boundingBox.top,
+            line.boundingBox.right,
+            line.boundingBox.bottom,
+          ),
+    ];
+    return rowsFromPieces(pieces);
   } finally {
     await recognizer.close();
   }
