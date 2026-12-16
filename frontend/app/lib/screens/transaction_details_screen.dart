@@ -59,6 +59,10 @@ class _TransactionDetailsScreenState extends State<TransactionDetailsScreen> {
 
   Map<String, dynamic> get _row => widget.transaction;
 
+  /// True when this entry is one of several written from the same bill.
+  bool get _fromSplitBill =>
+      (_row['bill_id']?.toString() ?? '').isNotEmpty;
+
   @override
   void initState() {
     super.initState();
@@ -68,7 +72,10 @@ class _TransactionDetailsScreenState extends State<TransactionDetailsScreen> {
   Future<void> _loadBill() async {
     final id = _row['id']?.toString();
     if (id == null) return;
-    final bill = await _bills.loadForTransaction(id);
+    // An entry saved a line at a time points at its bill; one saved whole is
+    // pointed at by the bill.
+    final bill = await _bills.loadForTransaction(id,
+        billId: _row['bill_id']?.toString());
     if (!mounted || bill == null) return;
     setState(() => _bill = bill);
     // Only needed once there is a bill to put categories on.
@@ -436,7 +443,11 @@ class _TransactionDetailsScreenState extends State<TransactionDetailsScreen> {
 
   Widget _itemsCard(SavedBill bill) {
     final money = moneyFormat(_currency);
-    final difference = _amountMinor - bill.itemsTotalMinor;
+    // One entry per line: the lines belong to the whole bill, not to this
+    // entry, so they are measured against the bill's own total.
+    final against =
+        _fromSplitBill ? (bill.totalMinor ?? bill.itemsTotalMinor) : _amountMinor;
+    final difference = against - bill.itemsTotalMinor;
 
     return SoftCard(
       child: Column(
@@ -445,15 +456,18 @@ class _TransactionDetailsScreenState extends State<TransactionDetailsScreen> {
           CardTitle('What was bought (${bill.items.length})'),
           const SizedBox(height: 4),
           Text(
-            widget.canWrite
-                ? 'Tap a line to rename it or put it under its own category.'
-                : 'Read from the bill.',
+            _fromSplitBill
+                ? 'This is one of ${bill.items.length} entries written from '
+                    'this bill.'
+                : widget.canWrite
+                    ? 'Tap a line to rename it or put it under its own category.'
+                    : 'Read from the bill.',
             style: const TextStyle(color: AppColors.inkSoft, fontSize: 12),
           ),
           const SizedBox(height: 10),
           for (final item in bill.items)
             InkWell(
-              onTap: widget.canWrite && !widget.isReversed
+              onTap: widget.canWrite && !widget.isReversed && !_fromSplitBill
                   ? () => _editItem(bill, item)
                   : null,
               borderRadius: BorderRadius.circular(12),
@@ -502,13 +516,15 @@ class _TransactionDetailsScreenState extends State<TransactionDetailsScreen> {
           const Divider(height: 22, color: AppColors.outline),
           Row(
             children: [
-              const Expanded(
-                child: Text('Lines add up to',
-                    style:
-                        TextStyle(color: AppColors.inkSoft, fontSize: 12.5)),
+              Expanded(
+                child: Text(
+                    _fromSplitBill ? 'The bill came to' : 'Lines add up to',
+                    style: const TextStyle(
+                        color: AppColors.inkSoft, fontSize: 12.5)),
               ),
               Text(
-                money.format(bill.itemsTotalMinor / 100),
+                money.format(
+                    (_fromSplitBill ? against : bill.itemsTotalMinor) / 100),
                 style: const TextStyle(
                     color: AppColors.ink,
                     fontSize: 13,
@@ -639,7 +655,8 @@ class _TransactionDetailsScreenState extends State<TransactionDetailsScreen> {
   Future<void> _reloadBill() async {
     final id = _row['id']?.toString();
     if (id == null) return;
-    final bill = await _bills.loadForTransaction(id);
+    final bill = await _bills.loadForTransaction(id,
+        billId: _row['bill_id']?.toString());
     if (mounted) setState(() => _bill = bill);
   }
 
@@ -648,6 +665,8 @@ class _TransactionDetailsScreenState extends State<TransactionDetailsScreen> {
   bool _canSplit() {
     final bill = _bill;
     if (bill == null || bill.items.isEmpty) return false;
+    // Already one entry per line: splitting again would count it twice.
+    if (_fromSplitBill) return false;
     if (!widget.canWrite || widget.isReversed || widget.isReversal) {
       return false;
     }
