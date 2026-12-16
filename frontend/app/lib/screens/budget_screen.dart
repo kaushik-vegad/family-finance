@@ -707,46 +707,49 @@ class _BudgetScreenState extends State<BudgetScreen> {
     String? footnote,
   }) {
     return SoftCard(
-      padding: const EdgeInsets.all(16),
-      child: Row(
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Container(
-            width: 44,
-            height: 44,
-            decoration: BoxDecoration(
-              color: color.withValues(alpha: 0.11),
-              borderRadius: BorderRadius.circular(14),
-            ),
-            child: Icon(icon, color: color),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(label,
+          Row(
+            children: [
+              Container(
+                width: 30,
+                height: 30,
+                decoration: BoxDecoration(
+                  color: color.withValues(alpha: 0.11),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Icon(icon, color: color, size: 17),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
                         color: AppColors.inkSoft, fontSize: 12)),
-                const SizedBox(height: 4),
-                FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    value,
-                    maxLines: 1,
-                    style: const TextStyle(
-                        fontSize: 19, fontWeight: FontWeight.w700),
-                  ),
-                ),
-                if (footnote != null) ...[
-                  const SizedBox(height: 2),
-                  Text(footnote,
-                      style: const TextStyle(
-                          color: AppColors.inkSoft, fontSize: 11)),
-                ],
-              ],
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              value,
+              maxLines: 1,
+              style: TextStyle(
+                  fontSize: 17, fontWeight: FontWeight.w800, color: color),
             ),
           ),
+          if (footnote != null) ...[
+            const SizedBox(height: 3),
+            Text(footnote,
+                maxLines: 2,
+                style: const TextStyle(
+                    color: AppColors.inkSoft, fontSize: 11)),
+          ],
         ],
       ),
     );
@@ -755,7 +758,9 @@ class _BudgetScreenState extends State<BudgetScreen> {
   Widget _summaryRow(List<Widget> cards) {
     return LayoutBuilder(builder: (context, c) {
       const gap = 14.0;
-      final cols = c.maxWidth >= 720 ? cards.length : 1;
+      final cols = c.maxWidth >= 720
+          ? cards.length
+          : (cards.length >= 2 ? 2 : 1);
       final w = (c.maxWidth - gap * (cols - 1)) / cols;
       return Wrap(
         spacing: gap,
@@ -1186,39 +1191,33 @@ class _BudgetScreenState extends State<BudgetScreen> {
             key: const PageStorageKey<String>('budget-page-list'),
             padding: const EdgeInsets.fromLTRB(20, 28, 20, 40),
             children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        ScreenTitle(title: 'Monthly Budget', subtitle: 'Plan category limits and keep track of household spending.'),
-                      ],
-                    ),
-                  ),
-                  if (_canEdit)
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        OutlinedButton.icon(
-                          onPressed:
-                              _loading || _copying ? null : _copyLastMonth,
-                          icon: const Icon(Icons.content_copy_outlined,
-                              size: 18),
-                          label: const Text('Copy last month'),
-                        ),
-                        FilledButton.icon(
-                          onPressed:
-                              _loading ? null : () => _showBudgetDialog(),
-                          icon: const Icon(Icons.add, size: 18),
-                          label: const Text('Add budget'),
-                        ),
-                      ],
-                    ),
-                ],
+              // The heading sits on its own line: beside the buttons it was
+              // squeezed down to one word a line on a phone.
+              const ScreenTitle(
+                title: 'Monthly Budget',
+                subtitle: 'Category limits, and how the month is going.',
               ),
+              if (_canEdit) ...[
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    FilledButton.icon(
+                      onPressed: _loading ? null : () => _showBudgetDialog(),
+                      icon: const Icon(Icons.add, size: 18),
+                      label: const Text('Add budget'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed:
+                          _loading || _copying ? null : _copyLastMonth,
+                      icon:
+                          const Icon(Icons.content_copy_outlined, size: 18),
+                      label: const Text('Copy last month'),
+                    ),
+                  ],
+                ),
+              ],
               if (widget.workspaceType == 'family') ...[
                 const SizedBox(height: 14),
                 SizedBox(
@@ -1292,11 +1291,6 @@ class _BudgetScreenState extends State<BudgetScreen> {
                           .toList(),
                       onChanged: _loading ? null : _changeCurrency,
                     ),
-                  ),
-                  OutlinedButton.icon(
-                    onPressed: _loading ? null : _loadBudgetData,
-                    icon: const Icon(Icons.refresh, size: 18),
-                    label: const Text('Refresh'),
                   ),
                 ],
               ),

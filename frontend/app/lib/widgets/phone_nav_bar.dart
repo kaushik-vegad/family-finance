@@ -19,14 +19,14 @@ class PhoneNavBar extends StatelessWidget {
     FinanceSection.dashboard,
     FinanceSection.transactions,
     FinanceSection.budget,
-    FinanceSection.reports,
+    FinanceSection.accounts,
   ];
 
   static const _labels = {
     FinanceSection.dashboard: 'Home',
     FinanceSection.transactions: 'Spend',
     FinanceSection.budget: 'Budget',
-    FinanceSection.reports: 'Reports',
+    FinanceSection.accounts: 'Accounts',
   };
 
   Future<void> _openMore(BuildContext context) async {
