@@ -4,6 +4,8 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../widgets/app_lock_settings_card.dart';
 import '../widgets/skeleton.dart';
+import 'package:package_info_plus/package_info_plus.dart';
+import '../widgets/password_dialogs.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({
@@ -193,6 +195,37 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
+  static String _roleLabel(String role) => switch (role) {
+        'owner' => 'Owner',
+        'admin' => 'Admin',
+        'member' => 'Member',
+        'viewer' => 'Viewer (read only)',
+        _ => role,
+      };
+
+  Future<void> _confirmSignOut() async {
+    final yes = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Sign out?'),
+        content: const Text(
+            'You will need your email and password to sign in again. Your '
+            'data stays safe in your account.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Sign out'),
+          ),
+        ],
+      ),
+    );
+    if (yes == true) await Supabase.instance.client.auth.signOut();
+  }
+
   Widget _infoRow(IconData icon, String title, String value, {bool last = false}) {
     return Container(
       padding: const EdgeInsets.symmetric(vertical: 14),
@@ -346,27 +379,58 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
             const SizedBox(height: 18),
             _sectionCard(
-              title: 'Security & Access',
-              description: 'Your current account and household permissions.',
+              title: 'Account',
+              description: 'Who is signed in, and what they can do here.',
               icon: Icons.shield_outlined,
               children: [
-                _infoRow(Icons.verified_user_outlined, 'Account status',
-                    'Authenticated'),
-                _infoRow(Icons.groups_outlined, 'Household role',
-                    widget.role.toUpperCase()),
-                _infoRow(
-                  Icons.lock_outline,
-                  'Data access',
-                  'Household data is protected by Supabase authentication '
-                      'and row-level security policies.',
-                  last: user == null,
-                ),
                 if (user != null)
-                  _infoRow(Icons.alternate_email, 'Signed-in account',
-                      user.email ?? 'Email unavailable',
-                      last: true),
+                  _infoRow(Icons.alternate_email, 'Signed in as',
+                      user.email ?? 'Email unavailable'),
+                _infoRow(Icons.groups_outlined, 'Your role here',
+                    _roleLabel(widget.role),
+                    last: true),
+                const SizedBox(height: 14),
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 10,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: () => showChangePasswordDialog(context),
+                      icon: const Icon(Icons.password_rounded, size: 18),
+                      label: const Text('Change password'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: _confirmSignOut,
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppColors.negative,
+                        side: BorderSide(
+                            color: AppColors.negative.withValues(alpha: 0.4)),
+                      ),
+                      icon: const Icon(Icons.logout_rounded, size: 18),
+                      label: const Text('Sign out'),
+                    ),
+                  ],
+                ),
               ],
             ),
+            const SizedBox(height: 22),
+            Center(
+              child: FutureBuilder<PackageInfo>(
+                future: PackageInfo.fromPlatform(),
+                builder: (context, snapshot) {
+                  final info = snapshot.data;
+                  return Text(
+                    info == null
+                        ? 'Family Finance'
+                        : 'Family Finance ${info.version} '
+                            '(build ${info.buildNumber})',
+                    style: const TextStyle(
+                        color: AppColors.inkSoft, fontSize: 12.5),
+                  );
+                },
+              ),
+            ),
+            const SizedBox(height: 8),
           ],
         ),
       ),

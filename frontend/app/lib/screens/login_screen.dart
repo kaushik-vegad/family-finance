@@ -1,6 +1,7 @@
 import '../theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../widgets/password_dialogs.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -145,7 +146,18 @@ class _LoginScreenState extends State<LoginScreen> {
                   ),
                   validator: (value) => (value == null || value.length < 8) ? 'Use at least 8 characters' : null,
                 ),
-                const SizedBox(height: 22),
+                if (!_register)
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: TextButton(
+                      onPressed: _busy
+                          ? null
+                          : () => showForgotPasswordDialog(context,
+                              email: _email.text.trim()),
+                      child: const Text('Forgot password?'),
+                    ),
+                  ),
+                SizedBox(height: _register ? 22 : 8),
                 FilledButton(
                   onPressed: _busy ? null : _submit,
                   style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 16)),
