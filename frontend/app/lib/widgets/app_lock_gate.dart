@@ -188,63 +188,79 @@ class _LockScreenState extends State<LockScreen> {
       child: Material(
         color: Colors.transparent,
         child: SafeArea(
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 360),
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.symmetric(horizontal: 28),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Container(
-                      width: 56,
-                      height: 56,
-                      decoration: const BoxDecoration(
-                        gradient: AppGradients.primary,
-                        shape: BoxShape.circle,
-                      ),
-                      child: const Icon(Icons.lock_rounded,
-                          color: Colors.white, size: 26),
-                    ),
-                    const SizedBox(height: 18),
-                    const Text(
-                      'Enter your PIN',
-                      style: TextStyle(
-                          fontSize: 21,
-                          fontWeight: FontWeight.w700,
-                          color: AppColors.ink),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      _checking ? 'Checking…' : 'Family Finance is locked',
-                      style: const TextStyle(
-                          color: AppColors.inkSoft, fontSize: 13),
-                    ),
-                    const SizedBox(height: 26),
-                    _dots(),
-                    SizedBox(
-                      height: 34,
-                      child: _message == null
-                          ? null
-                          : Padding(
-                              padding: const EdgeInsets.only(top: 12),
-                              child: Text(
-                                _message!,
-                                textAlign: TextAlign.center,
-                                style: const TextStyle(
-                                    color: AppColors.negative, fontSize: 12.5),
+          // The heading sits in the upper part of the screen and the keypad
+          // in the lower part, where a thumb reaches, as a phone's own lock
+          // screen does. On a short screen, or sideways, it scrolls instead.
+          child: LayoutBuilder(
+            builder: (context, box) => SingleChildScrollView(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(minHeight: box.maxHeight),
+                child: IntrinsicHeight(
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 380),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 24, vertical: 16),
+                        child: Column(
+                          children: [
+                            const Spacer(flex: 2),
+                            Container(
+                              width: 64,
+                              height: 64,
+                              decoration: const BoxDecoration(
+                                gradient: AppGradients.primary,
+                                shape: BoxShape.circle,
                               ),
+                              child: const Icon(Icons.lock_rounded,
+                                  color: Colors.white, size: 30),
                             ),
+                            const SizedBox(height: 20),
+                            const Text(
+                              'Enter your PIN',
+                              style: TextStyle(
+                                  fontSize: 24,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppColors.ink),
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              _checking
+                                  ? 'Checking…'
+                                  : 'Family Finance is locked',
+                              style: const TextStyle(
+                                  color: AppColors.inkSoft, fontSize: 14),
+                            ),
+                            const SizedBox(height: 28),
+                            _dots(),
+                            SizedBox(
+                              height: 40,
+                              child: _message == null
+                                  ? null
+                                  : Padding(
+                                      padding: const EdgeInsets.only(top: 14),
+                                      child: Text(
+                                        _message!,
+                                        textAlign: TextAlign.center,
+                                        style: const TextStyle(
+                                            color: AppColors.negative,
+                                            fontSize: 13),
+                                      ),
+                                    ),
+                            ),
+                            const Spacer(),
+                            _keypad(),
+                            const SizedBox(height: 12),
+                            TextButton(
+                              onPressed: () =>
+                                  Supabase.instance.client.auth.signOut(),
+                              child: const Text('Forgot PIN? Sign out'),
+                            ),
+                          ],
+                        ),
+                      ),
                     ),
-                    const SizedBox(height: 6),
-                    _keypad(),
-                    const SizedBox(height: 10),
-                    TextButton(
-                      onPressed: () =>
-                          Supabase.instance.client.auth.signOut(),
-                      child: const Text('Forgot PIN? Sign out'),
-                    ),
-                  ],
+                  ),
                 ),
               ),
             ),
@@ -262,9 +278,9 @@ class _LockScreenState extends State<LockScreen> {
         for (var i = 0; i < 6; i++)
           AnimatedContainer(
             duration: const Duration(milliseconds: 120),
-            margin: const EdgeInsets.symmetric(horizontal: 7),
-            width: i < _entered.length ? 14 : 12,
-            height: i < _entered.length ? 14 : 12,
+            margin: const EdgeInsets.symmetric(horizontal: 9),
+            width: i < _entered.length ? 17 : 15,
+            height: i < _entered.length ? 17 : 15,
             decoration: BoxDecoration(
               shape: BoxShape.circle,
               color: i < _entered.length
@@ -307,7 +323,7 @@ class _LockScreenState extends State<LockScreen> {
             ),
           ],
         ),
-        const SizedBox(height: 8),
+        const SizedBox(height: 10),
         // A longer PIN needs this; a four-digit one unlocks on its own.
         AnimatedOpacity(
           opacity: _entered.length > _unlockAtLength ? 1 : 0,
@@ -332,7 +348,12 @@ class _LockScreenState extends State<LockScreen> {
         semantics: digit,
       );
 
-  Widget _blank() => const SizedBox(width: 78, height: 70);
+  Widget _blank() => const SizedBox(width: _keyCell, height: _keyRow);
+
+  // Sized for a thumb: a phone's own keypad keys are about this big.
+  static const double _keyCell = 96;
+  static const double _keyRow = 86;
+  static const double _keyFace = 74;
 
   Widget _action({
     String? label,
@@ -344,8 +365,8 @@ class _LockScreenState extends State<LockScreen> {
       button: true,
       label: semantics,
       child: SizedBox(
-        width: 78,
-        height: 70,
+        width: _keyCell,
+        height: _keyRow,
         child: Center(
           child: Material(
             color: Colors.white.withValues(alpha: 0.72),
@@ -354,18 +375,18 @@ class _LockScreenState extends State<LockScreen> {
               customBorder: const CircleBorder(),
               onTap: _checking ? null : onTap,
               child: SizedBox(
-                width: 62,
-                height: 62,
+                width: _keyFace,
+                height: _keyFace,
                 child: Center(
                   child: label != null
                       ? Text(
                           label,
                           style: const TextStyle(
-                              fontSize: 24,
+                              fontSize: 30,
                               fontWeight: FontWeight.w600,
                               color: AppColors.ink),
                         )
-                      : Icon(icon, size: 22, color: AppColors.inkSoft),
+                      : Icon(icon, size: 26, color: AppColors.inkSoft),
                 ),
               ),
             ),
