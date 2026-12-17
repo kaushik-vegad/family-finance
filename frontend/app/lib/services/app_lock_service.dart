@@ -67,4 +67,16 @@ class AppLockService {
   }
 
   Future<void> turnOff() => _save(null);
+
+  /// Keeps the PIN's length once it is known, for a PIN saved before the
+  /// length was. Only the number of digits is kept, never the digits.
+  Future<void> rememberPinLength(int length) async {
+    final current = settings.value;
+    if (current == null || current.pinLength != null) return;
+    try {
+      await _save(current.withPinLength(length).toMetadata());
+    } catch (_) {
+      // Learned again at the next unlock.
+    }
+  }
 }
