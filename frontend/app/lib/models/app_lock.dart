@@ -62,6 +62,7 @@ class AppLockSettings {
     required this.salt,
     required this.hash,
     required this.timeoutMinutes,
+    this.pinLength,
   });
 
   factory AppLockSettings.create(String pin, int timeoutMinutes,
@@ -71,6 +72,7 @@ class AppLockSettings {
       salt: salt,
       hash: hashPin(pin, salt),
       timeoutMinutes: timeoutMinutes,
+      pinLength: pin.length,
     );
   }
 
@@ -84,10 +86,14 @@ class AppLockSettings {
       return null;
     }
     final minutes = timeout is num ? timeout.toInt() : 5;
+    final length = raw['pin_length'];
     return AppLockSettings(
       salt: salt,
       hash: hash,
       timeoutMinutes: lockTimeoutOptions.contains(minutes) ? minutes : 5,
+      pinLength: length is num && length >= 4 && length <= 6
+          ? length.toInt()
+          : null,
     );
   }
 
@@ -95,14 +101,23 @@ class AppLockSettings {
   final String hash;
   final int timeoutMinutes;
 
+  /// How many digits the PIN has, so the lock screen shows that many dots.
+  /// Null for a PIN saved before this was kept; it is learned at the next
+  /// unlock.
+  final int? pinLength;
+
   Map<String, Object> toMetadata() => {
         'salt': salt,
         'hash': hash,
         'timeout_minutes': timeoutMinutes,
+        if (pinLength != null) 'pin_length': pinLength!,
       };
 
-  AppLockSettings withTimeout(int minutes) =>
-      AppLockSettings(salt: salt, hash: hash, timeoutMinutes: minutes);
+  AppLockSettings withTimeout(int minutes) => AppLockSettings(
+      salt: salt, hash: hash, timeoutMinutes: minutes, pinLength: pinLength);
+
+  AppLockSettings withPinLength(int length) => AppLockSettings(
+      salt: salt, hash: hash, timeoutMinutes: timeoutMinutes, pinLength: length);
 
   bool verify(String pin) => hashPin(pin, salt) == hash;
 }

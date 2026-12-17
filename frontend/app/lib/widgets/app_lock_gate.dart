@@ -132,18 +132,53 @@ class _LockScreenState extends State<LockScreen> {
   String? _message;
   bool _checking = false;
 
-  /// A PIN of this length unlocks as soon as the last digit is tapped. A
-  /// longer one needs the tick.
-  static const int _unlockAtLength = 4;
+  /// The PIN's length, when known: that many dots, and it unlocks as soon
+  /// as the last digit is tapped.
+  int? get _pinLength => widget.settings.pinLength;
+
+  /// How many dots to draw. With the length not yet known, four to start
+  /// with, growing as digits are typed.
+  int get _dotCount =>
+      _pinLength ?? (_entered.length < 4 ? 4 : _entered.length);
 
   void _tap(String digit) {
-    if (_checking || _entered.length >= 6) return;
+    if (_checking || _entered.length >= (_pinLength ?? 6)) return;
     HapticFeedback.selectionClick();
     setState(() {
       _entered += digit;
       _message = null;
     });
-    if (_entered.length == _unlockAtLength) _submit();
+    final length = _pinLength;
+    if (length != null) {
+      if (_entered.length == length) _submit();
+    } else if (_entered.length == 4 || _entered.length == 5) {
+      // The length is not known yet, so try quietly at four and five digits.
+      // A miss here is not counted: the PIN may simply be longer.
+      _tryQuietly();
+    } else if (_entered.length == 6) {
+      _submit();
+    }
+  }
+
+  Future<void> _tryQuietly() async {
+    final pin = _entered;
+    setState(() => _checking = true);
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    final ok = widget.settings.verify(pin);
+    if (!mounted) return;
+    if (ok) {
+      _unlocked(pin);
+      return;
+    }
+    setState(() => _checking = false);
+  }
+
+  void _unlocked(String pin) {
+    // Kept from now on, so the right number of dots shows next time.
+    if (_pinLength == null) {
+      AppLockService.instance.rememberPinLength(pin.length);
+    }
+    widget.onUnlocked();
   }
 
   void _backspace() {
@@ -165,7 +200,7 @@ class _LockScreenState extends State<LockScreen> {
     final ok = widget.settings.verify(pin);
     if (!mounted) return;
     if (ok) {
-      widget.onUnlocked();
+      _unlocked(pin);
       return;
     }
     _failed++;
@@ -270,12 +305,12 @@ class _LockScreenState extends State<LockScreen> {
     );
   }
 
-  /// One dot for each digit tapped, six in all.
+  /// One dot for each digit of the PIN, filled as they are tapped.
   Widget _dots() {
     return Row(
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
-        for (var i = 0; i < 6; i++)
+        for (var i = 0; i < _dotCount; i++)
           AnimatedContainer(
             duration: const Duration(milliseconds: 120),
             margin: const EdgeInsets.symmetric(horizontal: 9),
@@ -322,21 +357,6 @@ class _LockScreenState extends State<LockScreen> {
               semantics: 'Delete the last digit',
             ),
           ],
-        ),
-        const SizedBox(height: 10),
-        // A longer PIN needs this; a four-digit one unlocks on its own.
-        AnimatedOpacity(
-          opacity: _entered.length > _unlockAtLength ? 1 : 0,
-          duration: const Duration(milliseconds: 150),
-          child: SizedBox(
-            width: 200,
-            child: GradientButton(
-              label: 'Unlock',
-              onPressed: _entered.length > _unlockAtLength && !_checking
-                  ? _submit
-                  : null,
-            ),
-          ),
         ),
       ],
     );
