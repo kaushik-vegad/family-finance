@@ -47,7 +47,8 @@ class NetWorthService {
   Future<NetWorthData> load(String householdId) async {
     final accountRows = await _client
         .from('account_balances')
-        .select('id, account_type, currency_code, opening_balance_minor, created_at')
+        .select(
+            'id, name, account_type, currency_code, opening_balance_minor, created_at')
         .eq('household_id', householdId);
 
     final accounts = <HistoryAccount>[];
@@ -57,6 +58,7 @@ class NetWorthService {
       final created = DateTime.tryParse(row['created_at']?.toString() ?? '');
       accounts.add(HistoryAccount(
         id: id,
+        name: row['name']?.toString() ?? '',
         type: row['account_type']?.toString() ?? 'other',
         openingMinor: (row['opening_balance_minor'] as num?)?.toInt() ?? 0,
         createdAt: (created ?? DateTime.now()).toLocal(),

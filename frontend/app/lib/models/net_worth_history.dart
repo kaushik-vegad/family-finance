@@ -23,9 +23,11 @@ class HistoryAccount {
     required this.type,
     required this.openingMinor,
     required this.createdAt,
+    this.name = '',
   });
 
   final String id;
+  final String name;
   final String type;
   final int openingMinor;
   final DateTime createdAt;
@@ -164,6 +166,37 @@ List<NetWorthPoint> computeNetWorthSeries({
         liabilitiesMinor: liabilities[i],
       ),
   ];
+}
+
+/// What each account counts for on [date], worked out the same way as
+/// [computeNetWorthSeries]: positive values are things you own, negative
+/// values are things you owe. Accounts that did not exist yet, or are at
+/// zero, are left out. Owned values are listed largest first, then owed.
+List<(HistoryAccount, int)> accountValuesOn({
+  required List<HistoryAccount> accounts,
+  required List<BalanceEvent> events,
+  required List<Valuation> valuations,
+  required DateTime date,
+}) {
+  final result = <(HistoryAccount, int)>[];
+  for (final account in accounts) {
+    final point = computeNetWorthSeries(
+      accounts: [account],
+      events: [
+        for (final e in events)
+          if (e.accountId == account.id) e,
+      ],
+      valuations: [
+        for (final v in valuations)
+          if (v.accountId == account.id) v,
+      ],
+      dates: [date],
+    ).single;
+    final value = point.netMinor;
+    if (value != 0) result.add((account, value));
+  }
+  result.sort((a, b) => b.$2.abs().compareTo(a.$2.abs()));
+  return result;
 }
 
 /// How net worth moved between the first and last point of a series.

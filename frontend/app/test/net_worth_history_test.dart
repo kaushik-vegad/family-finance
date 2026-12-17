@@ -249,4 +249,36 @@ void main() {
       expect(summariseNetWorth(const []), isNull);
     });
   });
+
+  group('accountValuesOn', () {
+    test('lists each account, adding up to the series figures', () {
+      final date = DateTime(2026, 3, 31);
+      final values = accountValuesOn(
+        accounts: accounts,
+        events: events,
+        valuations: valuations,
+        date: date,
+      );
+      final point = computeNetWorthSeries(
+        accounts: accounts,
+        events: events,
+        valuations: valuations,
+        dates: [date],
+      ).single;
+      final own = values.where((v) => v.$2 > 0).fold<int>(0, (s, v) => s + v.$2);
+      final owe = values.where((v) => v.$2 < 0).fold<int>(0, (s, v) => s - v.$2);
+      expect(own, point.assetsMinor);
+      expect(owe, point.liabilitiesMinor);
+    });
+
+    test('leaves out accounts not yet opened', () {
+      final values = accountValuesOn(
+        accounts: [account('late', 'bank', 5000, DateTime(2026, 6, 1))],
+        events: const [],
+        valuations: const [],
+        date: DateTime(2026, 3, 31),
+      );
+      expect(values, isEmpty);
+    });
+  });
 }

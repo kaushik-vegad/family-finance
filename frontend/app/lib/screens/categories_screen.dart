@@ -15,10 +15,14 @@ class CategoriesScreen extends StatefulWidget {
     super.key,
     required this.householdId,
     required this.role,
+    this.searchOpen = false,
   });
 
   final String householdId;
   final String role;
+
+  /// Opened from the magnifier in the top bar.
+  final bool searchOpen;
 
   @override
   State<CategoriesScreen> createState() => _CategoriesScreenState();
@@ -34,6 +38,7 @@ class _CategoriesScreenState extends State<CategoriesScreen> {
   String _kind = 'expense';
   String _query = '';
   bool _showHidden = false;
+  final _searchController = TextEditingController();
 
   bool get _canEdit => widget.role != 'viewer';
 
@@ -47,6 +52,16 @@ class _CategoriesScreenState extends State<CategoriesScreen> {
   void didUpdateWidget(covariant CategoriesScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.householdId != widget.householdId) _load();
+    if (oldWidget.searchOpen && !widget.searchOpen) {
+      _searchController.clear();
+      _query = '';
+    }
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
   }
 
   Future<void> _load() async {
@@ -202,68 +217,102 @@ class _CategoriesScreenState extends State<CategoriesScreen> {
         categoriesOfKind(_all, _kind, includeHidden: true).length -
             categoriesOfKind(_all, _kind).length;
 
-    return Center(
+    return Scaffold(
+      backgroundColor: Colors.transparent,
+      floatingActionButton: _canEdit
+          ? FloatingActionButton(
+              onPressed: _busy || _loading ? null : _add,
+              tooltip: 'Add category',
+              child: const Icon(Icons.add, size: 28),
+            )
+          : null,
+      body: Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 900),
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(20, 28, 20, 40),
+          padding: const EdgeInsets.fromLTRB(20, 28, 20, 96),
           children: [
+            const ScreenTitle(
+              title: 'Categories',
+              subtitle:
+                  'One list used by transactions, budgets and recurring items.',
+            ),
+            const SizedBox(height: 16),
+            if (widget.searchOpen) ...[
+              TextField(
+                controller: _searchController,
+                autofocus: true,
+                decoration: InputDecoration(
+                  prefixIcon: const Icon(Icons.search),
+                  hintText: 'Search categories',
+                  suffixIcon: _query.isEmpty
+                      ? null
+                      : IconButton(
+                          tooltip: 'Clear search',
+                          onPressed: () {
+                            _searchController.clear();
+                            setState(() => _query = '');
+                          },
+                          icon: const Icon(Icons.close),
+                        ),
+                ),
+                onChanged: (value) => setState(() => _query = value),
+              ),
+              const SizedBox(height: 12),
+            ],
             Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      ScreenTitle(title: 'Categories', subtitle: 'One list used by transactions, budgets and recurring items.'),
-                    ],
-                  ),
-                ),
-                if (_canEdit)
-                  FilledButton.icon(
-                    onPressed: _busy || _loading ? null : _add,
-                    icon: const Icon(Icons.add, size: 18),
-                    label: const Text('Add category'),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 18),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                ChoiceChip(
-                  label: const Text('Expense'),
-                  selected: _kind == 'expense',
-                  onSelected: (_) => setState(() => _kind = 'expense'),
-                ),
-                ChoiceChip(
-                  label: const Text('Income'),
-                  selected: _kind == 'income',
-                  onSelected: (_) => setState(() => _kind = 'income'),
-                ),
-                SizedBox(
-                  width: 260,
-                  child: TextField(
-                    decoration: const InputDecoration(
-                      prefixIcon: Icon(Icons.search),
-                      hintText: 'Search categories',
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        ChoiceChip(
+                          label: const Text('Expense'),
+                          selected: _kind == 'expense',
+                          onSelected: (_) => setState(() => _kind = 'expense'),
+                        ),
+                        const SizedBox(width: 8),
+                        ChoiceChip(
+                          label: const Text('Income'),
+                          selected: _kind == 'income',
+                          onSelected: (_) => setState(() => _kind = 'income'),
+                        ),
+                        if (hiddenCount > 0 || _showHidden) ...[
+                          const SizedBox(width: 8),
+                          FilterChip(
+                            label: Text('Show hidden ($hiddenCount)'),
+                            selected: _showHidden,
+                            onSelected: (value) =>
+                                setState(() => _showHidden = value),
+                          ),
+                        ],
+                      ],
                     ),
-                    onChanged: (value) => setState(() => _query = value),
                   ),
                 ),
-                if (hiddenCount > 0 || _showHidden)
-                  FilterChip(
-                    label: Text('Show hidden ($hiddenCount)'),
-                    selected: _showHidden,
-                    onSelected: (value) => setState(() => _showHidden = value),
-                  ),
                 if (_canEdit)
-                  OutlinedButton.icon(
-                    onPressed: _busy || _loading ? null : _importAndAddDefaults,
-                    icon: const Icon(Icons.playlist_add, size: 18),
-                    label: const Text('Add defaults & import'),
+                  PopupMenuButton<String>(
+                    tooltip: 'More',
+                    icon: const Icon(Icons.more_vert),
+                    enabled: !_busy && !_loading,
+                    onSelected: (value) {
+                      if (value == 'missing') _importAndAddDefaults();
+                    },
+                    itemBuilder: (_) => const [
+                      PopupMenuItem(
+                        value: 'missing',
+                        child: ListTile(
+                          leading: Icon(Icons.playlist_add),
+                          title: Text('Find missing categories'),
+                          subtitle: Text(
+                              'Adds the standard list and any name already '
+                              'used in transactions, budgets or recurring '
+                              'items'),
+                          contentPadding: EdgeInsets.zero,
+                        ),
+                      ),
+                    ],
                   ),
               ],
             ),
@@ -361,6 +410,7 @@ class _CategoriesScreenState extends State<CategoriesScreen> {
             ),
           ],
         ),
+      ),
       ),
     );
   }

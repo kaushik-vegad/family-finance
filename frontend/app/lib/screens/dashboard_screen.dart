@@ -20,6 +20,7 @@ import '../services/bill_service.dart';
 import '../models/usage_ranking.dart';
 import '../services/local_snapshot.dart';
 import '../widgets/skeleton.dart';
+import '../widgets/stat_tiles.dart';
 import '../services/perf_log.dart';
 import '../services/reminder_service.dart';
 import 'statement_import_screen.dart';
@@ -77,6 +78,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   /// Searching and filtering accounts are both out of the way until wanted:
   /// the page should start with the accounts themselves.
   bool _accountSearchOpen = false;
+  bool _categorySearchOpen = false;
   bool _accountFiltersOpen = false;
 
   /// What was read from the bill being added, kept until the transaction it
@@ -653,12 +655,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
             _spendableTypes.contains(account['account_type']?.toString())
                 ? sum + ((account['current_balance_minor'] as num?)?.toInt() ?? 0)
                 : sum,
-      );
-
-  int _totalBalance(List<Map<String, dynamic>> accounts) => accounts.fold<int>(
-        0,
-        (sum, account) =>
-            sum + ((account['current_balance_minor'] as num?)?.toInt() ?? 0),
       );
 
   int _monthTotal(String type, String currency) {
@@ -1529,6 +1525,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       return CategoriesScreen(
         householdId: household['id'] as String,
         role: _role ?? 'viewer',
+        searchOpen: _categorySearchOpen,
       );
     }
 
@@ -1765,177 +1762,95 @@ class _DashboardScreenState extends State<DashboardScreen> {
             key: const PageStorageKey<String>('accounts-page-list'),
             padding: const EdgeInsets.fromLTRB(20, 28, 20, 40),
             children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        ScreenTitle(title: 'Accounts', subtitle: 'Manage the personal and shared accounts in this household.'),
-                      ],
-                    ),
-                  ),
-                  if (_role != 'viewer')
-                    FilledButton.icon(
-                      onPressed: _addAccount,
-                      icon: const Icon(Icons.add, size: 18),
-                      label: const Text('Add account'),
-                    ),
-                ],
-              ),
-              const SizedBox(height: 20),
-              _statRow([
-                ('Total', '${accounts.length}',
-                    Icons.account_balance_wallet_outlined, AppColors.violet),
-                (
-                  'Personal',
-                  '${accounts.where((account) => account['visibility'] == 'personal').length}',
-                  Icons.person_outline,
-                  AppColors.positive
-                ),
-                (
-                  'Shared',
-                  '${accounts.where((account) => account['visibility'] == 'shared').length}',
-                  Icons.groups_outlined,
-                  AppColors.violet
-                ),
-              ]),
-              if (currencies.isNotEmpty) ...[
-                const SizedBox(height: 14),
-                _statRow([
-                  for (final currency in currencies)
-                    (
-                      'Balance · $currency',
-                      _money(
-                          _totalBalance(accounts
-                              .where((account) =>
-                                  account['currency_code'] == currency)
-                              .toList()),
-                          currency),
-                      Icons.payments_outlined,
-                      AppColors.violet
-                    ),
-                ]),
-              ],
-              const SizedBox(height: 24),
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      'Your accounts',
-                      style: Theme.of(context)
-                          .textTheme
-                          .titleLarge
-                          ?.copyWith(fontWeight: FontWeight.w800),
-                    ),
-                  ),
-                  Text(
-                    '${visibleAccounts.length} of ${accounts.length}',
-                    style: TextStyle(color: AppColors.inkSoft),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              SoftCard(
-                padding: const EdgeInsets.all(14),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        _accountFilterChip('All accounts', 'all'),
-                        _accountFilterChip('Personal', 'personal'),
-                        _accountFilterChip('Shared', 'shared'),
-                      ],
-                    ),
-                    // The search box belongs to the magnifier in the bar; the
-                    // rest of the filters stay folded away until wanted.
-                    if (_accountSearchOpen) ...[
-                      const SizedBox(height: 12),
-                      TextField(
-                        controller: _accountSearchController,
-                        autofocus: true,
-                        onChanged: (value) =>
-                            setState(() => _accountSearch = value),
-                        decoration: InputDecoration(
-                          hintText:
-                              'Name, bank, last 4 digits or currency',
-                          prefixIcon: const Icon(Icons.search),
-                          suffixIcon: _accountSearch.isEmpty
-                              ? null
-                              : IconButton(
-                                  tooltip: 'Clear search',
-                                  onPressed: () {
-                                    _accountSearchController.clear();
-                                    setState(() => _accountSearch = '');
-                                  },
-                                  icon: const Icon(Icons.close),
-                                ),
-                        ),
-                      ),
-                    ],
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: TextButton.icon(
-                        style: TextButton.styleFrom(
-                          padding: EdgeInsets.zero,
-                          alignment: Alignment.centerLeft,
-                        ),
-                        onPressed: () => setState(() =>
-                            _accountFiltersOpen = !_accountFiltersOpen),
-                        icon: Icon(
-                            _accountFiltersOpen
-                                ? Icons.expand_less
-                                : Icons.tune_rounded,
-                            size: 18),
-                        label: Text(_accountFiltersOpen
-                            ? 'Hide filters'
-                            : 'Filters'),
-                      ),
-                    ),
-                    if (_accountFiltersOpen) ...[
-                      const SizedBox(height: 10),
-                      DropdownButtonFormField<String>(
-                        initialValue: _accountTypeFilter,
-                        isExpanded: true,
-                        decoration: const InputDecoration(
-                          labelText: 'Account type',
-                          prefixIcon: Icon(Icons.filter_list),
-                        ),
-                        items: const [
-                          DropdownMenuItem(
-                              value: 'all', child: Text('All types')),
-                          DropdownMenuItem(
-                              value: 'bank', child: Text('Bank')),
-                          DropdownMenuItem(
-                              value: 'cash', child: Text('Cash')),
-                          DropdownMenuItem(
-                              value: 'wallet', child: Text('Wallet')),
-                          DropdownMenuItem(
-                              value: 'credit_card',
-                              child: Text('Credit card')),
-                          DropdownMenuItem(
-                              value: 'investment',
-                              child: Text('Investment')),
-                          DropdownMenuItem(
-                              value: 'loan', child: Text('Loan')),
-                          DropdownMenuItem(
-                              value: 'receivable',
-                              child: Text('Money lent')),
-                          DropdownMenuItem(
-                              value: 'other', child: Text('Other')),
-                        ],
-                        onChanged: (value) => setState(
-                            () => _accountTypeFilter = value ?? 'all'),
-                      ),
-                    ],
-                  ],
-                ),
+              const ScreenTitle(
+                title: 'Accounts',
+                subtitle:
+                    'Manage the personal and shared accounts in this household.',
               ),
               const SizedBox(height: 16),
+              _accountTotals(accounts, currencies),
+              const SizedBox(height: 18),
+              if (_accountSearchOpen) ...[
+                TextField(
+                  controller: _accountSearchController,
+                  autofocus: true,
+                  onChanged: (value) => setState(() => _accountSearch = value),
+                  decoration: InputDecoration(
+                    hintText: 'Name, bank, last 4 digits or currency',
+                    prefixIcon: const Icon(Icons.search),
+                    suffixIcon: _accountSearch.isEmpty
+                        ? null
+                        : IconButton(
+                            tooltip: 'Clear search',
+                            onPressed: () {
+                              _accountSearchController.clear();
+                              setState(() => _accountSearch = '');
+                            },
+                            icon: const Icon(Icons.close),
+                          ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+              ],
+              Row(
+                children: [
+                  Expanded(
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          _accountFilterChip('All', 'all'),
+                          const SizedBox(width: 8),
+                          _accountFilterChip('Personal', 'personal'),
+                          const SizedBox(width: 8),
+                          _accountFilterChip('Shared', 'shared'),
+                        ],
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: _accountFiltersOpen ? 'Hide filters' : 'Filters',
+                    onPressed: () => setState(
+                        () => _accountFiltersOpen = !_accountFiltersOpen),
+                    icon: Icon(
+                      _accountFiltersOpen
+                          ? Icons.expand_less
+                          : Icons.tune_rounded,
+                      color: _accountTypeFilter == 'all'
+                          ? AppColors.inkSoft
+                          : AppColors.violet,
+                    ),
+                  ),
+                ],
+              ),
+              if (_accountFiltersOpen) ...[
+                const SizedBox(height: 8),
+                DropdownButtonFormField<String>(
+                  initialValue: _accountTypeFilter,
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Account type',
+                    prefixIcon: Icon(Icons.filter_list),
+                  ),
+                  items: const [
+                    DropdownMenuItem(value: 'all', child: Text('All types')),
+                    DropdownMenuItem(value: 'bank', child: Text('Bank')),
+                    DropdownMenuItem(value: 'cash', child: Text('Cash')),
+                    DropdownMenuItem(value: 'wallet', child: Text('Wallet')),
+                    DropdownMenuItem(
+                        value: 'credit_card', child: Text('Credit card')),
+                    DropdownMenuItem(
+                        value: 'investment', child: Text('Investment')),
+                    DropdownMenuItem(value: 'loan', child: Text('Loan')),
+                    DropdownMenuItem(
+                        value: 'receivable', child: Text('Money lent')),
+                    DropdownMenuItem(value: 'other', child: Text('Other')),
+                  ],
+                  onChanged: (value) =>
+                      setState(() => _accountTypeFilter = value ?? 'all'),
+                ),
+              ],
+              const SizedBox(height: 8),
               if (accounts.isEmpty)
                 const EmptyCard(
                   icon: Icons.account_balance_outlined,
@@ -1950,7 +1865,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   message: 'Try another search or clear the account filters.',
                 )
               else
-                _accountGrid(isWide, accounts: visibleAccounts),
+                _accountGroups(visibleAccounts),
             ],
           ),
         ),
@@ -1958,81 +1873,60 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
-  /// Small tiles, as many to a line as fit: three on a phone, so the page
-  /// starts with the accounts rather than with a screenful of counters.
-  Widget _statRow(List<(String, String, IconData, Color)> tiles) {
-    if (tiles.isEmpty) return const SizedBox.shrink();
-    return LayoutBuilder(
-      builder: (context, box) {
-        const gap = 10.0;
-        final columns = box.maxWidth >= 720
-            ? tiles.length.clamp(1, 4)
-            : (tiles.length >= 3 ? 3 : tiles.length);
-        final width = (box.maxWidth - gap * (columns - 1)) / columns;
-        return Wrap(
-          spacing: gap,
-          runSpacing: gap,
-          children: [
-            for (final tile in tiles)
-              SizedBox(
-                width: width,
-                child: _accountStatCard(
-                    tile.$1, tile.$2, tile.$3, tile.$4),
-              ),
-          ],
-        );
-      },
-    );
+  /// Accounts, You have and You owe. Money is counted in the workspace's
+  /// own currency (accounts in other currencies are left out of the two
+  /// sums, and the tile says so). A positive balance is money you have; a
+  /// negative one (a card, a loan) is money you owe, as on Net worth.
+  Widget _accountTotals(
+    List<Map<String, dynamic>> accounts,
+    List<String> currencies,
+  ) {
+    final base = _household?['base_currency']?.toString() ?? 'INR';
+    final counted = [
+      for (final a in accounts)
+        if ((a['currency_code']?.toString() ?? base) == base) a,
+    ];
+    var have = 0;
+    var owe = 0;
+    for (final account in counted) {
+      final balance = _balanceOf(account);
+      if (balance > 0) {
+        have += balance;
+      } else {
+        owe -= balance;
+      }
+    }
+    final shared =
+        accounts.where((a) => a['visibility'] == 'shared').length;
+    final otherCurrencies = currencies.where((c) => c != base).length;
+    return StatTiles([
+      StatTile(
+        label: 'Accounts',
+        value: '${accounts.length}',
+        icon: Icons.account_balance_wallet_outlined,
+        color: AppColors.violet,
+        note: '$shared shared',
+      ),
+      StatTile(
+        label: 'You have',
+        value: _money(have, base),
+        icon: Icons.savings_outlined,
+        color: AppColors.positive,
+        note: otherCurrencies > 0 ? '$base accounts' : null,
+      ),
+      StatTile(
+        label: 'You owe',
+        value: _money(owe, base),
+        icon: Icons.credit_card_outlined,
+        color: owe > 0 ? AppColors.negative : AppColors.ink,
+        note: otherCurrencies > 0 ? '$base accounts' : null,
+      ),
+    ]);
   }
 
-  Widget _accountStatCard(
-    String label,
-    String value,
-    IconData icon,
-    Color tint,
-  ) {
-    return SoftCard(
-      padding: const EdgeInsets.all(12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Container(
-                width: 26,
-                height: 26,
-                decoration: BoxDecoration(
-                  color: tint.withValues(alpha: 0.11),
-                  borderRadius: BorderRadius.circular(9),
-                ),
-                child: Icon(icon, color: tint, size: 15),
-              ),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                        color: AppColors.inkSoft, fontSize: 11.5)),
-              ),
-            ],
-          ),
-          const SizedBox(height: 7),
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            alignment: Alignment.centerLeft,
-            child: Text(
-              value,
-              maxLines: 1,
-              style: const TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w800,
-                  color: AppColors.ink),
-            ),
-          ),
-        ],
-      ),
-    );
+  int _balanceOf(Map<String, dynamic> account) {
+    final value = account['current_balance_minor'];
+    return value is num ? value.toInt() : int.tryParse('$value') ?? 0;
   }
 
   Widget _accountFilterChip(String label, String value) {
@@ -2225,6 +2119,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
               icon: Icon(
                   _accountSearchOpen ? Icons.search_off : Icons.search),
             ),
+          if (_activeSection == FinanceSection.categories)
+            IconButton(
+              tooltip:
+                  _categorySearchOpen ? 'Close search' : 'Search categories',
+              onPressed: () =>
+                  setState(() => _categorySearchOpen = !_categorySearchOpen),
+              icon: Icon(
+                  _categorySearchOpen ? Icons.search_off : Icons.search),
+            ),
           IconButton(
               tooltip: _urgentReminders == 0
                   ? 'Reminders'
@@ -2374,14 +2277,21 @@ class _DashboardScreenState extends State<DashboardScreen> {
           const SizedBox(width: 8),
         ],
       ),
-      floatingActionButton:
-          _role == 'viewer' || _activeSection != FinanceSection.dashboard
-              ? null
-              : FloatingActionButton(
+      floatingActionButton: _role == 'viewer'
+          ? null
+          : _activeSection == FinanceSection.dashboard
+              ? FloatingActionButton(
                   onPressed: _addTransaction,
                   tooltip: 'Add transaction',
                   child: const Icon(Icons.add, size: 28),
-                ),
+                )
+              : _activeSection == FinanceSection.accounts
+                  ? FloatingActionButton(
+                      onPressed: _addAccount,
+                      tooltip: 'Add account',
+                      child: const Icon(Icons.add, size: 28),
+                    )
+                  : null,
       body: LayoutBuilder(
           builder: (context, constraints) {
             final compactSidebar = constraints.maxWidth < 1050;
@@ -2761,294 +2671,297 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
-  Widget _accountGrid(
-    bool isWide, {
-    List<Map<String, dynamic>>? accounts,
-  }) {
-    final columns = isWide ? 3 : 1;
-    final visibleAccounts = accounts ?? _accounts;
+  static const _accountGroupOrder = <(String, Set<String>)>[
+    ('Bank', {'bank'}),
+    ('Cash & wallets', {'cash', 'wallet'}),
+    ('Cards', {'credit_card'}),
+    ('Loans', {'loan', 'receivable'}),
+    ('Investments', {'investment'}),
+  ];
 
-    return LayoutBuilder(builder: (context, constraints) {
-      const gap = 12.0;
-      final tileWidth =
-          (constraints.maxWidth - gap * (columns - 1)) / columns;
-      return Wrap(
-      spacing: gap,
-      runSpacing: gap,
-      children: visibleAccounts.map((account) {
-        final currency = account['currency_code'] as String;
-        final isShared = account['visibility'] == 'shared';
-        final type = account['account_type']?.toString() ?? 'other';
-        final institution = account['institution_name']?.toString() ?? '';
-        final lastFour = account['last_four']?.toString() ?? '';
-        final accountDetails = <String>[
-          if (institution.isNotEmpty) institution,
-          if (lastFour.isNotEmpty) '•••• $lastFour',
-        ].join(' · ');
-        final tint = isShared ? AppColors.violet : AppColors.skyText;
-
-        final balanceValue = account['current_balance_minor'];
-        final balanceMinor = balanceValue is num
-            ? balanceValue.toInt()
-            : int.tryParse(balanceValue?.toString() ?? '') ?? 0;
-        final cardDetails = account['credit_card_details'] is Map
-            ? Map<String, dynamic>.from(account['credit_card_details'] as Map)
-            : null;
-        final creditLimitValue = cardDetails?['credit_limit_minor'];
-        final creditLimitMinor = creditLimitValue is num
-            ? creditLimitValue.toInt()
-            : int.tryParse(creditLimitValue?.toString() ?? '');
-        final isCreditCard = type == 'credit_card';
-        
-final outstandingMinor =
-    isCreditCard && balanceMinor < 0 ? -balanceMinor : 0;
-
-final availableMinor = isCreditCard && creditLimitMinor != null
-    ? creditCardAvailableMinor(creditLimitMinor, balanceMinor)
-    : null;
-
-final utilization = creditLimitMinor != null && creditLimitMinor > 0
-    ? outstandingMinor / creditLimitMinor
-    : null;
-
-
-        final canManageCard = isCreditCard && _canManageCreditCardDetails;
-
-        return SizedBox(
-          width: tileWidth,
-          child: Card(
-          clipBehavior: Clip.antiAlias,
-          elevation: 3,
-          shadowColor: const Color(0x336366F1),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(24),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Container(
-                      width: 40,
-                      height: 40,
-                      decoration: BoxDecoration(
-                        color: tint.withValues(alpha: 0.10),
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Icon(_accountIcon(type), color: tint, size: 21),
-                    ),
-                    const SizedBox(width: 11),
-                    Expanded(
-                      child: Text(
-                        account['name']?.toString() ?? 'Account',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontWeight: FontWeight.w800,
-                          fontSize: 14,
-                        ),
-                      ),
-                    ),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 8, vertical: 5),
-                      decoration: BoxDecoration(
-                        color: tint.withValues(alpha: 0.10),
-                        borderRadius: BorderRadius.circular(7),
-                      ),
-                      child: Text(
-                        isShared ? 'SHARED' : 'PERSONAL',
-                        style: TextStyle(
-                          color: tint,
-                          fontSize: 9,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: 0.35,
-                        ),
-                      ),
-                    ),
-                    if (_canEditAccount(account))
-                      IconButton(
-                        tooltip: 'Edit account',
-                        visualDensity: VisualDensity.compact,
-                        constraints: const BoxConstraints.tightFor(
-                          width: 32,
-                          height: 32,
-                        ),
-                        padding: EdgeInsets.zero,
-                        icon: const Icon(Icons.edit_outlined, size: 17),
-                        onPressed: () => _editAccount(account),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                if (accountDetails.isNotEmpty)
-                  Text(
-                    accountDetails,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(color: AppColors.inkSoft, fontSize: 12),
-                  )
-                else
-                  Text(
-                    _accountTypeLabel(type),
-                    style: TextStyle(color: AppColors.inkSoft, fontSize: 12),
-                  ),
-                const SizedBox(height: 8),
-                Text(
-                  _money(balanceMinor, currency),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+  /// Accounts as compact rows, grouped under Bank, Cash & wallets, Cards,
+  /// Loans, Investments and Other.
+  Widget _accountGroups(List<Map<String, dynamic>> accounts) {
+    final known = {for (final g in _accountGroupOrder) ...g.$2};
+    final groups = <(String, Set<String>?)>[
+      for (final g in _accountGroupOrder) (g.$1, g.$2),
+      ('Other', null),
+    ];
+    final children = <Widget>[];
+    for (final (title, types) in groups) {
+      final rows = [
+        for (final a in accounts)
+          if (types == null
+              ? !known.contains(a['account_type']?.toString() ?? 'other')
+              : types.contains(a['account_type']?.toString() ?? 'other'))
+            a,
+      ];
+      if (rows.isEmpty) continue;
+      final mixed = rows.map((a) => a['account_type']).toSet().length > 1;
+      children.add(Padding(
+        padding: const EdgeInsets.fromLTRB(4, 14, 4, 8),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(title,
                   style: const TextStyle(
-                    fontSize: 21,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: -0.3,
-                  ),
-                ),
-                if (isCreditCard) ...[
-                  const SizedBox(height: 7),
-                  if (cardDetails == null || creditLimitMinor == null) ...[
-                    Text(
-                      'Credit-card settings not configured',
-                      style: TextStyle(
-                          color: Colors.orange.shade800, fontSize: 11),
-                    ),
-                  ] else ...[
-                    _creditCardMetricRow(
-                      'Outstanding',
-                      _money(outstandingMinor, currency),
-                    ),
-                    _creditCardMetricRow(
-                      'Available credit',
-                      _money(availableMinor!, currency),
-                    ),
-                    if (creditCardCreditBalanceMinor(balanceMinor) > 0)
-                      _creditCardMetricRow(
-                        'Credit balance (overpaid)',
-                        _money(creditCardCreditBalanceMinor(balanceMinor),
-                            currency),
+                      fontWeight: FontWeight.w800, fontSize: 15)),
+            ),
+            Text('${rows.length}',
+                style: const TextStyle(
+                    color: AppColors.inkSoft, fontWeight: FontWeight.w600)),
+          ],
+        ),
+      ));
+      children.add(SoftCard(
+        padding: EdgeInsets.zero,
+        child: Column(
+          children: [
+            for (var i = 0; i < rows.length; i++) ...[
+              if (i > 0)
+                const Divider(height: 1, indent: 64, color: AppColors.outline),
+              _accountRow(rows[i], showType: mixed),
+            ],
+          ],
+        ),
+      ));
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: children,
+    );
+  }
+
+  Widget _accountRow(Map<String, dynamic> account, {required bool showType}) {
+    final currency = account['currency_code']?.toString() ?? 'INR';
+    final isShared = account['visibility'] == 'shared';
+    final type = account['account_type']?.toString() ?? 'other';
+    final institution = account['institution_name']?.toString() ?? '';
+    final lastFour = account['last_four']?.toString() ?? '';
+    final balanceMinor = _balanceOf(account);
+    final isCreditCard = type == 'credit_card';
+    final tint = isShared ? AppColors.violet : AppColors.skyText;
+
+    final cardDetails = account['credit_card_details'] is Map
+        ? Map<String, dynamic>.from(account['credit_card_details'] as Map)
+        : null;
+    final limitValue = cardDetails?['credit_limit_minor'];
+    final creditLimitMinor = limitValue is num
+        ? limitValue.toInt()
+        : int.tryParse(limitValue?.toString() ?? '');
+
+    // Card rules: outstanding is max(0, -balance); utilisation is not capped.
+    final outstandingMinor =
+        isCreditCard && balanceMinor < 0 ? -balanceMinor : 0;
+    final creditBalanceMinor =
+        isCreditCard ? creditCardCreditBalanceMinor(balanceMinor) : 0;
+    final utilization = isCreditCard &&
+            creditLimitMinor != null &&
+            creditLimitMinor > 0
+        ? outstandingMinor / creditLimitMinor
+        : null;
+
+    final details = <String>[
+      if (showType) _accountTypeLabel(type),
+      if (institution.isNotEmpty) institution,
+      if (lastFour.isNotEmpty) '•••• $lastFour',
+    ];
+    Widget? subtitle;
+    if (isCreditCard) {
+      if (cardDetails == null || creditLimitMinor == null) {
+        subtitle = Text('Card settings not set',
+            style: TextStyle(color: Colors.orange.shade800, fontSize: 12));
+      } else {
+        final over = utilization! > 1;
+        subtitle = Text(
+          over
+              ? 'Over limit · ${(utilization * 100).toStringAsFixed(0)}% used'
+              : '${_money(creditCardAvailableMinor(creditLimitMinor, balanceMinor), currency)} available · '
+                  '${(utilization * 100).toStringAsFixed(0)}% used',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontSize: 12,
+            color: over
+                ? AppColors.negative
+                : utilization >= 0.8
+                    ? Colors.orange.shade800
+                    : AppColors.inkSoft,
+            fontWeight: over ? FontWeight.w700 : FontWeight.w400,
+          ),
+        );
+      }
+    } else if (details.isNotEmpty) {
+      subtitle = Text(details.join(' · '),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(color: AppColors.inkSoft, fontSize: 12));
+    }
+
+    final String amount;
+    final String? amountNote;
+    final Color amountColor;
+    if (isCreditCard) {
+      if (creditBalanceMinor > 0) {
+        amount = _money(creditBalanceMinor, currency);
+        amountNote = 'in credit';
+        amountColor = AppColors.positive;
+      } else {
+        amount = _money(outstandingMinor, currency);
+        amountNote = 'to pay';
+        amountColor =
+            outstandingMinor > 0 ? AppColors.negative : AppColors.ink;
+      }
+    } else {
+      amount = _money(balanceMinor, currency);
+      amountNote = null;
+      amountColor = balanceMinor < 0 ? AppColors.negative : AppColors.ink;
+    }
+
+    final actions = _accountActionsFor(account);
+    return InkWell(
+      onTap: actions.isEmpty ? null : () => _showAccountActions(account),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        child: Row(
+          children: [
+            Container(
+              width: 38,
+              height: 38,
+              decoration: BoxDecoration(
+                color: tint.withValues(alpha: 0.10),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Icon(_accountIcon(type), color: tint, size: 20),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          account['name']?.toString() ?? 'Account',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                              fontWeight: FontWeight.w700, fontSize: 14.5),
+                        ),
                       ),
-                    _creditCardMetricRow(
-                      'Credit limit',
-                      _money(creditLimitMinor, currency),
-                    ),
-                    const SizedBox(height: 5),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: ClipRRect(
-                            borderRadius: BorderRadius.circular(8),
-                            child: LinearProgressIndicator(
-                              value: utilization!.clamp(0.0, 1.0).toDouble(),
-                              minHeight: 7,
-                              backgroundColor: AppColors.outline,
-                              color: utilization > 1
-                                  ? Colors.red
-                                  : utilization >= 0.8
-                                      ? Colors.orange
-                                      : AppColors.positive,
+                      if (isShared) ...[
+                        const SizedBox(width: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 6, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: AppColors.violet.withValues(alpha: 0.10),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: const Text(
+                            'SHARED',
+                            style: TextStyle(
+                              color: AppColors.violet,
+                              fontSize: 9,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 0.3,
                             ),
                           ),
                         ),
-                        const SizedBox(width: 8),
-                        Text(
-                          '${(utilization * 100).toStringAsFixed(1)}%',
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w800,
-                            color: utilization > 1
-                                ? Colors.red
-                                : AppColors.inkSoft,
-                          ),
-                        ),
                       ],
-                    ),
-                    if (utilization > 1)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 3),
-                        child: Text(
-                          'Over credit limit',
-                          style: TextStyle(
-                              color: AppColors.negative,
-                              fontSize: 11,
-                              fontWeight: FontWeight.w700),
-                        ),
-                      ),
-                    Text(
-                      'Statement day ${cardDetails['statement_closing_day']} · Due day ${cardDetails['payment_due_day']}',
-                      style:
-                          TextStyle(color: AppColors.inkSoft, fontSize: 11),
-                    ),
-                  ],
-                  const SizedBox(height: 10),
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: Wrap(
-                      alignment: WrapAlignment.end,
-                      children: [
-                        TextButton.icon(
-                          onPressed: () => _openCreditCardStatements(account),
-                          icon: const Icon(Icons.receipt_long_outlined,
-                              size: 16),
-                          label: const Text('Statements'),
-                        ),
-                        TextButton.icon(
-                          onPressed: canManageCard
-                              ? () => _manageCreditCardDetails(account)
-                              : null,
-                          icon: const Icon(Icons.tune, size: 16),
-                          label: Text(cardDetails == null
-                              ? 'Configure card'
-                              : 'Manage card'),
-                        ),
-                      ],
-                    ),
-                  ),
-                ] else ...[
-                  const SizedBox(height: 14),
-                  Row(
-                    children: [
-                      Text(
-                        _accountTypeLabel(type),
-                        style: TextStyle(
-                            color: AppColors.inkSoft, fontSize: 11),
-                      ),
-                      const Spacer(),
-                      Text(
-                        currency,
-                        style: TextStyle(
-                          color: AppColors.inkSoft,
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
                     ],
                   ),
+                  if (subtitle != null) ...[
+                    const SizedBox(height: 2),
+                    subtitle,
+                  ],
                 ],
-              ],
+              ),
             ),
-          ),
-          ),
-        );
-      }).toList(),
-      );
-    });
+            const SizedBox(width: 10),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 130),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerRight,
+                    child: Text(
+                      amount,
+                      style: TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 15,
+                        color: amountColor,
+                      ),
+                    ),
+                  ),
+                  if (amountNote != null)
+                    Text(amountNote,
+                        style: const TextStyle(
+                            color: AppColors.inkSoft, fontSize: 11)),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
-  Widget _creditCardMetricRow(String label, String value) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 2),
-      child: Row(
-        children: [
-          Expanded(
-            child: Text(label,
-                style: TextStyle(color: AppColors.inkSoft, fontSize: 11)),
-          ),
-          Text(value,
-              style:
-                  const TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
-        ],
+  List<(IconData, String, VoidCallback)> _accountActionsFor(
+      Map<String, dynamic> account) {
+    final isCreditCard = account['account_type'] == 'credit_card';
+    final hasCardDetails = account['credit_card_details'] is Map;
+    return [
+      if (_canEditAccount(account))
+        (Icons.edit_outlined, 'Edit account', () => _editAccount(account)),
+      if (isCreditCard)
+        (
+          Icons.receipt_long_outlined,
+          'Statements',
+          () => _openCreditCardStatements(account)
+        ),
+      if (isCreditCard && _canManageCreditCardDetails)
+        (
+          Icons.tune,
+          hasCardDetails ? 'Manage card' : 'Set up card',
+          () => _manageCreditCardDetails(account)
+        ),
+    ];
+  }
+
+  void _showAccountActions(Map<String, dynamic> account) {
+    final actions = _accountActionsFor(account);
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+              child: Text(
+                account['name']?.toString() ?? 'Account',
+                style: const TextStyle(
+                    fontWeight: FontWeight.w700, fontSize: 17),
+              ),
+            ),
+            for (final (icon, label, run) in actions)
+              ListTile(
+                leading: Icon(icon),
+                title: Text(label),
+                onTap: () {
+                  Navigator.of(sheetContext).pop();
+                  run();
+                },
+              ),
+            const SizedBox(height: 8),
+          ],
+        ),
       ),
     );
   }

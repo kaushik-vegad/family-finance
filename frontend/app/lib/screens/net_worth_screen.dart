@@ -125,19 +125,29 @@ class _NetWorthScreenState extends State<NetWorthScreen> {
         if (data.currencyOf[a.id] == currency) a,
     ];
     final ids = {for (final a in accounts) a.id};
+    final events = [
+      for (final e in data.events)
+        if (ids.contains(e.accountId)) e,
+    ];
+    final valuations = [
+      for (final v in data.valuations)
+        if (ids.contains(v.accountId)) v,
+    ];
     final points = computeNetWorthSeries(
       accounts: accounts,
-      events: [
-        for (final e in data.events)
-          if (ids.contains(e.accountId)) e,
-      ],
-      valuations: [
-        for (final v in data.valuations)
-          if (ids.contains(v.accountId)) v,
-      ],
+      events: events,
+      valuations: valuations,
       dates: historyDates(DateTime.now(), _months),
     );
     final summary = summariseNetWorth(points);
+    final byAccount = points.isEmpty
+        ? const <(HistoryAccount, int)>[]
+        : accountValuesOn(
+            accounts: accounts,
+            events: events,
+            valuations: valuations,
+            date: points.last.date,
+          );
 
     return Center(
       child: ConstrainedBox(
@@ -157,7 +167,7 @@ class _NetWorthScreenState extends State<NetWorthScreen> {
               _controls(currencies, currency),
               const SizedBox(height: 14),
               if (summary != null) ...[
-                _summaryTiles(summary, points.last, currency),
+                _summaryTiles(summary, points.last, currency, byAccount),
                 const SizedBox(height: 14),
                 _chartCard(points, summary, currency),
                 const SizedBox(height: 14),
@@ -222,6 +232,7 @@ class _NetWorthScreenState extends State<NetWorthScreen> {
     NetWorthSummary summary,
     NetWorthPoint latest,
     String currency,
+    List<(HistoryAccount, int)> byAccount,
   ) {
     final month = summary.changeSinceLastMonthMinor;
     final period = summary.changeOverPeriodMinor;
@@ -231,24 +242,45 @@ class _NetWorthScreenState extends State<NetWorthScreen> {
     final totalBoth = own + owe;
     final ownShare = totalBoth == 0 ? 0.5 : own / totalBoth;
 
-    Widget side(String label, int value, Color color) => Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(label,
-                  style: const TextStyle(
-                      color: AppColors.inkSoft, fontSize: 12)),
-              const SizedBox(height: 4),
-              FittedBox(
-                fit: BoxFit.scaleDown,
-                alignment: Alignment.centerLeft,
-                child: Text(_money(value, currency),
-                    style: TextStyle(
-                        color: color,
-                        fontWeight: FontWeight.w700,
-                        fontSize: 18)),
+    Widget side(String label, int value, Color color, bool owned) => Expanded(
+          child: InkWell(
+            borderRadius: BorderRadius.circular(12),
+            onTap: () => _showBreakdown(
+              owned ? 'What you own' : 'What you owe',
+              [
+                for (final entry in byAccount)
+                  if (owned ? entry.$2 > 0 : entry.$2 < 0) entry,
+              ],
+              currency,
+              color,
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 2),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Text(label,
+                          style: const TextStyle(
+                              color: AppColors.inkSoft, fontSize: 12)),
+                      const Icon(Icons.chevron_right,
+                          size: 16, color: AppColors.inkSoft),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Text(_money(value, currency),
+                        style: TextStyle(
+                            color: color,
+                            fontWeight: FontWeight.w700,
+                            fontSize: 18)),
+                  ),
+                ],
               ),
-            ],
+            ),
           ),
         );
 
@@ -304,8 +336,10 @@ class _NetWorthScreenState extends State<NetWorthScreen> {
               children: [
                 Row(
                   children: [
-                    side('You own', own, _goodColor),
-                    side('You owe', owe, owe > 0 ? _badColor : AppColors.ink),
+                    side('You own', own, _goodColor, true),
+                    const SizedBox(width: 12),
+                    side('You owe', owe, owe > 0 ? _badColor : AppColors.ink,
+                        false),
                   ],
                 ),
                 const SizedBox(height: 12),
@@ -331,6 +365,108 @@ class _NetWorthScreenState extends State<NetWorthScreen> {
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  static String _typeLabel(String type) => switch (type) {
+        'bank' => 'Bank account',
+        'cash' => 'Cash',
+        'wallet' => 'Wallet',
+        'credit_card' => 'Credit card',
+        'investment' => 'Investment',
+        'loan' => 'Loan',
+        'receivable' => 'Money lent',
+        _ => 'Other',
+      };
+
+  static IconData _typeIcon(String type) => switch (type) {
+        'bank' => Icons.account_balance_outlined,
+        'cash' => Icons.payments_outlined,
+        'wallet' => Icons.account_balance_wallet_outlined,
+        'credit_card' => Icons.credit_card_outlined,
+        'investment' => Icons.show_chart,
+        'loan' => Icons.request_quote_outlined,
+        'receivable' => Icons.handshake_outlined,
+        _ => Icons.savings_outlined,
+      };
+
+  /// The accounts behind "You own" or "You owe", largest first.
+  void _showBreakdown(
+    String title,
+    List<(HistoryAccount, int)> entries,
+    String currency,
+    Color color,
+  ) {
+    final total = entries.fold<int>(0, (sum, e) => sum + e.$2.abs());
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (context) => SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+              maxHeight: MediaQuery.sizeOf(context).height * 0.75),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(title,
+                          style: const TextStyle(
+                              fontWeight: FontWeight.w700, fontSize: 18)),
+                    ),
+                    Text(_money(total, currency),
+                        style: TextStyle(
+                            color: color,
+                            fontWeight: FontWeight.w800,
+                            fontSize: 18)),
+                  ],
+                ),
+              ),
+              if (entries.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(20, 8, 20, 24),
+                  child: Text('Nothing here today.',
+                      style: TextStyle(color: AppColors.inkSoft)),
+                )
+              else
+                Flexible(
+                  child: ListView.separated(
+                    shrinkWrap: true,
+                    padding: const EdgeInsets.fromLTRB(12, 0, 12, 16),
+                    itemCount: entries.length,
+                    separatorBuilder: (_, __) => const Divider(height: 1),
+                    itemBuilder: (context, i) {
+                      final (account, value) = entries[i];
+                      final share = total == 0 ? 0.0 : value.abs() / total;
+                      return ListTile(
+                        dense: true,
+                        leading: Icon(_typeIcon(account.type), color: color),
+                        title: Text(
+                          account.name.isEmpty ? 'Account' : account.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                        subtitle: Text(
+                            '${_typeLabel(account.type)} · '
+                            '${(share * 100).toStringAsFixed(share < 0.1 ? 1 : 0)}%'),
+                        trailing: Text(
+                          _money(value.abs(), currency),
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -456,7 +592,22 @@ class _NetWorthScreenState extends State<NetWorthScreen> {
   }
 
   Widget _tableCard(List<NetWorthPoint> points, String currency) {
-    final monthFormat = DateFormat('MMM yyyy');
+    return LayoutBuilder(
+      builder: (context, box) =>
+          _table(points, currency, narrow: box.maxWidth < 560),
+    );
+  }
+
+  /// On a phone the amounts are shortened (₹5.4 L) so every column fits.
+  Widget _table(List<NetWorthPoint> points, String currency,
+      {required bool narrow}) {
+    final monthFormat = DateFormat(narrow ? 'MMM yy' : 'MMM yyyy');
+    String amount(int minor, {bool sign = false}) {
+      if (!narrow) return _money(minor, currency, sign: sign);
+      final text = _compact(minor, currency);
+      return sign && minor > 0 ? '+$text' : text;
+    }
+
     Widget cell(String text,
         {bool bold = false,
         TextAlign align = TextAlign.right,
@@ -464,33 +615,38 @@ class _NetWorthScreenState extends State<NetWorthScreen> {
         Color? color}) {
       return Expanded(
         flex: flex,
-        child: Text(
-          text,
-          textAlign: align,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            fontSize: 13,
-            fontWeight: bold ? FontWeight.w700 : FontWeight.w400,
-            color: color ?? AppColors.ink,
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment:
+              align == TextAlign.left ? Alignment.centerLeft : Alignment.centerRight,
+          child: Text(
+            text,
+            textAlign: align,
+            maxLines: 1,
+            style: TextStyle(
+              fontSize: narrow ? 12 : 13,
+              fontWeight: bold ? FontWeight.w700 : FontWeight.w400,
+              color: color ?? AppColors.ink,
+            ),
           ),
         ),
       );
     }
 
+    final pad = EdgeInsets.symmetric(horizontal: narrow ? 10 : 14, vertical: 10);
     final rows = <Widget>[
       Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        padding: pad,
         decoration: const BoxDecoration(
           color: AppColors.background,
           borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
         ),
         child: Row(
           children: [
-            cell('Month', bold: true, align: TextAlign.left, flex: 3),
-            cell('You own', bold: true),
-            cell('You owe', bold: true),
-            cell('Net worth', bold: true),
+            cell('Month', bold: true, align: TextAlign.left, flex: narrow ? 2 : 3),
+            cell(narrow ? 'Own' : 'You own', bold: true),
+            cell(narrow ? 'Owe' : 'You owe', bold: true),
+            cell(narrow ? 'Net' : 'Net worth', bold: true),
             cell('Change', bold: true),
           ],
         ),
@@ -503,17 +659,17 @@ class _NetWorthScreenState extends State<NetWorthScreen> {
       final isLast = i == points.length - 1;
       rows.add(Container(
         color: shade ? AppColors.background.withValues(alpha: 0.5) : Colors.white,
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        padding: pad,
         child: Row(
           children: [
             cell(isLast ? 'Today' : monthFormat.format(point.date),
-                align: TextAlign.left, flex: 3, bold: isLast),
-            cell(_money(point.assetsMinor, currency)),
-            cell(_money(point.liabilitiesMinor, currency)),
-            cell(_money(point.netMinor, currency),
+                align: TextAlign.left, flex: narrow ? 2 : 3, bold: isLast),
+            cell(amount(point.assetsMinor)),
+            cell(amount(point.liabilitiesMinor)),
+            cell(amount(point.netMinor),
                 bold: true,
                 color: point.netMinor < 0 ? _badColor : null),
-            cell(change == null ? '-' : _money(change, currency, sign: true),
+            cell(change == null ? '-' : amount(change, sign: true),
                 color: change == null ? null : _color(change)),
           ],
         ),
@@ -522,7 +678,7 @@ class _NetWorthScreenState extends State<NetWorthScreen> {
     }
 
     return SoftCard(
-      padding: const EdgeInsets.all(20),
+      padding: EdgeInsets.all(narrow ? 14 : 20),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
