@@ -10,6 +10,7 @@ import '../services/category_service.dart';
 import '../widgets/category_field.dart';
 import '../widgets/skeleton.dart';
 import '../services/perf_log.dart';
+import '../widgets/stat_tiles.dart';
 
 /// Monthly category budgets for one household.
 ///
@@ -745,77 +746,6 @@ class _BudgetScreenState extends State<BudgetScreen> {
         .showSnackBar(SnackBar(content: Text(message)));
   }
 
-  Widget _summaryCard({
-    required String label,
-    required String value,
-    required IconData icon,
-    required Color color,
-    String? footnote,
-  }) {
-    return SoftCard(
-      padding: const EdgeInsets.all(12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Container(
-                width: 26,
-                height: 26,
-                decoration: BoxDecoration(
-                  color: color.withValues(alpha: 0.11),
-                  borderRadius: BorderRadius.circular(9),
-                ),
-                child: Icon(icon, color: color, size: 15),
-              ),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                        color: AppColors.inkSoft, fontSize: 11.5)),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            alignment: Alignment.centerLeft,
-            child: Text(
-              value,
-              maxLines: 1,
-              style: TextStyle(
-                  fontSize: 16, fontWeight: FontWeight.w800, color: color),
-            ),
-          ),
-          if (footnote != null) ...[
-            const SizedBox(height: 3),
-            Text(footnote,
-                maxLines: 2,
-                style: const TextStyle(
-                    color: AppColors.inkSoft, fontSize: 11)),
-          ],
-        ],
-      ),
-    );
-  }
-
-  Widget _summaryRow(List<Widget> cards) {
-    return LayoutBuilder(builder: (context, c) {
-      const gap = 10.0;
-      final cols = c.maxWidth >= 720
-          ? cards.length
-          : (cards.length >= 3 ? 3 : cards.length);
-      final w = (c.maxWidth - gap * (cols - 1)) / cols;
-      return Wrap(
-        spacing: gap,
-        runSpacing: gap,
-        children: [for (final card in cards) SizedBox(width: w, child: card)],
-      );
-    });
-  }
-
   Widget _sectionCard({
     required String title,
     required Widget child,
@@ -1135,18 +1065,69 @@ class _BudgetScreenState extends State<BudgetScreen> {
               'Enter the income you expect this month to see how much of it is still unplanned.',
               style: TextStyle(color: AppColors.inkSoft, fontSize: 13),
             )
-          : Wrap(
-              spacing: 28,
-              runSpacing: 10,
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                _amountLabel('Expected income', _money(planned)),
-                _amountLabel('Budgeted', _money(allocated)),
-                _amountLabel(
-                  unplanned >= 0 ? 'Still unplanned' : 'Over-planned by',
-                  _money(unplanned.abs()),
-                  valueColor: unplanned >= 0 ? _incomeColor : _expenseColor,
+                // What came in against what was expected.
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Received ${_money(_incomeReceived)} of ${_money(planned)}',
+                        style: const TextStyle(
+                            color: AppColors.ink,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                    Text(
+                      planned <= 0
+                          ? ''
+                          : '${(_incomeReceived * 100 / planned).clamp(0, 999).round()}%',
+                      style: const TextStyle(
+                          color: AppColors.inkSoft, fontSize: 12.5),
+                    ),
+                  ],
                 ),
-                _amountLabel('Received so far', _money(_incomeReceived)),
+                const SizedBox(height: 8),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(99),
+                  child: LinearProgressIndicator(
+                    minHeight: 8,
+                    value: planned <= 0
+                        ? 0
+                        : (_incomeReceived / planned).clamp(0.0, 1.0).toDouble(),
+                    color: _incomeColor,
+                    backgroundColor: _incomeColor.withValues(alpha: 0.12),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                // Two by two, so each figure has its own place.
+                Row(
+                  children: [
+                    Expanded(
+                        child: _amountLabel(
+                            'Expected income', _money(planned))),
+                    Expanded(
+                        child: _amountLabel(
+                            'Received so far', _money(_incomeReceived))),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                        child: _amountLabel('Budgeted', _money(allocated))),
+                    Expanded(
+                      child: _amountLabel(
+                        unplanned >= 0 ? 'Still unplanned' : 'Over-planned by',
+                        _money(unplanned.abs()),
+                        valueColor:
+                            unplanned >= 0 ? _incomeColor : _expenseColor,
+                      ),
+                    ),
+                  ],
+                ),
               ],
             ),
     );
@@ -1391,30 +1372,28 @@ class _BudgetScreenState extends State<BudgetScreen> {
                       : null,
                 ),
                 const SizedBox(height: 10),
-                _summaryRow([
-                    _summaryCard(
-                      label: 'Total budgeted',
-                      value: _money(_totalBudgeted),
-                      icon: Icons.account_balance_wallet_outlined,
-                      color: _primaryColor,
-                    ),
-                    _summaryCard(
-                      label: 'Total spent',
-                      value: _money(_totalSpent),
-                      icon: Icons.trending_down,
-                      color: _expenseColor,
-                    ),
-                    _summaryCard(
-                      label: _remaining >= 0 ? 'Remaining' : 'Over budget',
-                      value: _money(_remaining.abs()),
-                      icon: _remaining >= 0
-                          ? Icons.savings_outlined
-                          : Icons.warning_amber_rounded,
-                      color: _remaining >= 0 ? _incomeColor : _expenseColor,
-                      footnote: _remaining >= 0
-                          ? 'Across all categories'
-                          : 'Spent above total limits',
-                    ),
+                // One row of three, all the same height.
+                StatTiles([
+                  StatTile(
+                    label: 'Budgeted',
+                    value: _money(_totalBudgeted),
+                    icon: Icons.account_balance_wallet_outlined,
+                    color: _primaryColor,
+                  ),
+                  StatTile(
+                    label: 'Spent',
+                    value: _money(_totalSpent),
+                    icon: Icons.trending_down,
+                    color: _expenseColor,
+                  ),
+                  StatTile(
+                    label: _remaining >= 0 ? 'Remaining' : 'Over budget',
+                    value: _money(_remaining.abs()),
+                    icon: _remaining >= 0
+                        ? Icons.savings_outlined
+                        : Icons.warning_amber_rounded,
+                    color: _remaining >= 0 ? _incomeColor : _expenseColor,
+                  ),
                 ]),
                 const SizedBox(height: 14),
                 _alertSummary(),

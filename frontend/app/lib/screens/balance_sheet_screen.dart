@@ -2,6 +2,7 @@ import '../models/money_format.dart';
 import 'package:intl/intl.dart';
 import '../theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
+import '../widgets/stat_tiles.dart';
 
 /// Balance sheet for the accounts visible to the signed-in household member.
 ///
@@ -128,87 +129,6 @@ class _BalanceSheetScreenState extends State<BalanceSheetScreen> {
         'receivable' => Icons.handshake_outlined,
         _ => Icons.savings_outlined,
       };
-
-  Widget _metricCard({
-    required String label,
-    required String value,
-    required IconData icon,
-    required Color color,
-    String? footnote,
-    bool highlight = false,
-  }) {
-    final content = Row(
-      children: [
-        Container(
-          width: 46,
-          height: 46,
-          decoration: BoxDecoration(
-            color: highlight
-                ? Colors.white.withValues(alpha: 0.7)
-                : color.withValues(alpha: 0.11),
-            borderRadius: BorderRadius.circular(14),
-          ),
-          child: Icon(icon, color: color),
-        ),
-        const SizedBox(width: 12),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(label,
-                  style: const TextStyle(
-                      color: AppColors.inkSoft, fontSize: 12)),
-              const SizedBox(height: 4),
-              FittedBox(
-                fit: BoxFit.scaleDown,
-                alignment: Alignment.centerLeft,
-                child: Text(
-                  value,
-                  maxLines: 1,
-                  style: TextStyle(
-                    fontSize: 21,
-                    fontWeight: FontWeight.w700,
-                    color: highlight ? color : AppColors.ink,
-                  ),
-                ),
-              ),
-              if (footnote != null) ...[
-                const SizedBox(height: 2),
-                Text(footnote,
-                    style: const TextStyle(
-                        color: AppColors.inkSoft, fontSize: 11)),
-              ],
-            ],
-          ),
-        ),
-      ],
-    );
-    if (!highlight) {
-      return SoftCard(padding: const EdgeInsets.all(18), child: content);
-    }
-    return Container(
-      padding: const EdgeInsets.all(18),
-      decoration: BoxDecoration(
-        gradient: AppGradients.heroSoft,
-        borderRadius: BorderRadius.circular(24),
-        boxShadow: appCardShadow,
-      ),
-      child: content,
-    );
-  }
-
-  Widget _metricRow(List<Widget> cards) {
-    return LayoutBuilder(builder: (context, c) {
-      const gap = 14.0;
-      final cols = c.maxWidth >= 820 ? cards.length : 1;
-      final w = (c.maxWidth - gap * (cols - 1)) / cols;
-      return Wrap(
-        spacing: gap,
-        runSpacing: gap,
-        children: [for (final card in cards) SizedBox(width: w, child: card)],
-      );
-    });
-  }
 
   Widget _sectionCard({
     required String title,
@@ -470,28 +390,27 @@ class _BalanceSheetScreenState extends State<BalanceSheetScreen> {
               if (widget.accounts.isEmpty)
                 _emptyState()
               else ...[
-                _metricRow([
-                    _metricCard(
+                StatTiles([
+                    StatTile(
                       label: 'Total assets',
                       value: _money(_totalAssets),
                       icon: Icons.account_balance_wallet_outlined,
                       color: _assetColor,
-                      footnote: '${assets.length} asset accounts',
+                      note: '${assets.length} asset accounts',
                     ),
-                    _metricCard(
+                    StatTile(
                       label: 'Total liabilities',
                       value: _money(_totalLiabilities),
                       icon: Icons.credit_card_outlined,
                       color: _liabilityColor,
-                      footnote: '${liabilities.length} liability accounts',
+                      note: '${liabilities.length} liability accounts',
                     ),
-                    _metricCard(
+                    StatTile(
                       label: 'Net worth',
                       value: _money(_netWorth),
                       icon: Icons.account_balance_outlined,
                       color: netWorthColor,
-                      footnote: 'Assets minus liabilities',
-                      highlight: true,
+                      note: 'Assets minus liabilities',
                     ),
                 ]),
                 const SizedBox(height: 18),

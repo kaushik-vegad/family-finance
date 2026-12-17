@@ -6,6 +6,7 @@ import '../theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../widgets/skeleton.dart';
+import '../widgets/stat_tiles.dart';
 
 /// Year-by-year income, expense and savings trends for one household.
 ///
@@ -304,70 +305,6 @@ class _YearlyTrendsScreenState extends State<YearlyTrendsScreen> {
   void _changeCurrency(String? value) {
     if (value == null || value == _currency) return;
     setState(() => _currency = value);
-  }
-
-  Widget _metricCard({
-    required String label,
-    required String value,
-    required IconData icon,
-    required Color color,
-    String? footnote,
-  }) {
-    return SoftCard(
-      padding: const EdgeInsets.all(16),
-      child: Row(
-        children: [
-          Container(
-            width: 44,
-            height: 44,
-            decoration: BoxDecoration(
-              color: color.withValues(alpha: 0.11),
-              borderRadius: BorderRadius.circular(14),
-            ),
-            child: Icon(icon, color: color),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(label,
-                    style: const TextStyle(
-                        color: AppColors.inkSoft, fontSize: 12)),
-                const SizedBox(height: 4),
-                FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerLeft,
-                  child: Text(value,
-                      maxLines: 1,
-                      style: const TextStyle(
-                          fontSize: 19, fontWeight: FontWeight.w700)),
-                ),
-                if (footnote != null) ...[
-                  const SizedBox(height: 2),
-                  Text(footnote,
-                      style: const TextStyle(
-                          color: AppColors.inkSoft, fontSize: 11)),
-                ],
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _metricRow(List<Widget> cards) {
-    return LayoutBuilder(builder: (context, c) {
-      const gap = 14.0;
-      final cols = c.maxWidth >= 900 ? 4 : 2;
-      final w = (c.maxWidth - gap * (cols - 1)) / cols;
-      return Wrap(
-        spacing: gap,
-        runSpacing: gap,
-        children: [for (final card in cards) SizedBox(width: w, child: card)],
-      );
-    });
   }
 
   Widget _sectionCard({
@@ -898,11 +835,6 @@ class _YearlyTrendsScreenState extends State<YearlyTrendsScreen> {
                       onChanged: _loading ? null : _changeCurrency,
                     ),
                   ),
-                  OutlinedButton.icon(
-                    onPressed: _loading ? null : _loadYear,
-                    icon: const Icon(Icons.refresh, size: 18),
-                    label: const Text('Refresh'),
-                  ),
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 8),
                     child: Text(
@@ -939,37 +871,37 @@ class _YearlyTrendsScreenState extends State<YearlyTrendsScreen> {
                   ),
                 )
               else ...[
-                _metricRow([
-                    _metricCard(
+                StatTiles([
+                    StatTile(
                       label: 'Yearly income',
                       value: _money(_incomeTotal),
                       icon: Icons.trending_up,
                       color: _incomeColor,
-                      footnote: '$_monthsElapsed months',
+                      note: '$_monthsElapsed months',
                     ),
-                    _metricCard(
+                    StatTile(
                       label: 'Yearly expenses',
                       value: _money(_expenseTotal),
                       icon: Icons.trending_down,
                       color: _expenseColor,
-                      footnote: '$_monthsElapsed months',
+                      note: '$_monthsElapsed months',
                     ),
-                    _metricCard(
+                    StatTile(
                       label: _netTotal < 0 ? 'Net deficit' : 'Net savings',
                       value:
                           '${_netTotal < 0 ? '−' : '+'}${_money(_netTotal.abs())}',
                       icon: Icons.account_balance_wallet_outlined,
                       color: _netTotal < 0 ? _expenseColor : _incomeColor,
-                      footnote: _netTotal < 0
+                      note: _netTotal < 0
                           ? 'Expenses exceed income'
                           : 'Income exceeds expenses',
                     ),
-                    _metricCard(
+                    StatTile(
                       label: 'Savings rate',
                       value: '${_savingsRate.toStringAsFixed(1)}%',
                       icon: Icons.savings_outlined,
                       color: _savingsRate < 0 ? _expenseColor : _primaryColor,
-                      footnote: 'Net savings ÷ income',
+                      note: 'Net savings ÷ income',
                     ),
                 ]),
                 const SizedBox(height: 16),
