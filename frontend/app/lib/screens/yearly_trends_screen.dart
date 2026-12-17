@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 import '../theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../widgets/skeleton.dart';
 
 /// Year-by-year income, expense and savings trends for one household.
 ///
@@ -914,10 +915,8 @@ class _YearlyTrendsScreenState extends State<YearlyTrendsScreen> {
               ),
               const SizedBox(height: 18),
               if (_loading)
-                const Padding(
-                  padding: EdgeInsets.all(48),
-                  child: Center(child: CircularProgressIndicator()),
-                )
+                const SkeletonPage(SkeletonLayout.report,
+                    withTitle: false, scrollable: false)
               else if (_error != null)
                 Card(
                   child: Padding(

@@ -3,6 +3,7 @@ import 'package:intl/intl.dart';
 import '../theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../widgets/skeleton.dart';
 
 /// Household savings goals with milestone checkpoints and contribution history.
 /// Contributions are stored separately from account transactions and do not
@@ -928,7 +929,7 @@ class _GoalsScreenState extends State<GoalsScreen> {
     final currencyOptions = _availableCurrencies;
 
     if (_loading && _goals.isEmpty && _error == null) {
-      return const Center(child: CircularProgressIndicator());
+      return const SkeletonPage(SkeletonLayout.cards);
     }
 
     if (_error != null && _goals.isEmpty) {

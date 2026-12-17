@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../widgets/app_lock_settings_card.dart';
+import '../widgets/skeleton.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({
@@ -237,7 +238,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final user = _client.auth.currentUser;
 
     if (_loading) {
-      return const Center(child: CircularProgressIndicator());
+      return const SkeletonPage(SkeletonLayout.form);
     }
 
     return Center(

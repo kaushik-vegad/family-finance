@@ -18,6 +18,7 @@ import '../models/cash_forecast.dart' show forecastDate;
 import '../models/reminders.dart';
 import '../services/bill_service.dart';
 import '../services/local_snapshot.dart';
+import '../widgets/skeleton.dart';
 import '../services/perf_log.dart';
 import '../services/reminder_service.dart';
 import 'statement_import_screen.dart';
@@ -412,6 +413,21 @@ class _DashboardScreenState extends State<DashboardScreen> {
         _error = error.toString();
         _refreshing = false;
       });
+    }
+  }
+
+  /// The outline to show while a section's first figures load.
+  static SkeletonLayout _skeletonFor(FinanceSection section) {
+    switch (section) {
+      case FinanceSection.dashboard:
+        return SkeletonLayout.home;
+      case FinanceSection.transactions:
+      case FinanceSection.accounts:
+        return SkeletonLayout.list;
+      case FinanceSection.budget:
+        return SkeletonLayout.cards;
+      default:
+        return SkeletonLayout.report;
     }
   }
 
@@ -938,9 +954,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
     showDialog<void>(
       context: context,
       barrierDismissible: false,
-      builder: (_) => const PopScope(
+      builder: (_) => PopScope(
         canPop: false,
-        child: Center(child: CircularProgressIndicator()),
+        child: _ReadingBillCard(
+          fromPhoto: choice != AddTransactionChoice.uploadPdf,
+        ),
       ),
     );
     ParsedBill? bill;
@@ -2317,7 +2335,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
             final Widget content = !_hasData
                 ? (_error != null
                     ? ErrorPanel(message: _error!, onRetry: _refresh)
-                    : const Center(child: CircularProgressIndicator()))
+                    : SkeletonPage(_skeletonFor(_activeSection)))
                 : Stack(
                     children: [
                       Positioned.fill(
@@ -3000,4 +3018,74 @@ final utilization = creditLimitMinor != null && creditLimitMinor > 0
         'receivable' => Icons.handshake_outlined,
         _ => Icons.savings_outlined,
       };
+}
+
+/// Shown while a bill is read: what is happening and that it is still going,
+/// rather than a bare spinner over a dimmed screen.
+class _ReadingBillCard extends StatelessWidget {
+  const _ReadingBillCard({required this.fromPhoto});
+
+  final bool fromPhoto;
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Material(
+        color: Colors.transparent,
+        child: Container(
+          width: 300,
+          padding: const EdgeInsets.fromLTRB(22, 24, 22, 22),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(24),
+            boxShadow: appCardShadow,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 54,
+                height: 54,
+                decoration: const BoxDecoration(
+                  gradient: AppGradients.primary,
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(
+                  fromPhoto
+                      ? Icons.document_scanner_outlined
+                      : Icons.picture_as_pdf_outlined,
+                  color: Colors.white,
+                  size: 26,
+                ),
+              ),
+              const SizedBox(height: 16),
+              const Text(
+                'Reading your bill',
+                style: TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.ink,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                fromPhoto
+                    ? 'Finding the shop, the date, the total and each line. '
+                        'The photo stays on your phone.'
+                    : 'Finding the shop, the date, the total and each line.',
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                    color: AppColors.inkSoft, fontSize: 13, height: 1.4),
+              ),
+              const SizedBox(height: 18),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(99),
+                child: const LinearProgressIndicator(minHeight: 5),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }

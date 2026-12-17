@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../models/finance_category.dart';
 import '../services/category_service.dart';
 import '../widgets/category_field.dart';
+import '../widgets/skeleton.dart';
 
 /// Manage the expense and income categories of one workspace.
 ///
@@ -268,10 +269,8 @@ class _CategoriesScreenState extends State<CategoriesScreen> {
             ),
             const SizedBox(height: 16),
             if (_loading)
-              const Padding(
-                padding: EdgeInsets.all(48),
-                child: Center(child: CircularProgressIndicator()),
-              )
+              const SkeletonPage(SkeletonLayout.list,
+                  withTitle: false, scrollable: false)
             else if (_error != null)
               SoftCard(
                 padding: const EdgeInsets.all(20),

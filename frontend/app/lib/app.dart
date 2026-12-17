@@ -7,6 +7,7 @@ import 'screens/login_screen.dart';
 import 'screens/setup_screen.dart';
 import 'theme/app_theme.dart';
 import 'widgets/app_lock_gate.dart';
+import 'widgets/skeleton.dart';
 import 'services/local_snapshot.dart';
 import 'services/perf_log.dart';
 
@@ -118,8 +119,14 @@ class _WorkspaceGateState extends State<_WorkspaceGate> {
             return DashboardScreen(
                 key: ValueKey(_signature(kept)), households: kept);
           }
-          return const Scaffold(
-              body: Center(child: CircularProgressIndicator()));
+          // The very first start, with nothing kept yet: the outline of
+          // Home rather than a spinner.
+          return const GradientBackdrop(
+            child: Scaffold(
+              backgroundColor: Colors.transparent,
+              body: SafeArea(child: SkeletonPage(SkeletonLayout.home)),
+            ),
+          );
         }
         if (snapshot.hasError) {
           // Already open on the kept list: stay there. The dashboard says

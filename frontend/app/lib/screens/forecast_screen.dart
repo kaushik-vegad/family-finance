@@ -11,6 +11,7 @@ import '../models/recurring_transaction.dart';
 import '../services/credit_card_statement_service.dart';
 import '../services/loan_service.dart';
 import '../services/recurring_transaction_service.dart';
+import '../widgets/skeleton.dart';
 
 const _spendableTypes = {'bank', 'cash', 'wallet'};
 const _goodColor = AppColors.positive;
@@ -158,7 +159,7 @@ class _ForecastScreenState extends State<ForecastScreen> {
   }
 
   Widget _buildBody() {
-    if (_loading) return const Center(child: CircularProgressIndicator());
+    if (_loading) return const SkeletonPage(SkeletonLayout.report);
     if (_error != null) {
       return Center(
         child: Padding(
