@@ -20,7 +20,7 @@ dependencies:
   # Keeps the last Home screen on the phone, so the app opens on it at once.
   shared_preferences: ^2.3.0
   # The app's version and build, shown at the bottom of Settings.
-  package_info_plus: ^10.2.0
+  package_info_plus: ^9.0.0
   crypto: ^3.0.3
   # Bill scan: camera and gallery, text recognition on the phone (Android),
   # and text from PDF invoices. See docs/BILL_SCAN.md.
