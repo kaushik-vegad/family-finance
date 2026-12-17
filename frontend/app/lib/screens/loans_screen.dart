@@ -10,6 +10,7 @@ import '../models/loan.dart';
 import '../models/loan_math.dart';
 import '../services/loan_service.dart';
 import '../widgets/skeleton.dart';
+import '../widgets/stat_tiles.dart';
 
 String _money(int minor, String currency) {
   final value = minor / 100;
@@ -486,76 +487,26 @@ class _LoansScreenState extends State<LoansScreen> {
   }
 
   Widget _totalsRow(LoanTotals totals, String currency) {
-    Widget tile(String label, String value,
-        {Color? color, bool highlight = false}) {
-      final content = Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(label,
-              style: const TextStyle(color: AppColors.inkSoft, fontSize: 13)),
-          const SizedBox(height: 6),
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            alignment: Alignment.centerLeft,
-            child: Text(
-              value,
-              style: TextStyle(
-                fontSize: 22,
-                fontWeight: FontWeight.w700,
-                color: color ?? AppColors.ink,
-              ),
-            ),
-          ),
-        ],
-      );
-      if (!highlight) return SoftCard(child: content);
-      return Container(
-        padding: const EdgeInsets.all(20),
-        decoration: BoxDecoration(
-          gradient: AppGradients.heroSoft,
-          borderRadius: BorderRadius.circular(24),
-          boxShadow: appCardShadow,
-        ),
-        child: content,
-      );
-    }
-
-    final owe = tile('You owe', _money(totals.owedMinor, currency),
-        color: totals.owedMinor > 0 ? _badColor : null, highlight: true);
-    final lent = tile('Owed to you', _money(totals.lentMinor, currency),
-        color: totals.lentMinor > 0 ? _goodColor : null);
-    final emi = tile('Monthly EMIs', _money(totals.monthlyEmiMinor, currency));
-
-    return LayoutBuilder(builder: (context, constraints) {
-      if (constraints.maxWidth >= 640) {
-        return IntrinsicHeight(
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Expanded(child: owe),
-              const SizedBox(width: 14),
-              Expanded(child: lent),
-              const SizedBox(width: 14),
-              Expanded(child: emi),
-            ],
-          ),
-        );
-      }
-      return Column(
-        children: [
-          owe,
-          const SizedBox(height: 12),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(child: lent),
-              const SizedBox(width: 12),
-              Expanded(child: emi),
-            ],
-          ),
-        ],
-      );
-    });
+    return StatTiles([
+      StatTile(
+        label: 'You owe',
+        value: _money(totals.owedMinor, currency),
+        icon: Icons.account_balance_outlined,
+        color: totals.owedMinor > 0 ? _badColor : AppColors.ink,
+      ),
+      StatTile(
+        label: 'Owed to you',
+        value: _money(totals.lentMinor, currency),
+        icon: Icons.handshake_outlined,
+        color: totals.lentMinor > 0 ? _goodColor : AppColors.ink,
+      ),
+      StatTile(
+        label: 'Monthly EMIs',
+        value: _money(totals.monthlyEmiMinor, currency),
+        icon: Icons.event_repeat_outlined,
+        color: AppColors.violet,
+      ),
+    ]);
   }
 
   Widget _sectionTitle(String text) {
@@ -576,10 +527,6 @@ class _LoansScreenState extends State<LoansScreen> {
     final done = loan.isClosed || loan.isRepaid;
 
     final accent = loan.isLiability ? _badColor : _goodColor;
-    final chips = <Widget>[
-      for (final fact in facts) _factChip(fact),
-      if (due != null) _factChip(due, bad: overdue),
-    ];
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 14),
@@ -663,49 +610,57 @@ class _LoansScreenState extends State<LoansScreen> {
                       ),
                     ],
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 14),
                   LinearProgressIndicator(value: loan.repaidFraction),
-                  const SizedBox(height: 10),
-                  Row(
-                    children: [
-                      Text(
-                        '${(loan.repaidFraction * 100).floor()}% repaid',
+                  if (facts.isNotEmpty || due != null) ...[
+                    const SizedBox(height: 12),
+                    Text.rich(
+                      TextSpan(
                         style: const TextStyle(
                             fontSize: 13,
                             fontWeight: FontWeight.w600,
                             color: AppColors.inkSoft),
-                      ),
-                    ],
-                  ),
-                  if (chips.isNotEmpty || (_canEdit && !done)) ...[
-                    const SizedBox(height: 12),
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.center,
-                      children: [
-                        Expanded(
-                          child: Wrap(
-                            spacing: 8,
-                            runSpacing: 8,
-                            children: chips,
-                          ),
-                        ),
-                        if (_canEdit && !done) ...[
-                          const SizedBox(width: 8),
-                          OutlinedButton(
-                            style: OutlinedButton.styleFrom(
-                              minimumSize: const Size(0, 40),
-                              padding:
-                                  const EdgeInsets.symmetric(horizontal: 16),
+                        children: [
+                          TextSpan(text: facts.join(' · ')),
+                          if (due != null) ...[
+                            if (facts.isNotEmpty) const TextSpan(text: ' · '),
+                            TextSpan(
+                              text: overdue ? due : due.toLowerCase(),
+                              style: TextStyle(
+                                  color: overdue ? _badColor : AppColors.ink),
                             ),
-                            onPressed: _busy ? null : () => _pay(loan),
-                            child: Text(loan.isLiability
-                                ? 'Record payment'
-                                : 'Record repayment'),
-                          ),
+                          ],
                         ],
-                      ],
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                     ),
                   ],
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          '${(loan.repaidFraction * 100).floor()}% repaid',
+                          style: const TextStyle(
+                              fontSize: 12.5, color: AppColors.inkSoft),
+                        ),
+                      ),
+                      if (_canEdit && !done)
+                        OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            minimumSize: const Size(0, 36),
+                            padding: const EdgeInsets.symmetric(horizontal: 14),
+                            visualDensity: VisualDensity.compact,
+                          ),
+                          onPressed: _busy ? null : () => _pay(loan),
+                          icon: const Icon(Icons.add_card_outlined, size: 18),
+                          label: Text(loan.isLiability
+                              ? 'Record payment'
+                              : 'Record repayment'),
+                        ),
+                    ],
+                  ),
                 ],
               ),
             ),
@@ -715,23 +670,6 @@ class _LoansScreenState extends State<LoansScreen> {
     );
   }
 
-  Widget _factChip(String text, {bool bad = false}) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-      decoration: BoxDecoration(
-        color: bad ? const Color(0xFFFEE9E9) : const Color(0xFFF1EFFF),
-        borderRadius: BorderRadius.circular(99),
-      ),
-      child: Text(
-        text,
-        style: TextStyle(
-          fontSize: 12,
-          fontWeight: FontWeight.w600,
-          color: bad ? _badColor : AppColors.inkSoft,
-        ),
-      ),
-    );
-  }
 }
 
 // ===========================================================================
