@@ -17,6 +17,8 @@ dependencies:
   file_picker: ^8.1.2
   excel_plus: ^2.29.0
   http: ^1.2.0
+  # Keeps the last Home screen on the phone, so the app opens on it at once.
+  shared_preferences: ^2.3.0
   crypto: ^3.0.3
   # Bill scan: camera and gallery, text recognition on the phone (Android),
   # and text from PDF invoices. See docs/BILL_SCAN.md.
