@@ -971,11 +971,6 @@ class _GoalsScreenState extends State<GoalsScreen> {
                         },
                       ),
                     ),
-                  OutlinedButton.icon(
-                    onPressed: _loading ? null : _loadData,
-                    icon: const Icon(Icons.refresh, size: 18),
-                    label: const Text('Refresh'),
-                  ),
                   Text(
                     '${goals.length} ${goals.length == 1 ? 'goal' : 'goals'} · $_activeGoalCount active',
                     style: TextStyle(color: AppColors.inkSoft, fontSize: 12),
