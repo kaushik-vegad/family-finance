@@ -4,6 +4,7 @@ import '../theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../widgets/skeleton.dart';
+import '../widgets/stat_tiles.dart';
 
 /// Household savings goals with milestone checkpoints and contribution history.
 /// Contributions are stored separately from account transactions and do not
@@ -512,70 +513,6 @@ class _GoalsScreenState extends State<GoalsScreen> {
     }
   }
 
-  Widget _metricCard({
-    required String label,
-    required String value,
-    required IconData icon,
-    required Color color,
-    String? footnote,
-  }) {
-    return SoftCard(
-      padding: const EdgeInsets.all(16),
-      child: Row(
-        children: [
-          Container(
-            width: 44,
-            height: 44,
-            decoration: BoxDecoration(
-              color: color.withValues(alpha: 0.11),
-              borderRadius: BorderRadius.circular(14),
-            ),
-            child: Icon(icon, color: color),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(label,
-                    style: const TextStyle(
-                        color: AppColors.inkSoft, fontSize: 12)),
-                const SizedBox(height: 4),
-                FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerLeft,
-                  child: Text(value,
-                      maxLines: 1,
-                      style: const TextStyle(
-                          fontSize: 19, fontWeight: FontWeight.w700)),
-                ),
-                if (footnote != null) ...[
-                  const SizedBox(height: 2),
-                  Text(footnote,
-                      style: const TextStyle(
-                          color: AppColors.inkSoft, fontSize: 11)),
-                ],
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _metricRow(List<Widget> cards) {
-    return LayoutBuilder(builder: (context, c) {
-      const gap = 14.0;
-      final cols = c.maxWidth >= 760 ? cards.length : 1;
-      final w = (c.maxWidth - gap * (cols - 1)) / cols;
-      return Wrap(
-        spacing: gap,
-        runSpacing: gap,
-        children: [for (final card in cards) SizedBox(width: w, child: card)],
-      );
-    });
-  }
-
   Widget _statusPill(String status) {
     final color = switch (status) {
       'Completed' => _successColor,
@@ -1046,27 +983,27 @@ class _GoalsScreenState extends State<GoalsScreen> {
                 ],
               ),
               const SizedBox(height: 16),
-              _metricRow([
-                  _metricCard(
+              StatTiles([
+                  StatTile(
                     label: 'Total target',
                     value: _money(_totalTarget),
                     icon: Icons.flag_outlined,
                     color: _primaryColor,
-                    footnote: '${goals.length} goals in this currency',
+                    note: '${goals.length} goals in this currency',
                   ),
-                  _metricCard(
+                  StatTile(
                     label: 'Total saved',
                     value: _money(_totalSaved),
                     icon: Icons.savings_outlined,
                     color: _successColor,
-                    footnote: 'Recorded contributions',
+                    note: 'Recorded contributions',
                   ),
-                  _metricCard(
+                  StatTile(
                     label: 'Still needed',
                     value: _money(_totalRemaining),
                     icon: Icons.trending_up,
                     color: _warningColor,
-                    footnote: 'Across these goals',
+                    note: 'Across these goals',
                   ),
               ]),
               const SizedBox(height: 22),

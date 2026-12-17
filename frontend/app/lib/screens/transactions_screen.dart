@@ -17,6 +17,7 @@ import '../widgets/category_field.dart';
 import '../widgets/skeleton.dart';
 import '../services/local_snapshot.dart';
 import '../services/perf_log.dart';
+import '../widgets/stat_tiles.dart';
 
 class TransactionsScreen extends StatefulWidget {
   const TransactionsScreen({
@@ -362,123 +363,39 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
         );
   }
 
-  List<Widget> _summaryCards({double width = 220}) {
+  /// Money in, money out and the difference, one row per currency.
+  List<StatTile> _summaryTiles() {
     final currencies =
         _currencyFilter == 'all' ? _currencies : <String>[_currencyFilter];
     final visibleCurrencies = currencies.isEmpty ? <String>['INR'] : currencies;
-    final cards = <Widget>[];
-
-    for (final currency in visibleCurrencies) {
-      final income = _totalFor('income', currency);
-      final expenses = _totalFor('expense', currency);
-      final netCashFlow = income - expenses;
-      cards.addAll([
-        _summaryCard('Money in', currency, income, AppColors.positive,
-            Icons.trending_up, width),
-        _summaryCard('Money out', currency, expenses, AppColors.pinkText,
-            Icons.trending_down, width),
-        _summaryCard(
-            'Net',
-            currency,
-            netCashFlow,
-            netCashFlow >= 0 ? AppColors.violet : AppColors.pinkText,
-            Icons.show_chart,
-            width),
-      ]);
-    }
-    cards.add(_countSummaryCard(_filteredTransactions.length, width));
-    return cards;
+    final several = visibleCurrencies.length > 1;
+    return [
+      for (final currency in visibleCurrencies) ...() {
+        final income = _totalFor('income', currency);
+        final expenses = _totalFor('expense', currency);
+        final net = income - expenses;
+        final suffix = several ? ' · $currency' : '';
+        return [
+          StatTile(
+              label: 'Money in$suffix',
+              value: _money(income, currency),
+              icon: Icons.trending_up,
+              color: AppColors.positive),
+          StatTile(
+              label: 'Money out$suffix',
+              value: _money(expenses, currency),
+              icon: Icons.trending_down,
+              color: AppColors.pinkText),
+          StatTile(
+              label: 'Net$suffix',
+              value: _money(net, currency),
+              icon: Icons.show_chart,
+              color: net >= 0 ? AppColors.violet : AppColors.pinkText),
+        ];
+      }(),
+    ];
   }
 
-  Widget _countSummaryCard(int count, double width) {
-    return SizedBox(
-      width: width,
-      child: SoftCard(
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Container(
-                  width: 30,
-                  height: 30,
-                  decoration: BoxDecoration(
-                    color: AppColors.violet.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: const Icon(Icons.receipt_long_outlined,
-                      size: 17, color: AppColors.violet),
-                ),
-                const SizedBox(width: 8),
-                const Expanded(
-                  child: Text('Shown',
-                      style:
-                          TextStyle(color: AppColors.inkSoft, fontSize: 12)),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Text(
-              count.toString(),
-              style: const TextStyle(
-                  fontWeight: FontWeight.w800,
-                  fontSize: 17,
-                  color: AppColors.ink),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _summaryCard(
-    String label,
-    String currency,
-    int amount,
-    Color color,
-    IconData icon,
-    double width,
-  ) {
-    return SizedBox(
-      width: width,
-      child: SoftCard(
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Container(
-                  width: 30,
-                  height: 30,
-                  decoration: BoxDecoration(
-                    color: color.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Icon(icon, size: 17, color: color),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                          color: AppColors.inkSoft, fontSize: 12)),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Text(_money(amount, currency),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                    fontWeight: FontWeight.w800, fontSize: 17, color: color)),
-          ],
-        ),
-      ),
-    );
-  }
 
   Future<void> _chooseDateRange() async {
     final now = DateTime.now();
@@ -1411,23 +1328,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                                           'Everything in and out, newest first.',
                                     ),
                                     const SizedBox(height: 16),
-                                    LayoutBuilder(
-                                      builder: (context, box) {
-                                        // Two to a row on a phone, as many as
-                                        // fit on a wider screen.
-                                        final columns =
-                                            box.maxWidth < 560 ? 2 : 4;
-                                        final tile = (box.maxWidth -
-                                                12 * (columns - 1)) /
-                                            columns;
-                                        return Wrap(
-                                          spacing: 12,
-                                          runSpacing: 12,
-                                          children:
-                                              _summaryCards(width: tile),
-                                        );
-                                      },
-                                    ),
+                                    StatTiles(_summaryTiles()),
                                     if (_searchOpen) ...[
                                       const SizedBox(height: 16),
                                       TextField(

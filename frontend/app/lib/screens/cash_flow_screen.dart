@@ -6,6 +6,7 @@ import '../theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../widgets/skeleton.dart';
+import '../widgets/stat_tiles.dart';
 
 /// Cash-flow analytics for one household.
 ///
@@ -318,70 +319,6 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
         .toList()
       ..sort((a, b) => b.amount.compareTo(a.amount));
     return result.take(8).toList();
-  }
-
-  Widget _metricCard({
-    required String label,
-    required String value,
-    required IconData icon,
-    required Color color,
-    String? footnote,
-  }) {
-    return SoftCard(
-      padding: const EdgeInsets.all(16),
-      child: Row(
-        children: [
-          Container(
-            width: 44,
-            height: 44,
-            decoration: BoxDecoration(
-              color: color.withValues(alpha: 0.11),
-              borderRadius: BorderRadius.circular(14),
-            ),
-            child: Icon(icon, color: color),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(label,
-                    style: const TextStyle(
-                        color: AppColors.inkSoft, fontSize: 12)),
-                const SizedBox(height: 4),
-                FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerLeft,
-                  child: Text(value,
-                      maxLines: 1,
-                      style: const TextStyle(
-                          fontSize: 19, fontWeight: FontWeight.w700)),
-                ),
-                if (footnote != null) ...[
-                  const SizedBox(height: 2),
-                  Text(footnote,
-                      style: const TextStyle(
-                          color: AppColors.inkSoft, fontSize: 11)),
-                ],
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _metricRow(List<Widget> cards) {
-    return LayoutBuilder(builder: (context, c) {
-      const gap = 14.0;
-      final cols = c.maxWidth >= 900 ? 4 : 2;
-      final w = (c.maxWidth - gap * (cols - 1)) / cols;
-      return Wrap(
-        spacing: gap,
-        runSpacing: gap,
-        children: [for (final card in cards) SizedBox(width: w, child: card)],
-      );
-    });
   }
 
   Widget _sectionCard(
@@ -808,11 +745,6 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
                       onChanged: _loading ? null : _changeCurrency,
                     ),
                   ),
-                  OutlinedButton.icon(
-                    onPressed: _loading ? null : _loadCashFlow,
-                    icon: const Icon(Icons.refresh, size: 18),
-                    label: const Text('Refresh'),
-                  ),
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 8),
                     child: Text(dateLabel,
@@ -847,20 +779,20 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
                   ),
                 )
               else ...[
-                _metricRow([
-                    _metricCard(
+                StatTiles([
+                    StatTile(
                       label: 'Total income',
                       value: _money(_incomeTotal, _currency),
                       icon: Icons.trending_up,
                       color: _incomeColor,
                     ),
-                    _metricCard(
+                    StatTile(
                       label: 'Total expenses',
                       value: _money(_expenseTotal, _currency),
                       icon: Icons.trending_down,
                       color: _expenseColor,
                     ),
-                    _metricCard(
+                    StatTile(
                       label: 'Net cash flow',
                       value:
                           '${_netCashFlow < 0 ? '−' : '+'}${_money(_netCashFlow.abs(), _currency)}',
@@ -868,14 +800,14 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
                           ? Icons.account_balance_wallet_outlined
                           : Icons.warning_amber_rounded,
                       color: _netCashFlow >= 0 ? _incomeColor : _expenseColor,
-                      footnote: _netCashFlow < 0 ? 'Net outflow' : 'Net inflow',
+                      note: _netCashFlow < 0 ? 'Net outflow' : 'Net inflow',
                     ),
-                    _metricCard(
+                    StatTile(
                       label: 'Transactions included',
                       value: '${_currencyTransactions.length}',
                       icon: Icons.receipt_long_outlined,
                       color: _primaryColor,
-                      footnote: 'Income and expenses only',
+                      note: 'Income and expenses only',
                     ),
                 ]),
                 const SizedBox(height: 18),

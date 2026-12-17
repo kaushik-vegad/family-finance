@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:family_finance/services/currency_conversion_service.dart';
 import '../widgets/skeleton.dart';
+import '../widgets/stat_tiles.dart';
 
 /// Household income and expense reports.
 ///
@@ -370,72 +371,6 @@ class _ReportsScreenState extends State<ReportsScreen> {
       setState(() => _period = value);
     }
     await _loadReport();
-  }
-
-  Widget _metricCard({
-    required String label,
-    required String value,
-    required IconData icon,
-    required Color color,
-    String? footnote,
-  }) {
-    return SoftCard(
-      padding: const EdgeInsets.all(16),
-      child: Row(
-        children: [
-          Container(
-            width: 44,
-            height: 44,
-            decoration: BoxDecoration(
-              color: color.withValues(alpha: 0.11),
-              borderRadius: BorderRadius.circular(14),
-            ),
-            child: Icon(icon, color: color),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(label,
-                    style: const TextStyle(
-                        color: AppColors.inkSoft, fontSize: 12)),
-                const SizedBox(height: 4),
-                FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    value,
-                    maxLines: 1,
-                    style: const TextStyle(
-                        fontSize: 19, fontWeight: FontWeight.w700),
-                  ),
-                ),
-                if (footnote != null) ...[
-                  const SizedBox(height: 2),
-                  Text(footnote,
-                      style: const TextStyle(
-                          color: AppColors.inkSoft, fontSize: 11)),
-                ],
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _metricRow(List<Widget> cards) {
-    return LayoutBuilder(builder: (context, c) {
-      const gap = 14.0;
-      final cols = c.maxWidth >= 900 ? 4 : 2;
-      final w = (c.maxWidth - gap * (cols - 1)) / cols;
-      return Wrap(
-        spacing: gap,
-        runSpacing: gap,
-        children: [for (final card in cards) SizedBox(width: w, child: card)],
-      );
-    });
   }
 
   Widget _sectionCard({
@@ -852,11 +787,6 @@ class _ReportsScreenState extends State<ReportsScreen> {
                       ),
                     ),
                   ),
-                  OutlinedButton.icon(
-                    onPressed: _loading ? null : _loadReport,
-                    icon: const Icon(Icons.refresh, size: 18),
-                    label: const Text('Refresh'),
-                  ),
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 8),
                     child: Text(rangeLabel,
@@ -891,34 +821,24 @@ class _ReportsScreenState extends State<ReportsScreen> {
                   ),
                 )
               else ...[
-                _metricRow([
-                    _metricCard(
-                      label: 'Total income',
+                StatTiles([
+                    StatTile(
+                      label: 'Income',
                       value: _money(_incomeTotal),
                       icon: Icons.trending_up,
                       color: _incomeColor,
                     ),
-                    _metricCard(
-                      label: 'Total expenses',
+                    StatTile(
+                      label: 'Expenses',
                       value: _money(_expenseTotal),
                       icon: Icons.trending_down,
                       color: _expenseColor,
                     ),
-                    _metricCard(
+                    StatTile(
                       label: _net < 0 ? 'Net deficit' : 'Net surplus',
                       value: '${_net < 0 ? '−' : '+'}${_money(_net.abs())}',
                       icon: Icons.account_balance_wallet_outlined,
                       color: _net < 0 ? _expenseColor : _incomeColor,
-                      footnote: _net < 0
-                          ? 'Expenses exceed income'
-                          : 'Income exceeds expenses',
-                    ),
-                    _metricCard(
-                      label: 'Transactions converted',
-                      value: '${_currencyTransactions.length}',
-                      icon: Icons.receipt_long_outlined,
-                      color: _primaryColor,
-                      footnote: 'Income and expenses with valid exchange rates',
                     ),
                 ]),
                 const SizedBox(height: 16),
