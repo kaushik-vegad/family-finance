@@ -6,6 +6,7 @@ import '../theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:family_finance/services/currency_conversion_service.dart';
+import '../widgets/skeleton.dart';
 
 /// Household income and expense reports.
 ///
@@ -866,10 +867,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
               ),
               const SizedBox(height: 18),
               if (_loading)
-                const Padding(
-                  padding: EdgeInsets.all(48),
-                  child: Center(child: CircularProgressIndicator()),
-                )
+                const SkeletonPage(SkeletonLayout.report,
+                    withTitle: false, scrollable: false)
               else if (_error != null)
                 Card(
                   child: Padding(

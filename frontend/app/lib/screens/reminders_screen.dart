@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../models/cash_forecast.dart' show forecastDate;
 import '../models/reminders.dart';
 import '../services/reminder_service.dart';
+import '../widgets/skeleton.dart';
 
 const _badColor = AppColors.negative;
 const _warnColor = Color(0xFFB7791F);
@@ -217,7 +218,7 @@ class _RemindersScreenState extends State<RemindersScreen> {
   }
 
   Widget _body() {
-    if (_loading) return const Center(child: CircularProgressIndicator());
+    if (_loading) return const SkeletonPage(SkeletonLayout.list);
     final data = _data;
     if (_error != null || data == null) {
       return Center(

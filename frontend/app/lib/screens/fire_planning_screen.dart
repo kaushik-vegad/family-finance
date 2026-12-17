@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import '../theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../widgets/skeleton.dart';
 
 /// Household FIRE calculator and saved planning assumptions.
 /// All currency values are stored in integer minor units. This screen does not
@@ -734,7 +735,7 @@ class _FirePlanningScreenState extends State<FirePlanningScreen> {
     return Container(
       color: Colors.transparent,
       child: _loading
-          ? const Center(child: CircularProgressIndicator())
+          ? const SkeletonPage(SkeletonLayout.report)
           : _error != null
               ? Center(
                   child: Padding(

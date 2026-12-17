@@ -8,6 +8,8 @@ import '../models/budget_insights.dart';
 import '../models/finance_category.dart';
 import '../services/category_service.dart';
 import '../widgets/category_field.dart';
+import '../widgets/skeleton.dart';
+import '../services/perf_log.dart';
 
 /// Monthly category budgets for one household.
 ///
@@ -148,6 +150,46 @@ class _BudgetScreenState extends State<BudgetScreen> {
     return all;
   }
 
+  /// This month's budgets, and whether the rollover columns exist yet. Until
+  /// the rollover migration is applied the screen works without rollover and
+  /// income plans.
+  Future<(List<Map<String, dynamic>>, bool)> _loadBudgetRows() async {
+    try {
+      return (
+        List<Map<String, dynamic>>.from(await _client
+            .from('budgets')
+            .select('id, category_name, currency_code, limit_minor, '
+                'month_start, plan_scope, owner_user_id, rollover_enabled')
+            .eq('household_id', widget.householdId)
+            .eq('month_start', _monthStart)
+            .order('category_name')),
+        true,
+      );
+    } on PostgrestException catch (error) {
+      if (!error.message.contains('rollover_enabled')) rethrow;
+      return (
+        List<Map<String, dynamic>>.from(await _client
+            .from('budgets')
+            .select('id, category_name, currency_code, limit_minor, '
+                'month_start, plan_scope, owner_user_id')
+            .eq('household_id', widget.householdId)
+            .eq('month_start', _monthStart)
+            .order('category_name')),
+        false,
+      );
+    }
+  }
+
+  /// The answer, or null if the request failed: for the parts of the screen
+  /// that are shown only when their tables exist.
+  static Future<T?> _orNull<T>(Future<T> Function() load) async {
+    try {
+      return await load();
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<void> _loadBudgetData() async {
     if (!mounted) return;
     setState(() {
@@ -156,63 +198,12 @@ class _BudgetScreenState extends State<BudgetScreen> {
     });
 
     try {
-      // rollover_enabled exists once the rollover migration is applied. Until
-      // then the screen works as before, without rollover and income plans.
-      var rolloverAvailable = true;
-      List<Map<String, dynamic>> budgetRows;
-      try {
-        budgetRows = List<Map<String, dynamic>>.from(await _client
-            .from('budgets')
-            .select('id, category_name, currency_code, limit_minor, '
-                'month_start, plan_scope, owner_user_id, rollover_enabled')
-            .eq('household_id', widget.householdId)
-            .eq('month_start', _monthStart)
-            .order('category_name'));
-      } on PostgrestException catch (error) {
-        if (!error.message.contains('rollover_enabled')) rethrow;
-        rolloverAvailable = false;
-        budgetRows = List<Map<String, dynamic>>.from(await _client
-            .from('budgets')
-            .select('id, category_name, currency_code, limit_minor, '
-                'month_start, plan_scope, owner_user_id')
-            .eq('household_id', widget.householdId)
-            .eq('month_start', _monthStart)
-            .order('category_name'));
-      }
-
       // Personal budgets use the user's private Personal Workspace activity,
       // even when the plan itself was created from a Family Workspace.
       // Family budgets use the selected Family Workspace's transactions.
       final transactionWorkspaceId = _planScope == 'personal'
           ? widget.personalWorkspaceId
           : widget.householdId;
-      final expenseRows = await _client
-          .from('transactions')
-          .select(
-            'id, transaction_type, amount_minor, currency_code, '
-            'category_name, transaction_date, reversal_of_id',
-          )
-          .eq('household_id', transactionWorkspaceId)
-          .eq('transaction_type', 'expense')
-          .gte('transaction_date', _monthStart)
-          .lte('transaction_date', _monthEnd)
-          .order('transaction_date', ascending: false);
-
-      // Load all reversal links so an original expense is excluded even when
-      // its reversal was recorded in a different month.
-      final reversalRows = await _fetchAll((from, to) async =>
-          List<Map<String, dynamic>>.from(await _client
-              .from('transactions')
-              .select('id, reversal_of_id')
-              .eq('household_id', transactionWorkspaceId)
-              .not('reversal_of_id', 'is', null)
-              .order('id')
-              .range(from, to)));
-
-      final reversedIds = reversalRows
-          .map((row) => row['reversal_of_id']?.toString())
-          .whereType<String>()
-          .toSet();
 
       // The twelve months before the selected one: averages use the last
       // three, rollover uses all of them.
@@ -220,84 +211,128 @@ class _BudgetScreenState extends State<BudgetScreen> {
           .format(DateTime(_month.year, _month.month - 12));
       final historyEnd =
           DateFormat('yyyy-MM-dd').format(DateTime(_month.year, _month.month, 0));
-      final historyRows = await _fetchAll((from, to) async =>
-          List<Map<String, dynamic>>.from(await _client
-              .from('transactions')
-              .select(
-                'id, amount_minor, currency_code, category_name, '
-                'transaction_date, reversal_of_id',
-              )
-              .eq('household_id', transactionWorkspaceId)
-              .eq('transaction_type', 'expense')
-              .gte('transaction_date', historyStart)
-              .lte('transaction_date', historyEnd)
-              .order('transaction_date')
-              .order('id')
-              .range(from, to)));
 
-      var historyBudgets = <Map<String, dynamic>>[];
-      if (rolloverAvailable) {
-        historyBudgets = await _fetchAll((from, to) async =>
-            List<Map<String, dynamic>>.from(await _client
-                .from('budgets')
-                .select('category_name, currency_code, limit_minor, '
-                    'month_start, plan_scope, rollover_enabled')
-                .eq('household_id', widget.householdId)
-                .gte('month_start', historyStart)
-                .lt('month_start', _monthStart)
-                .order('month_start')
-                .order('id')
-                .range(from, to)));
+      final incomeHousehold = _planScope == 'personal'
+          ? widget.personalWorkspaceId
+          : widget.householdId;
+      var planQuery = _client
+          .from('income_plans')
+          .select('id, planned_minor')
+          .eq('household_id', incomeHousehold)
+          .eq('month_start', _monthStart)
+          .eq('currency_code', _currency)
+          .eq('plan_scope', _planScope);
+      final userId = _client.auth.currentUser?.id;
+      if (_planScope == 'personal' && userId != null) {
+        planQuery = planQuery.eq('owner_user_id', userId);
       }
 
-      // Income plan for the month, and income actually received. Optional: if
-      // the migration is not applied yet this section is simply not shown.
-      var incomeAvailable = false;
+      // None of these needs another's answer, so all seven go out together.
+      // One after another they cost seven round trips, several seconds on a
+      // phone. The optional ones (rollover history, income) answer null when
+      // their tables are not there yet, and the screen does without them.
+      final results = await timed(
+          'budget: all queries',
+          () => Future.wait<Object?>([
+                _loadBudgetRows(),
+                _client
+                    .from('transactions')
+                    .select(
+                      'id, transaction_type, amount_minor, currency_code, '
+                      'category_name, transaction_date, reversal_of_id',
+                    )
+                    .eq('household_id', transactionWorkspaceId)
+                    .eq('transaction_type', 'expense')
+                    .gte('transaction_date', _monthStart)
+                    .lte('transaction_date', _monthEnd)
+                    .order('transaction_date', ascending: false),
+                // All reversal links, so an original expense is excluded even
+                // when its reversal was recorded in a different month.
+                _fetchAll((from, to) async =>
+                    List<Map<String, dynamic>>.from(await _client
+                        .from('transactions')
+                        .select('id, reversal_of_id')
+                        .eq('household_id', transactionWorkspaceId)
+                        .not('reversal_of_id', 'is', null)
+                        .order('id')
+                        .range(from, to))),
+                _fetchAll((from, to) async =>
+                    List<Map<String, dynamic>>.from(await _client
+                        .from('transactions')
+                        .select(
+                          'id, amount_minor, currency_code, category_name, '
+                          'transaction_date, reversal_of_id',
+                        )
+                        .eq('household_id', transactionWorkspaceId)
+                        .eq('transaction_type', 'expense')
+                        .gte('transaction_date', historyStart)
+                        .lte('transaction_date', historyEnd)
+                        .order('transaction_date')
+                        .order('id')
+                        .range(from, to))),
+                _orNull(() => _fetchAll((from, to) async =>
+                    List<Map<String, dynamic>>.from(await _client
+                        .from('budgets')
+                        .select('category_name, currency_code, limit_minor, '
+                            'month_start, plan_scope, rollover_enabled')
+                        .eq('household_id', widget.householdId)
+                        .gte('month_start', historyStart)
+                        .lt('month_start', _monthStart)
+                        .order('month_start')
+                        .order('id')
+                        .range(from, to)))),
+                _orNull(() async =>
+                    List<Map<String, dynamic>>.from(await planQuery.limit(1))),
+                _orNull(() => _fetchAll((from, to) async =>
+                    List<Map<String, dynamic>>.from(await _client
+                        .from('transactions')
+                        .select('id, amount_minor, currency_code, reversal_of_id')
+                        .eq('household_id', transactionWorkspaceId)
+                        .eq('transaction_type', 'income')
+                        .gte('transaction_date', _monthStart)
+                        .lte('transaction_date', _monthEnd)
+                        .order('id')
+                        .range(from, to)))),
+              ]));
+
+      final (budgetRows, rolloverAvailable) =
+          results[0] as (List<Map<String, dynamic>>, bool);
+      final expenseRows = results[1] as List<dynamic>;
+      final reversalRows = results[2] as List<Map<String, dynamic>>;
+      final historyRows = results[3] as List<Map<String, dynamic>>;
+      final historyBudgetRows = results[4] as List<Map<String, dynamic>>?;
+      final planRows = results[5] as List<Map<String, dynamic>>?;
+      final incomeRows = results[6] as List<Map<String, dynamic>>?;
+
+      final reversedIds = reversalRows
+          .map((row) => row['reversal_of_id']?.toString())
+          .whereType<String>()
+          .toSet();
+
+      final historyBudgets = rolloverAvailable
+          ? (historyBudgetRows ?? <Map<String, dynamic>>[])
+          : <Map<String, dynamic>>[];
+
+      // Income plan for the month, and income actually received. Shown only
+      // where the income tables are there.
+      final incomeAvailable =
+          rolloverAvailable && planRows != null && incomeRows != null;
       String? incomePlanId;
       int? incomePlanned;
       var incomeReceived = 0;
-      if (rolloverAvailable) {
-        try {
-          final incomeHousehold = _planScope == 'personal'
-              ? widget.personalWorkspaceId
-              : widget.householdId;
-          var planQuery = _client
-              .from('income_plans')
-              .select('id, planned_minor')
-              .eq('household_id', incomeHousehold)
-              .eq('month_start', _monthStart)
-              .eq('currency_code', _currency)
-              .eq('plan_scope', _planScope);
-          final userId = _client.auth.currentUser?.id;
-          if (_planScope == 'personal' && userId != null) {
-            planQuery = planQuery.eq('owner_user_id', userId);
+      // Spelled out again so the analyser knows both lists are there.
+      if (rolloverAvailable && planRows != null && incomeRows != null) {
+        if (planRows.isNotEmpty) {
+          incomePlanId = planRows.first['id']?.toString();
+          incomePlanned = (planRows.first['planned_minor'] as num?)?.toInt();
+        }
+        for (final row in incomeRows) {
+          if (row['currency_code']?.toString() != _currency ||
+              row['reversal_of_id'] != null ||
+              reversedIds.contains(row['id']?.toString())) {
+            continue;
           }
-          final planRows = await planQuery.limit(1);
-          if (planRows.isNotEmpty) {
-            incomePlanId = planRows.first['id']?.toString();
-            incomePlanned = (planRows.first['planned_minor'] as num?)?.toInt();
-          }
-          final incomeRows = await _fetchAll((from, to) async =>
-              List<Map<String, dynamic>>.from(await _client
-                  .from('transactions')
-                  .select('id, amount_minor, currency_code, reversal_of_id')
-                  .eq('household_id', transactionWorkspaceId)
-                  .eq('transaction_type', 'income')
-                  .gte('transaction_date', _monthStart)
-                  .lte('transaction_date', _monthEnd)
-                  .order('id')
-                  .range(from, to)));
-          for (final row in incomeRows) {
-            if (row['currency_code']?.toString() != _currency ||
-                row['reversal_of_id'] != null ||
-                reversedIds.contains(row['id']?.toString())) {
-              continue;
-            }
-            incomeReceived += (row['amount_minor'] as num?)?.toInt() ?? 0;
-          }
-          incomeAvailable = true;
-        } catch (_) {
-          incomeAvailable = false;
+          incomeReceived += (row['amount_minor'] as num?)?.toInt() ?? 0;
         }
       }
 
@@ -1304,10 +1339,8 @@ class _BudgetScreenState extends State<BudgetScreen> {
               ),
               const SizedBox(height: 18),
               if (_loading)
-                const Padding(
-                  padding: EdgeInsets.all(48),
-                  child: Center(child: CircularProgressIndicator()),
-                )
+                const SkeletonPage(SkeletonLayout.cards,
+                    withTitle: false, scrollable: false)
               else if (_error != null)
                 Card(
                   child: Padding(

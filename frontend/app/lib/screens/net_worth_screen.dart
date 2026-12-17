@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../models/net_worth_history.dart';
 import '../services/net_worth_service.dart';
+import '../widgets/skeleton.dart';
 
 const _goodColor = AppColors.positive;
 const _badColor = AppColors.negative;
@@ -86,7 +87,7 @@ class _NetWorthScreenState extends State<NetWorthScreen> {
   }
 
   Widget _buildBody() {
-    if (_loading) return const Center(child: CircularProgressIndicator());
+    if (_loading) return const SkeletonPage(SkeletonLayout.report);
     final data = _data;
     if (_error != null || data == null) {
       return Center(

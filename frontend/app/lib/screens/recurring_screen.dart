@@ -10,6 +10,7 @@ import '../models/recurring_transaction.dart';
 import '../services/category_service.dart';
 import '../widgets/category_field.dart';
 import '../services/recurring_transaction_service.dart';
+import '../widgets/skeleton.dart';
 
 String _money(int minor, String currency) {
   final value = minor / 100;
@@ -349,7 +350,7 @@ class _RecurringScreenState extends State<RecurringScreen> {
   }
 
   Widget _buildBody() {
-    if (_loading) return const Center(child: CircularProgressIndicator());
+    if (_loading) return const SkeletonPage(SkeletonLayout.cards);
     if (_error != null) {
       return Center(
         child: Padding(

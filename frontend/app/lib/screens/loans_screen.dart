@@ -9,6 +9,7 @@ import '../models/credit_card_statement.dart'
 import '../models/loan.dart';
 import '../models/loan_math.dart';
 import '../services/loan_service.dart';
+import '../widgets/skeleton.dart';
 
 String _money(int minor, String currency) {
   final value = minor / 100;
@@ -318,7 +319,7 @@ class _LoansScreenState extends State<LoansScreen> {
   }
 
   Widget _buildBody() {
-    if (_loading) return const Center(child: CircularProgressIndicator());
+    if (_loading) return const SkeletonPage(SkeletonLayout.cards);
     if (_error != null) {
       return Center(
         child: Padding(

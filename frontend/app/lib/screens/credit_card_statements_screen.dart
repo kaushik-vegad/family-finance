@@ -7,6 +7,7 @@ import '../models/credit_card_math.dart';
 import '../models/credit_card_statement.dart';
 import '../models/statement_figures.dart';
 import '../services/credit_card_statement_service.dart';
+import '../widgets/skeleton.dart';
 
 String _formatMoney(int minor, String currency) {
   final value = minor / 100;
@@ -584,7 +585,7 @@ class _CreditCardStatementsScreenState
   }
 
   Widget _buildBody() {
-    if (_loading) return const Center(child: CircularProgressIndicator());
+    if (_loading) return const SkeletonPage(SkeletonLayout.cards);
     if (_error != null) {
       return Center(
         child: Padding(

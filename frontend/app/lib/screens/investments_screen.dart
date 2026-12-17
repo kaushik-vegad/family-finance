@@ -10,6 +10,7 @@ import '../models/investment.dart';
 import '../models/investment_auto.dart';
 import '../services/investment_service.dart';
 import '../services/mutual_fund_service.dart';
+import '../widgets/skeleton.dart';
 
 String _money(int minor, String currency) {
   final value = minor / 100;
@@ -553,7 +554,7 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
   }
 
   Widget _buildBody() {
-    if (_loading) return const Center(child: CircularProgressIndicator());
+    if (_loading) return const SkeletonPage(SkeletonLayout.cards);
     if (_error != null) {
       return Center(
         child: Padding(

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import '../models/money_format.dart';
 import 'dart:convert';
 import 'dart:typed_data';
@@ -12,6 +14,9 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../widgets/finance_sidebar.dart';
 import 'transaction_details_screen.dart';
 import '../widgets/category_field.dart';
+import '../widgets/skeleton.dart';
+import '../services/local_snapshot.dart';
+import '../services/perf_log.dart';
 
 class TransactionsScreen extends StatefulWidget {
   const TransactionsScreen({
@@ -72,7 +77,36 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
   @override
   void initState() {
     super.initState();
+    _showKept();
     _loadTransactions(reset: true);
+  }
+
+  String get _keptName => 'spend.${widget.householdId}';
+
+  /// The first page as it was last time, kept on the phone, shown at once
+  /// while the fresh one loads.
+  Future<void> _showKept() async {
+    final user = _client.auth.currentUser;
+    if (user == null) return;
+    final kept = await const LocalSnapshot().load(user.id, _keptName);
+    // Too late if the fresh page has already arrived.
+    if (kept is! Map || !mounted || _transactions.isNotEmpty) return;
+    try {
+      final rows = [
+        for (final row in kept['rows'] as List)
+          Map<String, dynamic>.from(row as Map)
+      ];
+      final reversed = [
+        for (final id in kept['reversed'] as List) id.toString()
+      ];
+      setState(() {
+        _transactions.addAll(rows);
+        _reversedTransactionIds.addAll(reversed);
+      });
+      mark('spend: last list shown from the phone');
+    } catch (_) {
+      // A kept list that cannot be read is simply not used.
+    }
   }
 
   @override
@@ -85,13 +119,11 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
     if (_loadingMore || (_loading && !reset)) return;
 
     if (reset) {
+      // The list on screen stays until the new one arrives, rather than
+      // emptying to a spinner for each reload.
       setState(() {
         _loading = true;
         _error = null;
-        _nextOffset = 0;
-        _hasMore = true;
-        _transactions.clear();
-        _reversedTransactionIds.clear();
       });
     } else {
       setState(() => _loadingMore = true);
@@ -100,7 +132,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
     final offset = reset ? 0 : _nextOffset;
 
     try {
-      final rows = await _client
+      final pageQuery = _client
           .from('transactions')
           .select(
             'id, household_id, transaction_type, account_id, '
@@ -112,24 +144,43 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
           .order('transaction_date', ascending: false)
           .order('created_at', ascending: false)
           .range(offset, offset + _pageSize - 1);
+      // On a fresh load the reversal links go out at the same time as the
+      // page, not after it.
+      final results = await timed(
+          reset ? 'spend: first page' : 'spend: older page',
+          () => Future.wait<List<Map<String, dynamic>>>([
+                pageQuery,
+                if (reset)
+                  _client
+                      .from('transactions')
+                      .select('reversal_of_id')
+                      .eq('household_id', widget.householdId)
+                      .not('reversal_of_id', 'is', null),
+              ]));
 
       if (!mounted) return;
-      final page = List<Map<String, dynamic>>.from(rows);
-      final reversedIds = <String>{};
-      if (reset) {
-        final reversalRows = await _client
-            .from('transactions')
-            .select('reversal_of_id')
-            .eq('household_id', widget.householdId)
-            .not('reversal_of_id', 'is', null);
-        reversedIds.addAll(
-          reversalRows
+      final page = List<Map<String, dynamic>>.from(results[0]);
+      final reversedIds = <String>{
+        if (reset)
+          ...results[1]
               .map((row) => row['reversal_of_id']?.toString())
               .whereType<String>(),
-        );
+      };
+      if (reset) {
+        final user = _client.auth.currentUser;
+        if (user != null) {
+          unawaited(const LocalSnapshot().save(user.id, _keptName, {
+            'rows': page,
+            'reversed': reversedIds.toList(),
+          }));
+        }
       }
-      if (!mounted) return;
       setState(() {
+        if (reset) {
+          // Swapped in whole, so the list never stands empty in between.
+          _transactions.clear();
+          _reversedTransactionIds.clear();
+        }
         _reversedTransactionIds.addAll(reversedIds);
         _transactions.addAll(page);
         _nextOffset = offset + page.length;
@@ -1290,7 +1341,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
               ),
               Expanded(
                 child: _loading && _transactions.isEmpty
-                    ? const Center(child: CircularProgressIndicator())
+                    ? const SkeletonPage(SkeletonLayout.list)
                     : _error != null && _transactions.isEmpty
                         ? Center(
                             child: Padding(
