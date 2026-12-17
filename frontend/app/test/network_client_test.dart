@@ -3,7 +3,6 @@ import 'dart:io';
 
 import 'package:family_finance/services/network_client_io.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:http/http.dart' as http;
 
 void main() {
   late HttpServer server;
