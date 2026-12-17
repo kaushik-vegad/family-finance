@@ -17,6 +17,7 @@ import 'reminders_screen.dart';
 import '../models/cash_forecast.dart' show forecastDate;
 import '../models/reminders.dart';
 import '../services/bill_service.dart';
+import '../models/usage_ranking.dart';
 import '../services/local_snapshot.dart';
 import '../widgets/skeleton.dart';
 import '../services/perf_log.dart';
@@ -92,6 +93,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   /// A refresh is under way behind figures already on screen.
   bool _refreshing = false;
+
+  /// The accounts and categories this person uses most, for the add form.
+  UsageRanking _usage = UsageRanking.empty;
+  String? _usageFor;
 
   bool get _hasData =>
       _shownHouseholdId != null && _shownHouseholdId == _selectedHouseholdId;
@@ -390,6 +395,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
       // Kept for the next start, so it opens on these figures at once.
       unawaited(const LocalSnapshot()
           .save(user.id, 'home.$householdId', home));
+      if (_usageFor != householdId) {
+        unawaited(_loadUsage(householdId.toString()));
+      }
       if (postDueRecurring) {
         // Also in the background: it writes, and anything it posts triggers
         // its own refresh.
@@ -413,6 +421,51 @@ class _DashboardScreenState extends State<DashboardScreen> {
         _error = error.toString();
         _refreshing = false;
       });
+    }
+  }
+
+  /// Learns which accounts and categories this person uses most, from their
+  /// own entries over the last 90 days. What was learned last time is used
+  /// at once, so the add form never waits for this.
+  Future<void> _loadUsage(String householdId) async {
+    final user = _client.auth.currentUser;
+    if (user == null) return;
+    final snapshotName = 'usage.$householdId';
+    if (_usageFor != householdId) {
+      final kept = await const LocalSnapshot().load(user.id, snapshotName);
+      if (kept is Map && mounted && householdId == _selectedHouseholdId) {
+        try {
+          setState(() {
+            _usage = UsageRanking.fromJson(Map<String, dynamic>.from(kept));
+            _usageFor = householdId;
+          });
+        } catch (_) {}
+      }
+    }
+    try {
+      final since = DateFormat('yyyy-MM-dd')
+          .format(DateTime.now().subtract(UsageRanking.window));
+      final rows = await timed(
+          'usage: what you use most',
+          () => _client
+              .from('transactions')
+              .select('transaction_type, account_id, category_name, '
+                  'transaction_date, reversal_of_id')
+              .eq('household_id', householdId)
+              .eq('created_by', user.id)
+              .gte('transaction_date', since)
+              .limit(2000));
+      final usage = UsageRanking.fromRows(
+          [for (final row in rows) Map<String, dynamic>.from(row)]);
+      if (!mounted || householdId != _selectedHouseholdId) return;
+      setState(() {
+        _usage = usage;
+        _usageFor = householdId;
+      });
+      unawaited(
+          const LocalSnapshot().save(user.id, snapshotName, usage.toJson()));
+    } catch (_) {
+      // The form still works, with the accounts in their usual order.
     }
   }
 
@@ -842,6 +895,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
           categories: categories,
           prefill: prefill,
           canScanBill: true,
+          usage: _usageFor == householdId ? _usage : UsageRanking.empty,
         ),
       );
       if (answer == null || !mounted) return;
@@ -923,6 +977,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
       // background rather than holding the person on a reload.
       if (bill == null || !_pendingBillPerItem) _show('Saved.');
       unawaited(_refresh());
+      // The new entry counts towards what is used most.
+      unawaited(_loadUsage(householdId));
     } on PostgrestException catch (error) {
       _show(error.message);
     } catch (error) {

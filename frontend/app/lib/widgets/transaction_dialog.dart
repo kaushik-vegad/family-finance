@@ -4,6 +4,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../models/credit_card_statement.dart' show minorToInputText;
 import '../models/finance_category.dart';
+import '../models/usage_ranking.dart';
+import '../services/category_service.dart';
 import 'category_field.dart';
 
 class TransactionInput {
@@ -49,8 +51,13 @@ class TransactionDialog extends StatefulWidget {
     this.categories = const [],
     this.prefill,
     this.canScanBill = false,
+    this.usage = UsageRanking.empty,
   });
   final List<Map<String, dynamic>> accounts;
+
+  /// What this person uses most, so the form opens with it chosen and the
+  /// accounts listed most used first.
+  final UsageRanking usage;
   final String householdId;
   final List<FinanceCategory> categories;
   final TransactionPrefill? prefill;
@@ -70,11 +77,31 @@ class _TransactionDialogState extends State<TransactionDialog> {
   String? _targetId;
   late DateTime _date;
   String? _error;
+
+  /// The categories on offer, with any added from this form.
+  late List<FinanceCategory> _categories;
+
+  /// The main category and the sub-category chosen in it.
+  String? _group;
+  String? _subCategory;
+
+  /// A category read from a bill that is not one of the workspace's own.
+  String? _extraCategory;
+
+  /// Once the person picks an account or a category themselves, changing
+  /// the kind of entry no longer replaces it with the most used one.
+  bool _accountChosen = false;
+  bool _categoryChosen = false;
+
+  static const String _newSubCategory = '__new_sub_category__';
+  static const String _otherGroup = 'Other';
+
   @override
   void initState() {
     super.initState();
     final now = DateTime.now();
     _date = DateTime(now.year, now.month, now.day);
+    _categories = [...widget.categories];
     _accountId = widget.accounts.first['id'] as String;
     final prefill = widget.prefill;
     if (prefill != null) {
@@ -82,8 +109,176 @@ class _TransactionDialogState extends State<TransactionDialog> {
       _description.text = prefill.description;
       _category.text = prefill.category;
       _date = DateTime(prefill.date.year, prefill.date.month, prefill.date.day);
+      _pickCategoryByName(prefill.category);
     }
+    _applyDefaults();
     _syncTarget();
+  }
+
+  String get _categoryKind => _type == 'income' ? 'income' : 'expense';
+
+  List<FinanceCategory> get _kindCategories =>
+      categoriesOfKind(_categories, _categoryKind);
+
+  /// The workspace has categories of this kind, so they are picked in two
+  /// steps. Without any, the form falls back to typing one in.
+  bool get _twoStep => _kindCategories.isNotEmpty;
+
+  String _groupOf(FinanceCategory category) {
+    final group = (category.groupName ?? '').trim();
+    return group.isEmpty ? _otherGroup : group;
+  }
+
+  List<String> get _groups {
+    final groups = [
+      for (final entry in groupCategories(_kindCategories)) entry.key,
+    ];
+    if (_extraCategory != null && !groups.contains(_otherGroup)) {
+      groups.add(_otherGroup);
+    }
+    return groups;
+  }
+
+  List<String> _subCategoriesOf(String? group) => [
+        for (final category in _kindCategories)
+          if (_groupOf(category) == group) category.name,
+        if (group == _otherGroup && _extraCategory != null) _extraCategory!,
+      ];
+
+  /// Selects [name] and its main category, if it is one of the workspace's.
+  /// Otherwise it is kept under Other, as it would have been saved before.
+  void _pickCategoryByName(String name) {
+    final key = categoryKey(name);
+    if (key.isEmpty) return;
+    final match = _kindCategories
+        .where((category) => categoryKey(category.name) == key)
+        .firstOrNull;
+    if (match != null) {
+      _group = _groupOf(match);
+      _subCategory = match.name;
+    } else {
+      _extraCategory = name.trim();
+      _group = _otherGroup;
+      _subCategory = _extraCategory;
+    }
+    _categoryChosen = true;
+  }
+
+  /// The most used account and category for this kind of entry, unless the
+  /// person or a bill has already chosen them.
+  void _applyDefaults() {
+    final usage = widget.usage;
+    if (!_accountChosen) {
+      final ids = [for (final account in widget.accounts) account['id'] as String];
+      _accountId = usage.topAccount(_type, ids) ?? _accountId;
+    }
+    if (!_categoryChosen && _type != 'transfer') {
+      final top = usage.topCategory(
+          _categoryKind, [for (final c in _kindCategories) c.name]);
+      final match = top == null
+          ? null
+          : _kindCategories.where((c) => c.name == top).firstOrNull;
+      _group = match == null ? null : _groupOf(match);
+      _subCategory = match?.name;
+    }
+  }
+
+  /// The accounts, most used for this kind of entry first.
+  List<Map<String, dynamic>> get _rankedAccounts {
+    final byId = {
+      for (final account in widget.accounts) account['id'] as String: account,
+    };
+    return [
+      for (final id in widget.usage.rankAccounts(_type, byId.keys.toList()))
+        byId[id]!,
+    ];
+  }
+
+  void _chooseGroup(String? group) {
+    if (group == null) return;
+    final subs = _subCategoriesOf(group);
+    setState(() {
+      _group = group;
+      _categoryChosen = true;
+      // The one used most in this group, or its first.
+      _subCategory = widget.usage.topCategory(_categoryKind, subs) ??
+          (subs.isEmpty ? null : subs.first);
+      _error = null;
+    });
+  }
+
+  Future<void> _chooseSubCategory(String? name) async {
+    if (name == null) return;
+    if (name != _newSubCategory) {
+      setState(() {
+        _subCategory = name;
+        _categoryChosen = true;
+        _error = null;
+      });
+      return;
+    }
+    final group = _group ?? _otherGroup;
+    final typed = await _askNewSubCategory(group);
+    if (typed == null || !mounted) {
+      // Put the dropdown back on what was chosen before.
+      setState(() {});
+      return;
+    }
+    try {
+      final created = await CategoryService().create(
+        householdId: widget.householdId,
+        name: typed,
+        kind: _categoryKind,
+        groupName: group == _otherGroup ? null : group,
+      );
+      if (!mounted) return;
+      setState(() {
+        if (!_categories.any((c) => c.id == created.id)) {
+          _categories.add(created);
+        }
+        _group = _groupOf(created);
+        _subCategory = created.name;
+        _categoryChosen = true;
+        _error = null;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _error = 'Could not add that sub-category: $error');
+    }
+  }
+
+  Future<String?> _askNewSubCategory(String group) {
+    final name = TextEditingController();
+    return showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text('New sub-category in $group'),
+        content: TextField(
+          controller: name,
+          autofocus: true,
+          textCapitalization: TextCapitalization.words,
+          decoration: const InputDecoration(labelText: 'Name'),
+          onSubmitted: (value) {
+            if (value.trim().isNotEmpty) {
+              Navigator.pop(dialogContext, value.trim());
+            }
+          },
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () {
+              final value = name.text.trim();
+              if (value.isNotEmpty) Navigator.pop(dialogContext, value);
+            },
+            child: const Text('Add'),
+          ),
+        ],
+      ),
+    ).whenComplete(name.dispose);
   }
 
   @override
@@ -171,15 +366,27 @@ class _TransactionDialogState extends State<TransactionDialog> {
                           value: 'transfer', child: Text('Transfer'))
                     ],
                     onChanged: (value) => setState(() {
-                          _type = value ?? 'expense';
+                          final next = value ?? 'expense';
+                          final kindChanged = (next == 'income') !=
+                              (_type == 'income');
+                          _type = next;
+                          // A category of the other kind does not apply.
+                          if (kindChanged && widget.prefill == null) {
+                            _categoryChosen = false;
+                          }
+                          _applyDefaults();
                           _syncTarget();
                         })),
                 const SizedBox(height: 12),
                 DropdownButtonFormField<String>(
+                    // Rebuilt when the most used account is chosen for a new
+                    // kind of entry, so the field shows it.
+                    key: ValueKey('account-$_type-$_accountId'),
                     initialValue: _accountId,
-                    decoration:
-                        const InputDecoration(labelText: 'From account'),
-                    items: widget.accounts
+                    decoration: InputDecoration(
+                        labelText:
+                            _type == 'income' ? 'Into account' : 'From account'),
+                    items: _rankedAccounts
                         .map((account) => DropdownMenuItem(
                             value: account['id'] as String,
                             child: Text(
@@ -187,6 +394,7 @@ class _TransactionDialogState extends State<TransactionDialog> {
                         .toList(),
                     onChanged: (value) => setState(() {
                           _accountId = value;
+                          _accountChosen = true;
                           _syncTarget();
                         })),
                 if (transfer) ...[
@@ -248,13 +456,65 @@ class _TransactionDialogState extends State<TransactionDialog> {
                             suffixIcon:
                                 Icon(Icons.calendar_today_outlined, size: 18)),
                         child: Text(DateFormat('d MMM yyyy').format(_date)))),
-                if (!transfer) ...[
+                if (!transfer && _twoStep) ...[
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<String>(
+                    key: ValueKey('group-$_type-$_group'),
+                    initialValue: _groups.contains(_group) ? _group : null,
+                    isExpanded: true,
+                    decoration:
+                        const InputDecoration(labelText: 'Category'),
+                    items: [
+                      for (final group in _groups)
+                        DropdownMenuItem(value: group, child: Text(group)),
+                    ],
+                    onChanged: _chooseGroup,
+                  ),
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<String>(
+                    key: ValueKey(
+                        'sub-$_type-$_group-$_subCategory-${_categories.length}'),
+                    initialValue: _subCategoriesOf(_group).contains(_subCategory)
+                        ? _subCategory
+                        : null,
+                    isExpanded: true,
+                    decoration: InputDecoration(
+                      labelText: 'Sub-category',
+                      helperText: _group == null
+                          ? 'Choose a category first'
+                          : null,
+                    ),
+                    items: _group == null
+                        ? const []
+                        : [
+                            for (final name in _subCategoriesOf(_group))
+                              DropdownMenuItem(
+                                value: name,
+                                child: Text(name,
+                                    overflow: TextOverflow.ellipsis),
+                              ),
+                            const DropdownMenuItem(
+                              value: _newSubCategory,
+                              child: Text(
+                                '+ New sub-category',
+                                style: TextStyle(
+                                  color: AppColors.violet,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ],
+                    onChanged: _group == null ? null : _chooseSubCategory,
+                  ),
+                ],
+                // No categories set up for this kind: type one in, as before.
+                if (!transfer && !_twoStep) ...[
                   const SizedBox(height: 12),
                   CategoryField(
                       controller: _category,
                       householdId: widget.householdId,
                       categories: widget.categories,
-                      kind: _type == 'income' ? 'income' : 'expense',
+                      kind: _categoryKind,
                       hint: 'e.g. Groceries, Salary, Rent'),
                 ],
                 const SizedBox(height: 12),
@@ -283,7 +543,13 @@ class _TransactionDialogState extends State<TransactionDialog> {
                 problem = 'Enter an amount greater than zero.';
               } else if (transfer && _targetId == null) {
                 problem = 'Choose the account to transfer to.';
-              } else if (!transfer && _category.text.trim().isEmpty) {
+              } else if (!transfer &&
+                  _twoStep &&
+                  (_subCategory ?? '').trim().isEmpty) {
+                problem = 'Choose a category and a sub-category.';
+              } else if (!transfer &&
+                  !_twoStep &&
+                  _category.text.trim().isEmpty) {
                 problem = 'Enter a category, for example Groceries.';
               }
               if (problem != null) {
@@ -299,7 +565,11 @@ class _TransactionDialogState extends State<TransactionDialog> {
                       transferAccountId: transfer ? _targetId : null,
                       amountMinor: (amount * 100).round(),
                       currency: source['currency_code'] as String,
-                      category: transfer ? 'Transfer' : _category.text.trim(),
+                      category: transfer
+                          ? 'Transfer'
+                          : _twoStep
+                              ? _subCategory!.trim()
+                              : _category.text.trim(),
                       description: _description.text.trim(),
                       date: _date));
             },

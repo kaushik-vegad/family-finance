@@ -3,6 +3,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../models/finance_category.dart';
 import '../models/money_format.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+
 import '../services/bill_service.dart';
 import '../services/category_service.dart';
 import '../services/recurring_transaction_service.dart';
@@ -67,6 +69,52 @@ class _TransactionDetailsScreenState extends State<TransactionDetailsScreen> {
   void initState() {
     super.initState();
     _loadBill();
+    if (widget.isReversed) _loadReversal();
+  }
+
+  /// The entry that reversed this one: when, and why. It is hidden from the
+  /// lists, so this is where it is told.
+  Map<String, dynamic>? _reversal;
+
+  Future<void> _loadReversal() async {
+    final id = _row['id']?.toString();
+    if (id == null) return;
+    try {
+      final rows = await Supabase.instance.client
+          .from('transactions')
+          .select('transaction_date, reversal_reason, created_at')
+          .eq('reversal_of_id', id)
+          .limit(1);
+      if (!mounted || rows.isEmpty) return;
+      setState(() => _reversal = Map<String, dynamic>.from(rows.first));
+    } catch (_) {
+      // The plain notice still says it was reversed.
+    }
+  }
+
+  /// "Reversed on 15 Dec 2026: ₹500.00 back to ICICI Bank. Reason: …"
+  String _reversedText() {
+    final money = moneyFormat(_currency).format(_amountMinor / 100);
+    final account = widget.accountName;
+    final where = _isIncome
+        ? '$money taken back from $account'
+        : _isTransfer
+            ? '$money moved back to $account'
+            : '$money back to $account';
+    final reversal = _reversal;
+    if (reversal == null) {
+      return 'Reversed: $where. It no longer counts towards your totals.';
+    }
+    final date =
+        DateTime.tryParse(reversal['transaction_date']?.toString() ?? '');
+    final reason = reversal['reversal_reason']?.toString().trim() ?? '';
+    return [
+      date == null
+          ? 'Reversed: $where.'
+          : 'Reversed on ${DateFormat('d MMM yyyy').format(date)}: $where.',
+      if (reason.isNotEmpty) 'Reason: $reason.',
+      'It no longer counts towards your totals.',
+    ].join(' ');
   }
 
   Future<void> _loadBill() async {
@@ -263,8 +311,7 @@ class _TransactionDetailsScreenState extends State<TransactionDetailsScreen> {
                           widget.isReversal
                               ? 'This entry reverses an earlier one. Both are '
                                   'kept so the history stays honest.'
-                              : 'This one has been reversed by a later entry. '
-                                  'It no longer counts towards your spending.',
+                              : _reversedText(),
                           style: const TextStyle(
                               color: AppColors.ink, fontSize: 13),
                         ),

@@ -219,7 +219,18 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
     return values;
   }
 
-  List<Map<String, dynamic>> get _filteredTransactions {
+  /// What the list shows. Reversal entries are hidden unless the Status
+  /// filter asks for them: the entry they reverse already shows, struck
+  /// through, where the money went back.
+  List<Map<String, dynamic>> get _filteredTransactions =>
+      _matching(hideReversalEntries: _statusFilter == 'all');
+
+  /// What a download holds: the same filters, but reversal entries are always
+  /// kept, so the exported history is complete.
+  List<Map<String, dynamic>> get _exportedTransactions =>
+      _matching(hideReversalEntries: false);
+
+  List<Map<String, dynamic>> _matching({required bool hideReversalEntries}) {
     final query = _search.trim().toLowerCase();
     final now = DateTime.now();
     final periodStart = switch (_periodFilter) {
@@ -267,6 +278,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
         if (day.isBefore(start) || day.isAfter(end)) return false;
       }
 
+      if (hideReversalEntries && _isReversal(row)) return false;
       if (_statusFilter == 'reversal' && !_isReversal(row)) return false;
       if (_statusFilter == 'reversed' && !_isReversedOriginal(row)) {
         return false;
@@ -505,7 +517,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
   }
 
   Future<void> _exportCsv() async {
-    final rows = _filteredTransactions;
+    final rows = _exportedTransactions;
     if (rows.isEmpty) {
       _showMessage('There are no loaded transactions to export.');
       return;
@@ -879,6 +891,21 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
     return Column(children: children);
   }
 
+  /// Where the money of a reversed entry went: back to the account it was
+  /// paid from, out of the account it came into, or back across a transfer.
+  String _reversedLine(Map<String, dynamic> row, int amount, String currency) {
+    final money = _money(amount, currency);
+    final account = _accountName(row['account_id']?.toString());
+    switch (row['transaction_type']?.toString()) {
+      case 'income':
+        return 'Reversed · $money taken back from $account';
+      case 'transfer':
+        return 'Reversed · $money moved back to $account';
+      default:
+        return 'Reversed · $money back to $account';
+    }
+  }
+
   Widget _transactionRow(Map<String, dynamic> row, {required bool last}) {
     final type = row['transaction_type']?.toString() ?? 'expense';
     final isIncome = type == 'income';
@@ -934,10 +961,12 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                   ),
                   const SizedBox(height: 3),
                   Text(
-                    [
-                      if (note.isNotEmpty) note,
-                      _accountName(row['account_id']?.toString()),
-                    ].join(' · '),
+                    reversed
+                        ? _reversedLine(row, amount, currency)
+                        : [
+                            if (note.isNotEmpty) note,
+                            _accountName(row['account_id']?.toString()),
+                          ].join(' · '),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
@@ -1609,8 +1638,11 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                                               items: const [
                                                 DropdownMenuItem(
                                                     value: 'all',
-                                                    child:
-                                                        Text('All statuses')),
+                                                    child: Text('All entries')),
+                                                DropdownMenuItem(
+                                                    value: 'withReversals',
+                                                    child: Text(
+                                                        'Show reversal entries')),
                                                 DropdownMenuItem(
                                                     value: 'active',
                                                     child: Text('Active')),
@@ -1621,7 +1653,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                                                 DropdownMenuItem(
                                                     value: 'reversal',
                                                     child: Text(
-                                                        'Reversal entries')),
+                                                        'Reversal entries only')),
                                               ],
                                               onChanged: (value) => setState(
                                                   () => _statusFilter =
