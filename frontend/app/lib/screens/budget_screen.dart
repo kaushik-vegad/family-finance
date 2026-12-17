@@ -129,6 +129,15 @@ class _BudgetScreenState extends State<BudgetScreen> {
 
   String get _monthStart => DateFormat('yyyy-MM-dd').format(_month);
 
+  /// What the figures on screen are for. A reload for the same month, plan
+  /// and workspace keeps them on screen; another month or plan shows the
+  /// outline, since the old figures would be wrong for it.
+  String get _viewKey => '$_monthStart|$_planScope|${widget.householdId}|'
+      '${widget.personalWorkspaceId}';
+
+  /// The [_viewKey] of the figures now on screen, or null before any.
+  String? _shownFor;
+
   String get _monthEnd => DateFormat('yyyy-MM-dd').format(
         DateTime(_month.year, _month.month + 1, 0),
       );
@@ -192,6 +201,7 @@ class _BudgetScreenState extends State<BudgetScreen> {
 
   Future<void> _loadBudgetData() async {
     if (!mounted) return;
+    final viewKey = _viewKey;
     setState(() {
       _loading = true;
       _error = null;
@@ -350,6 +360,7 @@ class _BudgetScreenState extends State<BudgetScreen> {
         _incomeReceived = incomeReceived;
         _loadVersion++;
         _loading = false;
+        _shownFor = viewKey;
       });
     } on PostgrestException catch (error) {
       if (!mounted) return;
@@ -1338,10 +1349,14 @@ class _BudgetScreenState extends State<BudgetScreen> {
                 ],
               ),
               const SizedBox(height: 18),
-              if (_loading)
+              // The outline only when there is nothing right for this month
+              // on screen. After a change on this page (a budget saved,
+              // copied or deleted, the income plan edited) the cards stay
+              // put under a thin line while the new figures load.
+              if (_loading && _shownFor != _viewKey)
                 const SkeletonPage(SkeletonLayout.cards,
                     withTitle: false, scrollable: false)
-              else if (_error != null)
+              else if (_error != null && !_loading)
                 Card(
                   child: Padding(
                     padding: const EdgeInsets.all(20),
@@ -1363,6 +1378,19 @@ class _BudgetScreenState extends State<BudgetScreen> {
                   ),
                 )
               else ...[
+                // Newer figures on their way for what is already shown. The
+                // line has a slot of its own, so the cards never move when it
+                // comes and goes.
+                SizedBox(
+                  height: 3,
+                  child: _loading
+                      ? ClipRRect(
+                          borderRadius: BorderRadius.circular(99),
+                          child: const LinearProgressIndicator(minHeight: 3),
+                        )
+                      : null,
+                ),
+                const SizedBox(height: 10),
                 _summaryRow([
                     _summaryCard(
                       label: 'Total budgeted',
