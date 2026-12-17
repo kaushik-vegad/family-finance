@@ -3,6 +3,8 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'app.dart';
 import 'services/perf_log.dart';
+import 'services/network_client_stub.dart'
+    if (dart.library.io) 'services/network_client_io.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -20,6 +22,9 @@ Future<void> main() async {
           () => Supabase.initialize(
                 url: supabaseUrl,
                 publishableKey: supabasePublishableKey,
+                // On a phone, reads that hang on a dead connection are asked
+                // again on a new one instead of waiting up to a minute.
+                httpClient: createNetworkClient(),
               ));
       configured = true;
     } catch (error) {

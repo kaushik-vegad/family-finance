@@ -1,0 +1,32 @@
+# Static analysis and the unit tests, without building an app.
+# Run it by hand: Actions > Check > Run workflow. Takes a few minutes and
+# needs no secrets, so it can check a change before anyone builds an APK.
+name: Check
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Analyze
+        working-directory: frontend/app
+        run: |
+          flutter pub get
+          flutter analyze --no-fatal-infos
+
+      - name: Test
+        working-directory: frontend/app
+        run: flutter test
