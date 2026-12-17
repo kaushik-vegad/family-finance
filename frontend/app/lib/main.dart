@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'app.dart';
+import 'services/local_snapshot.dart';
 import 'services/perf_log.dart';
 import 'services/network_client_stub.dart'
     if (dart.library.io) 'services/network_client_io.dart';
@@ -27,6 +28,13 @@ Future<void> main() async {
                 httpClient: createNetworkClient(),
               ));
       configured = true;
+      // However someone signs out (the menu, the lock screen, too many wrong
+      // PINs), the figures kept on this phone go with them.
+      Supabase.instance.client.auth.onAuthStateChange.listen((state) {
+        if (state.event == AuthChangeEvent.signedOut) {
+          const LocalSnapshot().clearAll();
+        }
+      });
     } catch (error) {
       debugPrint('Supabase initialization failed: $error');
     }

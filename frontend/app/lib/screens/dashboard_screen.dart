@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import '../models/money_format.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -15,6 +17,7 @@ import 'reminders_screen.dart';
 import '../models/cash_forecast.dart' show forecastDate;
 import '../models/reminders.dart';
 import '../services/bill_service.dart';
+import '../services/local_snapshot.dart';
 import '../services/perf_log.dart';
 import '../services/reminder_service.dart';
 import 'statement_import_screen.dart';
@@ -81,7 +84,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   /// True when each line of that bill becomes an entry of its own.
   bool _pendingBillPerItem = false;
-  bool _loading = true;
+  /// The workspace whose figures are on screen, or null before any arrive.
+  /// Figures stay on screen while newer ones load, so a refresh never blanks
+  /// the page; but they are shown only under the workspace they belong to.
+  String? _shownHouseholdId;
+
+  /// A refresh is under way behind figures already on screen.
+  bool _refreshing = false;
+
+  bool get _hasData =>
+      _shownHouseholdId != null && _shownHouseholdId == _selectedHouseholdId;
   String? _error;
   final TextEditingController _accountSearchController =
       TextEditingController();
@@ -300,8 +312,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final household = _household;
     final user = _client.auth.currentUser;
     if (household == null || user == null) return;
+    // Show the last figures kept on the phone straight away, if the ones on
+    // screen are not this workspace's.
+    if (!_hasData) await _restoreSnapshot();
+    if (!mounted) return;
     setState(() {
-      _loading = true;
+      _refreshing = true;
       _error = null;
     });
 
@@ -354,45 +370,25 @@ class _DashboardScreenState extends State<DashboardScreen> {
             .not('reversal_of_id', 'is', null)),
       ]));
 
-      final membership = results[0] as Map<String, dynamic>;
-      final accountRows = results[1] as List<dynamic>;
-      final creditCardRows = results[2] as List<dynamic>;
-      final transactionRows = results[3] as List<dynamic>;
-      final monthlyRows = results[4] as List<dynamic>;
-      final reversalRows = results[5] as List<dynamic>;
-
-      final creditCardDetailsByAccount = <String, Map<String, dynamic>>{
-        for (final row in creditCardRows)
-          row['account_id'].toString(): Map<String, dynamic>.from(row),
-      };
-
       mark('dashboard: data in hand');
-      final reversedIds = reversalRows
-          .map((row) => row['reversal_of_id']?.toString())
-          .whereType<String>()
-          .toSet();
-      if (!mounted) return;
+      // The person may have switched workspace while this was loading.
+      if (!mounted || householdId != _selectedHouseholdId) return;
+      final home = <String, dynamic>{
+        'monthStart': monthStart,
+        'membership': results[0],
+        'accounts': results[1],
+        'creditCards': results[2],
+        'transactions': results[3],
+        'monthly': results[4],
+        'reversals': results[5],
+      };
       setState(() {
-        _role = membership['role'] as String?;
-        _accounts = List<Map<String, dynamic>>.from(accountRows).map((account) {
-          final accountId = account['id'].toString();
-          final market = account['account_type'] == 'investment'
-              ? _marketValues[accountId]
-              : null;
-          return {
-            ...account,
-            'book_balance_minor': account['current_balance_minor'],
-            if (market != null) 'current_balance_minor': market,
-            'credit_card_details': creditCardDetailsByAccount[accountId],
-          };
-        }).toList();
-        _transactions = List<Map<String, dynamic>>.from(transactionRows);
-        _monthlyTransactions = List<Map<String, dynamic>>.from(monthlyRows);
-        _reversedTransactionIds
-          ..clear()
-          ..addAll(reversedIds);
-        _loading = false;
+        _applyHome(home, householdId as String);
+        _refreshing = false;
       });
+      // Kept for the next start, so it opens on these figures at once.
+      unawaited(const LocalSnapshot()
+          .save(user.id, 'home.$householdId', home));
       if (postDueRecurring) {
         // Also in the background: it writes, and anything it posts triggers
         // its own refresh.
@@ -405,10 +401,91 @@ class _DashboardScreenState extends State<DashboardScreen> {
       _loadMarketValues(householdId as String);
     } catch (error) {
       if (!mounted) return;
+      if (_hasData) {
+        // Keep the figures on screen; say they could not be brought up to
+        // date rather than replacing the page with an error.
+        setState(() => _refreshing = false);
+        _show('Could not refresh. Showing what was last loaded.');
+        return;
+      }
       setState(() {
         _error = error.toString();
-        _loading = false;
+        _refreshing = false;
       });
+    }
+  }
+
+  String _monthStart() => DateFormat('yyyy-MM-dd')
+      .format(DateTime(DateTime.now().year, DateTime.now().month, 1));
+
+  /// Puts the Home figures on screen from what the six queries returned,
+  /// whether they came from the network or were kept on the phone.
+  void _applyHome(Map<String, dynamic> home, String householdId) {
+    final membership = Map<String, dynamic>.from(home['membership'] as Map);
+    final accountRows = home['accounts'] as List<dynamic>;
+    final creditCardRows = home['creditCards'] as List<dynamic>;
+    final transactionRows = home['transactions'] as List<dynamic>;
+    final monthlyRows = home['monthly'] as List<dynamic>;
+    final reversalRows = home['reversals'] as List<dynamic>;
+
+    final creditCardDetailsByAccount = <String, Map<String, dynamic>>{
+      for (final row in creditCardRows)
+        (row as Map)['account_id'].toString(): Map<String, dynamic>.from(row),
+    };
+    final reversedIds = reversalRows
+        .map((row) => (row as Map)['reversal_of_id']?.toString())
+        .whereType<String>()
+        .toSet();
+
+    _role = membership['role'] as String?;
+    _accounts = [
+      for (final row in accountRows)
+        () {
+          final account = Map<String, dynamic>.from(row as Map);
+          final accountId = account['id'].toString();
+          final market = account['account_type'] == 'investment'
+              ? _marketValues[accountId]
+              : null;
+          return <String, dynamic>{
+            ...account,
+            'book_balance_minor': account['current_balance_minor'],
+            if (market != null) 'current_balance_minor': market,
+            'credit_card_details': creditCardDetailsByAccount[accountId],
+          };
+        }(),
+    ];
+    _transactions = [
+      for (final row in transactionRows) Map<String, dynamic>.from(row as Map)
+    ];
+    _monthlyTransactions = [
+      for (final row in monthlyRows) Map<String, dynamic>.from(row as Map)
+    ];
+    _reversedTransactionIds
+      ..clear()
+      ..addAll(reversedIds);
+    _shownHouseholdId = householdId;
+  }
+
+  /// The last Home figures kept on the phone for this person and workspace,
+  /// put on screen while the fresh ones load.
+  Future<void> _restoreSnapshot() async {
+    final user = _client.auth.currentUser;
+    final householdId = _selectedHouseholdId;
+    if (user == null || householdId == null) return;
+    final kept = await const LocalSnapshot().load(user.id, 'home.$householdId');
+    if (kept is! Map || !mounted) return;
+    // Arrived meanwhile, or the person moved on to another workspace.
+    if (_hasData || householdId != _selectedHouseholdId) return;
+    final home = Map<String, dynamic>.from(kept);
+    // A new month has begun: last month's "this month" would mislead.
+    if (home['monthStart'] != _monthStart()) return;
+    try {
+      setState(() {
+        _applyHome(home, householdId);
+      });
+      mark('dashboard: last figures shown from the phone');
+    } catch (_) {
+      // A snapshot that cannot be read is simply not used.
     }
   }
 
@@ -826,7 +903,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
           source: _pendingBillSource ?? 'pdf',
         );
       }
-      await _refresh();
+      // The entry is stored: say so now, and let Home catch up in the
+      // background rather than holding the person on a reload.
+      if (bill == null || !_pendingBillPerItem) _show('Saved.');
+      unawaited(_refresh());
     } on PostgrestException catch (error) {
       _show(error.message);
     } catch (error) {
@@ -2231,14 +2311,30 @@ class _DashboardScreenState extends State<DashboardScreen> {
       body: LayoutBuilder(
           builder: (context, constraints) {
             final compactSidebar = constraints.maxWidth < 1050;
-            final content = _loading
-                ? const Center(child: CircularProgressIndicator())
-                : _error != null
+            // A spinner only when there is nothing yet to show. Once figures
+            // are on screen they stay there while newer ones load, under a
+            // thin line along the top.
+            final Widget content = !_hasData
+                ? (_error != null
                     ? ErrorPanel(message: _error!, onRetry: _refresh)
-                    : _sectionContent(
-                        currency: currency,
-                        isWide: constraints.maxWidth > 1050,
-                      );
+                    : const Center(child: CircularProgressIndicator()))
+                : Stack(
+                    children: [
+                      Positioned.fill(
+                        child: _sectionContent(
+                          currency: currency,
+                          isWide: constraints.maxWidth > 1050,
+                        ),
+                      ),
+                      if (_refreshing)
+                        const Positioned(
+                          top: 0,
+                          left: 0,
+                          right: 0,
+                          child: LinearProgressIndicator(minHeight: 2),
+                        ),
+                    ],
+                  );
             if (isPhone) return content;
             return Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,

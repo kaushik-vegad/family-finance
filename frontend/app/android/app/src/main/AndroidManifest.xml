@@ -2,7 +2,10 @@
     <!-- The app talks to Supabase over the internet. -->
     <uses-permission android:name="android.permission.INTERNET"/>
 
+    <!-- No cloud backup of app data: the figures kept on the phone for a
+         quick start stay on the phone. Everything is in the database. -->
     <application
+        android:allowBackup="false"
         android:label="Family Finance"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
