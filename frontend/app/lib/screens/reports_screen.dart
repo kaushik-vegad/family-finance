@@ -35,7 +35,6 @@ class ReportsScreen extends StatefulWidget {
 class _ReportsScreenState extends State<ReportsScreen> {
   static const _incomeColor = AppColors.positive;
   static const _expenseColor = AppColors.pinkText;
-  static const _primaryColor = AppColors.violet;
 
   static const _periodOptions = <String>[
     'This month',
