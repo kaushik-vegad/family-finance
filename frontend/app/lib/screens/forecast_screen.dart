@@ -326,37 +326,70 @@ class _ForecastScreenState extends State<ForecastScreen> {
 
   Widget _controls(bool hasNextIncome, String untilKey) {
     final currencies = _currencies;
-    return Wrap(
-      spacing: 8,
-      runSpacing: 8,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: [
-        if (currencies.length > 1)
-          DropdownButton<String>(
-            value: _currency,
-            items: [
-              for (final c in currencies)
-                DropdownMenuItem(value: c, child: Text(c)),
+    final periods = <(String, String)>[
+      ('week', 'Next 7 days'),
+      ('month', 'Until month end'),
+      ('30', 'Next 30 days'),
+      if (hasNextIncome) ('income', 'Until next income'),
+    ];
+    final periodLabel = periods
+        .firstWhere((p) => p.$1 == untilKey, orElse: () => periods.first)
+        .$2;
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        children: [
+          PopupMenuButton<String>(
+            tooltip: 'Period',
+            initialValue: untilKey,
+            onSelected: (value) => setState(() => _until = value),
+            itemBuilder: (_) => [
+              for (final p in periods)
+                PopupMenuItem(value: p.$1, child: Text(p.$2)),
             ],
-            onChanged: (value) => setState(() => _currency = value),
+            child: _controlChip(Icons.date_range_outlined, periodLabel),
           ),
-        for (final option in [
-          ('week', 'Next 7 days'),
-          ('month', 'Until month end'),
-          ('30', 'Next 30 days'),
-          if (hasNextIncome) ('income', 'Until next income'),
-        ])
-          ChoiceChip(
-            label: Text(option.$2),
-            selected: untilKey == option.$1,
-            onSelected: (_) => setState(() => _until = option.$1),
+          const SizedBox(width: 8),
+          FilterChip(
+            label: const Text('Count income'),
+            selected: _includeIncome,
+            onSelected: (value) => setState(() => _includeIncome = value),
           ),
-        FilterChip(
-          label: const Text('Count expected income'),
-          selected: _includeIncome,
-          onSelected: (value) => setState(() => _includeIncome = value),
-        ),
-      ],
+          if (currencies.length > 1) ...[
+            const SizedBox(width: 8),
+            PopupMenuButton<String>(
+              tooltip: 'Currency',
+              initialValue: _currency,
+              onSelected: (value) => setState(() => _currency = value),
+              itemBuilder: (_) => [
+                for (final c in currencies)
+                  PopupMenuItem(value: c, child: Text(c)),
+              ],
+              child: _controlChip(Icons.currency_exchange, _currency ?? ''),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _controlChip(IconData icon, String label) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppColors.outline),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 18, color: AppColors.violet),
+          const SizedBox(width: 6),
+          Text(label, style: const TextStyle(fontWeight: FontWeight.w600)),
+          const Icon(Icons.arrow_drop_down, size: 20),
+        ],
+      ),
     );
   }
 
@@ -415,16 +448,28 @@ class _ForecastScreenState extends State<ForecastScreen> {
                 color: Colors.white.withValues(alpha: 0.7),
                 borderRadius: BorderRadius.circular(16),
               ),
-              child: Wrap(
-                spacing: 28,
-                runSpacing: 10,
-                children: [
-                  _figure(
-                      'In your accounts now', _money(forecast.openingMinor)),
-                  _figure('Bills and money out', _money(safe.committedMinor)),
-                  if (_includeIncome)
-                    _figure('Income expected', _money(safe.incomeMinor)),
-                ],
+              child: IntrinsicHeight(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: _figure(
+                          'In your accounts', _money(forecast.openingMinor)),
+                    ),
+                    Expanded(
+                      child: _figure('Bills', _money(safe.committedMinor)),
+                    ),
+                    Expanded(
+                      child: _figure(
+                        'Income expected',
+                        _includeIncome
+                            ? _money(safe.incomeMinor)
+                            : 'Not counted',
+                        muted: !_includeIncome,
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
             if (accountCount == 0)
@@ -440,14 +485,29 @@ class _ForecastScreenState extends State<ForecastScreen> {
     );
   }
 
-  Widget _figure(String label, String value) {
+  Widget _figure(String label, String value, {bool muted = false}) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text(label, style: TextStyle(color: AppColors.inkSoft, fontSize: 12)),
-        const SizedBox(height: 2),
-        Text(value, style: const TextStyle(fontWeight: FontWeight.w700)),
+        Text(
+          label,
+          maxLines: 2,
+          style: TextStyle(color: AppColors.inkSoft, fontSize: 11.5),
+        ),
+        const SizedBox(height: 4),
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerLeft,
+          child: Text(
+            value,
+            style: TextStyle(
+              fontWeight: muted ? FontWeight.w500 : FontWeight.w700,
+              fontSize: muted ? 13 : 15,
+              color: muted ? AppColors.inkSoft : null,
+            ),
+          ),
+        ),
       ],
     );
   }
