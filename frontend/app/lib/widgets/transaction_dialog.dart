@@ -356,6 +356,7 @@ class _TransactionDialogState extends State<TransactionDialog> {
                 ],
                 DropdownButtonFormField<String>(
                     initialValue: _type,
+                    isExpanded: true,
                     decoration:
                         const InputDecoration(labelText: 'Transaction type'),
                     items: const [
@@ -383,6 +384,9 @@ class _TransactionDialogState extends State<TransactionDialog> {
                     // kind of entry, so the field shows it.
                     key: ValueKey('account-$_type-$_accountId'),
                     initialValue: _accountId,
+                    // A long account name is cut short rather than pushing
+                    // the field off the edge of a narrow phone.
+                    isExpanded: true,
                     decoration: InputDecoration(
                         labelText:
                             _type == 'income' ? 'Into account' : 'From account'),
@@ -390,7 +394,8 @@ class _TransactionDialogState extends State<TransactionDialog> {
                         .map((account) => DropdownMenuItem(
                             value: account['id'] as String,
                             child: Text(
-                                '${account['name']} · ${account['currency_code']}')))
+                                '${account['name']} · ${account['currency_code']}',
+                                overflow: TextOverflow.ellipsis)))
                         .toList(),
                     onChanged: (value) => setState(() {
                           _accountId = value;
@@ -401,12 +406,14 @@ class _TransactionDialogState extends State<TransactionDialog> {
                   const SizedBox(height: 12),
                   DropdownButtonFormField<String>(
                       initialValue: _targetId,
+                      isExpanded: true,
                       decoration:
                           const InputDecoration(labelText: 'To account'),
                       items: _eligibleTargets
                           .map((account) => DropdownMenuItem(
                               value: account['id'] as String,
-                              child: Text(account['name'] as String)))
+                              child: Text(account['name'] as String,
+                                  overflow: TextOverflow.ellipsis)))
                           .toList(),
                       onChanged: (value) => setState(() => _targetId = value)),
                 ],
