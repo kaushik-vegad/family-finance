@@ -1,6 +1,7 @@
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../models/account_rules.dart';
 import '../models/finance_category.dart';
 import '../models/money_format.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -29,7 +30,14 @@ class TransactionDetailsScreen extends StatefulWidget {
     required this.isReversed,
     required this.isReversal,
     this.onReverse,
+    this.accountType,
+    this.transferAccountType,
   });
+
+  /// The kinds of the two accounts (bank, loan, credit_card...), so a
+  /// transfer can say what it was: Card payment, Loan payment, Money lent.
+  final String? accountType;
+  final String? transferAccountType;
 
   final Map<String, dynamic> transaction;
   final String accountName;
@@ -144,6 +152,11 @@ class _TransactionDetailsScreenState extends State<TransactionDetailsScreen> {
 
   int get _amountMinor => ((_row['amount_minor'] as num?) ?? 0).toInt();
   String get _currency => _row['currency_code']?.toString() ?? 'INR';
+
+  /// What the header shows: the category, or for a transfer what it was.
+  String get _title => _isTransfer
+      ? transferLabel(widget.accountType, widget.transferAccountType)
+      : _category;
 
   String get _category {
     final raw = _row['category_name']?.toString().trim();
@@ -269,15 +282,19 @@ class _TransactionDetailsScreenState extends State<TransactionDetailsScreen> {
                 child: Column(
                   children: [
                     _row_(
-                      'Paid from',
+                      _isTransfer
+                          ? 'From'
+                          : _isIncome
+                              ? 'Received into'
+                              : 'Paid from',
                       widget.accountName,
                       Icons.account_balance_wallet_outlined,
                     ),
                     if (_isTransfer && widget.transferAccountName != null)
                       _row_(
-                        'Into',
+                        'To',
                         widget.transferAccountName!,
-                        Icons.south_west,
+                        Icons.south_east,
                       ),
                     _row_(
                       'When',
@@ -287,6 +304,12 @@ class _TransactionDetailsScreenState extends State<TransactionDetailsScreen> {
                       Icons.event_outlined,
                     ),
                     _row_('Kind', _kindLabel(), Icons.swap_vert_rounded),
+                    if (_addedAt != null)
+                      _row_(
+                        'Added',
+                        DateFormat('d MMM yyyy, h:mm a').format(_addedAt!),
+                        Icons.schedule_outlined,
+                      ),
                     if (_note.isNotEmpty)
                       _row_('Note', _note, Icons.notes_outlined, last: true),
                   ],
@@ -775,6 +798,12 @@ class _TransactionDetailsScreenState extends State<TransactionDetailsScreen> {
     }
   }
 
+  DateTime? get _addedAt {
+    final raw = _row['created_at']?.toString();
+    if (raw == null || raw.isEmpty) return null;
+    return DateTime.tryParse(raw)?.toLocal();
+  }
+
   String _kindLabel() {
     if (_isTransfer) return 'Transfer between your accounts';
     return _isIncome ? 'Money in' : 'Money out';
@@ -798,11 +827,14 @@ class _TransactionDetailsScreenState extends State<TransactionDetailsScreen> {
               color: Colors.white.withValues(alpha: 0.75),
               shape: BoxShape.circle,
             ),
-            child: Icon(categoryIcon(_category), size: 30, color: _accent),
+            child: Icon(
+                _isTransfer ? Icons.swap_horiz_rounded : categoryIcon(_category),
+                size: 30,
+                color: _accent),
           ),
           const SizedBox(height: 12),
           Text(
-            _category,
+            _title,
             textAlign: TextAlign.center,
             style: const TextStyle(
                 fontSize: 15, fontWeight: FontWeight.w600,

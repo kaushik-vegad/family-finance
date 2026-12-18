@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import '../models/account_rules.dart';
 import '../models/money_format.dart';
 import 'dart:convert';
 import 'dart:typed_data';
@@ -833,11 +834,29 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
         ? AppColors.violet
         : (isIncome ? AppColors.positive : AppColors.pinkText);
     final rawCategory = row['category_name']?.toString().trim();
-    final category =
-        rawCategory == null || rawCategory.isEmpty ? 'Uncategorised' : rawCategory;
+    final fromId = row['account_id']?.toString();
+    final toId = row['transfer_account_id']?.toString();
+    // A transfer says what it was (Card payment, Loan payment, Money lent)
+    // and where the money went: "HDFC Savings → ICICI Card".
+    final category = isTransfer
+        ? transferLabel(
+            _accountsById[fromId]?['account_type']?.toString(),
+            _accountsById[toId]?['account_type']?.toString())
+        : rawCategory == null || rawCategory.isEmpty
+            ? 'Uncategorised'
+            : rawCategory;
     final note = row['description']?.toString().trim() ?? '';
     final amount = ((row['amount_minor'] as num?) ?? 0).toInt();
     final currency = row['currency_code']?.toString() ?? 'INR';
+    final detail = isTransfer
+        ? [
+            '${_accountName(fromId)} → ${_accountName(toId)}',
+            if (note.isNotEmpty) note,
+          ].join(' · ')
+        : [
+            if (note.isNotEmpty) note,
+            _accountName(fromId),
+          ].join(' · ');
 
     return InkWell(
       onTap: () => _openDetails(row),
@@ -857,7 +876,10 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                 color: colour.withValues(alpha: 0.12),
                 shape: BoxShape.circle,
               ),
-              child: Icon(categoryIcon(category), size: 21, color: colour),
+              child: Icon(
+                  isTransfer ? Icons.swap_horiz_rounded : categoryIcon(category),
+                  size: 21,
+                  color: colour),
             ),
             const SizedBox(width: 12),
             Expanded(
@@ -878,13 +900,8 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                   ),
                   const SizedBox(height: 3),
                   Text(
-                    reversed
-                        ? _reversedLine(row, amount, currency)
-                        : [
-                            if (note.isNotEmpty) note,
-                            _accountName(row['account_id']?.toString()),
-                          ].join(' · '),
-                    maxLines: 1,
+                    reversed ? _reversedLine(row, amount, currency) : detail,
+                    maxLines: isTransfer ? 2 : 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
                         color: AppColors.inkSoft, fontSize: 12.5),
@@ -942,6 +959,12 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
           accountName: _accountName(row['account_id']?.toString()),
           transferAccountName:
               transferId == null ? null : _accountName(transferId),
+          accountType: _accountsById[row['account_id']?.toString()]
+                  ?['account_type']
+              ?.toString(),
+          transferAccountType: transferId == null
+              ? null
+              : _accountsById[transferId]?['account_type']?.toString(),
           householdId: widget.householdId,
           canWrite:
               const ['owner', 'admin', 'member'].contains(widget.role),

@@ -1,0 +1,155 @@
+// What has actually happened on a loan: payments made, money received,
+// money lent and repayments, worked out from the transactions.
+//
+// A payment is saved as two entries: the principal as a transfer into (or,
+// for money lent, out of) the loan account, and the interest as an expense
+// (or income) named "Interest: <loan name>". Here they are put back together
+// as one line per date and account, the way a bank statement shows an EMI.
+//
+// Pure Dart so it can be unit tested.
+
+import 'loan.dart';
+
+enum LoanMovementKind {
+  /// An EMI or other payment towards a loan you owe.
+  paid,
+
+  /// The loan amount arriving in your account (a disbursal or money
+  /// borrowed).
+  received,
+
+  /// Money you lent going out.
+  lent,
+
+  /// Someone paying back money you lent.
+  repaid,
+
+  /// Anything else booked straight on the loan account.
+  adjustment,
+}
+
+class LoanMovement {
+  LoanMovement({
+    required this.date,
+    required this.kind,
+    required this.otherAccountId,
+  });
+
+  final DateTime date;
+  final LoanMovementKind kind;
+
+  /// The bank, cash, wallet or card account on the other side.
+  final String? otherAccountId;
+
+  int principalMinor = 0;
+  int interestMinor = 0;
+
+  /// The transactions behind this line, principal first.
+  final List<Map<String, dynamic>> transactions = [];
+
+  int get totalMinor => principalMinor + interestMinor;
+}
+
+String loanMovementLabel(LoanMovementKind kind, Loan loan) {
+  switch (kind) {
+    case LoanMovementKind.paid:
+      return loan.hasInstalments ? 'EMI paid' : 'Paid back';
+    case LoanMovementKind.received:
+      return loan.kind == LoanKind.borrowed ? 'Money borrowed' : 'Loan received';
+    case LoanMovementKind.lent:
+      return 'Money lent';
+    case LoanMovementKind.repaid:
+      return 'Repayment received';
+    case LoanMovementKind.adjustment:
+      return 'Adjustment';
+  }
+}
+
+/// The description the app gives the interest part of a payment.
+String loanInterestDescription(Loan loan) => 'Interest: ${loan.name}';
+
+int _int(Object? value) =>
+    value is num ? value.toInt() : int.tryParse('${value ?? ''}') ?? 0;
+
+DateTime? _date(Object? value) {
+  final text = value?.toString() ?? '';
+  if (text.length < 10) return null;
+  return DateTime.tryParse(text.substring(0, 10));
+}
+
+/// The movements on [loan], newest first, from [rows]: every transaction on
+/// the loan account plus the interest entries named for it. Entries that
+/// were reversed, and the reversals themselves, are left out.
+List<LoanMovement> loanHistory(Loan loan, List<Map<String, dynamic>> rows) {
+  final reversed = {
+    for (final row in rows)
+      if (row['reversal_of_id'] != null) row['reversal_of_id'].toString(),
+  };
+  final live = [
+    for (final row in rows)
+      if (row['reversal_of_id'] == null &&
+          !reversed.contains(row['id']?.toString()))
+        row,
+  ];
+  final seen = <String>{};
+  final byKey = <String, LoanMovement>{};
+  final interestRows = <Map<String, dynamic>>[];
+
+  LoanMovement line(DateTime date, LoanMovementKind kind, String? other) {
+    final key = '${date.toIso8601String()}|${kind.name}|$other';
+    return byKey.putIfAbsent(
+        key,
+        () => LoanMovement(date: date, kind: kind, otherAccountId: other));
+  }
+
+  for (final row in live) {
+    final id = row['id']?.toString() ?? '';
+    if (!seen.add(id)) continue;
+    final date = _date(row['transaction_date']);
+    if (date == null) continue;
+    final type = row['transaction_type']?.toString();
+    final from = row['account_id']?.toString();
+    final to = row['transfer_account_id']?.toString();
+    final amount = _int(row['amount_minor']);
+    final onLoan = from == loan.accountId || to == loan.accountId;
+
+    if (!onLoan) {
+      if (row['description']?.toString() == loanInterestDescription(loan)) {
+        interestRows.add(row);
+      }
+      continue;
+    }
+
+    LoanMovementKind kind;
+    String? other;
+    if (type == 'transfer' && to == loan.accountId) {
+      kind = loan.isLiability ? LoanMovementKind.paid : LoanMovementKind.lent;
+      other = from;
+    } else if (type == 'transfer' && from == loan.accountId) {
+      kind =
+          loan.isLiability ? LoanMovementKind.received : LoanMovementKind.repaid;
+      other = to;
+    } else {
+      kind = LoanMovementKind.adjustment;
+      other = null;
+    }
+    final movement = line(date, kind, other);
+    movement.principalMinor += amount;
+    movement.transactions.add(row);
+  }
+
+  // Interest joins the payment (or repayment) made the same day from the same
+  // account; on its own it is still a payment, just all interest.
+  for (final row in interestRows) {
+    final date = _date(row['transaction_date'])!;
+    final kind =
+        loan.isLiability ? LoanMovementKind.paid : LoanMovementKind.repaid;
+    final movement = line(date, kind, row['account_id']?.toString());
+    movement.interestMinor += _int(row['amount_minor']);
+    movement.transactions.add(row);
+  }
+
+  final result = byKey.values.toList()
+    ..sort((a, b) => b.date.compareTo(a.date));
+  return result;
+}
