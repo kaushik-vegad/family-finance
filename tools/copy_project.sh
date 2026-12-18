@@ -177,10 +177,20 @@ alter default privileges for role postgres in schema public
   revoke all on functions from anon, authenticated, service_role;
 SQL
 
+# Default privileges that belong to Supabase's own roles (supabase_admin and
+# the like) are set up by Supabase in every project, and the postgres user is
+# not allowed to change them. Only postgres's own are applied from the copy.
+awk '
+  /^ALTER DEFAULT PRIVILEGES FOR ROLE / && $6 != "postgres" { print "-- skipped (Supabase role): " $0; skipped++; next }
+  { print }
+  END { print skipped + 0 > "/dev/stderr" }
+' "$DIR/schema.sql" > "$DIR/schema-load.sql" 2> "$DIR/skipped.txt"
+echo "Skipping $(cat "$DIR/skipped.txt") default-privilege line(s) that belong to Supabase's own roles."
+
 echo "Loading (one transaction: all or nothing)..."
 "$PSQL" "$TARGET_DB_URL" -X -q --single-transaction -v ON_ERROR_STOP=1 \
   -f "$DIR/clear-defaults.sql" \
-  -f "$DIR/schema.sql" \
+  -f "$DIR/schema-load.sql" \
   -c "set session_replication_role = replica" \
   -f "$DIR/data-auth.sql" \
   -f "$DIR/data-app.sql" \
