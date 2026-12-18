@@ -1,3 +1,4 @@
+import '../models/account_rules.dart';
 import '../models/money_format.dart';
 import 'package:intl/intl.dart';
 import '../theme/app_theme.dart';
@@ -8,6 +9,9 @@ import '../models/credit_card_statement.dart'
     show minorToInputText, parseMinorUnits;
 import '../models/loan.dart';
 import '../models/loan_math.dart';
+import '../models/loan_rate_change.dart';
+import 'transaction_details_screen.dart';
+import '../models/loan_history.dart';
 import '../services/loan_service.dart';
 import '../widgets/skeleton.dart';
 import '../widgets/stat_tiles.dart';
@@ -260,6 +264,28 @@ class _LoansScreenState extends State<LoansScreen> {
     );
   }
 
+  Future<void> _changeRate(Loan loan) async {
+    final result = await showDialog<_RateInput>(
+      context: context,
+      builder: (_) => _RateChangeDialog(loan: loan),
+    );
+    if (result == null) return;
+    await _run(
+      () => _service.recordRateChange(
+        loan: loan,
+        effectiveDate: result.effectiveDate,
+        newRateBps: result.rateBps,
+        keepEmi: result.keepEmi,
+        newEmiMinor: result.emiMinor,
+        newTenureMonths: result.tenureMonths,
+      ),
+      success: result.keepEmi
+          ? 'New rate saved. The EMI stays the same.'
+          : 'New rate saved. The EMI is now '
+              '${_money(result.emiMinor!, loan.currencyCode)}.',
+    );
+  }
+
   Future<void> _edit(Loan loan) async {
     final result = await showDialog<_EditInput>(
       context: context,
@@ -283,7 +309,12 @@ class _LoansScreenState extends State<LoansScreen> {
   Future<void> _openDetails(Loan loan) async {
     final action = await showDialog<_DetailAction>(
       context: context,
-      builder: (_) => _LoanDetailsDialog(loan: loan, canEdit: _canEdit),
+      builder: (_) => _LoanDetailsDialog(
+        loan: loan,
+        canEdit: _canEdit,
+        accounts: widget.accounts,
+        service: _service,
+      ),
     );
     if (action == null || !mounted) return;
     switch (action) {
@@ -291,6 +322,8 @@ class _LoansScreenState extends State<LoansScreen> {
         await _pay(loan);
       case _DetailAction.edit:
         await _edit(loan);
+      case _DetailAction.rate:
+        await _changeRate(loan);
       case _DetailAction.close:
         await _run(() => _service.setClosed(loan.accountId, true),
             success: 'Marked as closed.');
@@ -917,6 +950,8 @@ class _AddLoanDialogState extends State<_AddLoanDialog> {
       content: SizedBox(
         width: 440,
         child: SingleChildScrollView(
+          // Room for the first field's label, which sits above its box.
+          padding: const EdgeInsets.only(top: 8),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -1175,6 +1210,12 @@ class _PaymentDialogState extends State<_PaymentDialog> {
           '(${_money(_loan.outstandingMinor, _loan.currencyCode)}).';
     } else if (_accountId == null) {
       fail = 'Choose an account.';
+    } else if (_loan.isLiability) {
+      // The whole payment, principal and interest, leaves that account.
+      final from = widget.accounts
+          .where((a) => a['id'].toString() == _accountId)
+          .firstOrNull;
+      if (from != null) fail = overspendProblem(from, total);
     }
     if (fail != null) {
       setState(() => _error = fail);
@@ -1208,6 +1249,8 @@ class _PaymentDialogState extends State<_PaymentDialog> {
       content: SizedBox(
         width: 420,
         child: SingleChildScrollView(
+          // Room for the first field's label, which sits above its box.
+          padding: const EdgeInsets.only(top: 8),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -1408,6 +1451,8 @@ class _EditLoanDialogState extends State<_EditLoanDialog> {
       content: SizedBox(
         width: 420,
         child: SingleChildScrollView(
+          // Room for the first field's label, which sits above its box.
+          padding: const EdgeInsets.only(top: 8),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -1467,13 +1512,20 @@ class _EditLoanDialogState extends State<_EditLoanDialog> {
 // Details, schedule and what-if
 // ===========================================================================
 
-enum _DetailAction { pay, edit, close, reopen }
+enum _DetailAction { pay, edit, rate, close, reopen }
 
 class _LoanDetailsDialog extends StatefulWidget {
-  const _LoanDetailsDialog({required this.loan, required this.canEdit});
+  const _LoanDetailsDialog({
+    required this.loan,
+    required this.canEdit,
+    required this.accounts,
+    required this.service,
+  });
 
   final Loan loan;
   final bool canEdit;
+  final List<Map<String, dynamic>> accounts;
+  final LoanService service;
 
   @override
   State<_LoanDetailsDialog> createState() => _LoanDetailsDialogState();
@@ -1483,6 +1535,239 @@ class _LoanDetailsDialogState extends State<_LoanDetailsDialog> {
   final _lump = TextEditingController();
   final _extra = TextEditingController();
   bool _showAll = false;
+  bool _showAllHistory = false;
+  List<LoanMovement>? _history;
+  String? _historyError;
+  List<LoanRateChangeRecord> _rates = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    _loadHistory();
+  }
+
+  Future<void> _loadHistory() async {
+    widget.service.rateChanges(widget.loan).then((rates) {
+      if (mounted && rates.isNotEmpty) setState(() => _rates = rates);
+    });
+    try {
+      final rows = await widget.service.transactionsFor(widget.loan);
+      if (!mounted) return;
+      setState(() => _history = loanHistory(widget.loan, rows));
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _historyError = 'Could not load the history: $error');
+    }
+  }
+
+  Map<String, dynamic>? _account(String? id) => id == null
+      ? null
+      : widget.accounts.where((a) => a['id'].toString() == id).firstOrNull;
+
+  String _accountName(String? id) =>
+      _account(id)?['name']?.toString() ?? 'Account';
+
+  Future<void> _openMovement(LoanMovement movement) async {
+    final row = movement.transactions.first;
+    final to = row['transfer_account_id']?.toString();
+    await Navigator.of(context).push<TransactionDetailsOutcome>(
+      MaterialPageRoute(
+        builder: (_) => TransactionDetailsScreen(
+          transaction: row,
+          accountName: _accountName(row['account_id']?.toString()),
+          transferAccountName: to == null ? null : _accountName(to),
+          accountType:
+              _account(row['account_id']?.toString())?['account_type']?.toString(),
+          transferAccountType: _account(to)?['account_type']?.toString(),
+          householdId: widget.loan.householdId,
+          canWrite: false,
+          isReversed: false,
+          isReversal: false,
+        ),
+      ),
+    );
+  }
+
+  List<Widget> _rateHistorySection(Loan loan) {
+    final currency = loan.currencyCode;
+    return [
+      const SizedBox(height: 16),
+      const Text('Rate changes',
+          style: TextStyle(fontWeight: FontWeight.w700)),
+      const SizedBox(height: 6),
+      for (final change in _rates)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 6),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(
+                change.newRateBps > change.oldRateBps
+                    ? Icons.trending_up_rounded
+                    : Icons.trending_down_rounded,
+                size: 18,
+                color: change.newRateBps > change.oldRateBps
+                    ? _badColor
+                    : _goodColor,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  '${rateBpsLabel(change.oldRateBps)} → '
+                  '${rateBpsLabel(change.newRateBps)} from '
+                  '${_date(change.effectiveDate)}. '
+                  '${change.keptEmi ? 'EMI kept; tenure ${change.oldTenureMonths ?? '?'} → ${change.newTenureMonths ?? '?'} months.' : 'Tenure kept; EMI ${change.oldEmiMinor == null ? '?' : _money(change.oldEmiMinor!, currency)} → ${change.newEmiMinor == null ? '?' : _money(change.newEmiMinor!, currency)}.'}',
+                  style: TextStyle(color: AppColors.ink, fontSize: 12.5),
+                ),
+              ),
+            ],
+          ),
+        ),
+    ];
+  }
+
+  List<Widget> _historySection(Loan loan) {
+    final currency = loan.currencyCode;
+    final history = _history;
+    final header = <Widget>[
+      const SizedBox(height: 16),
+      Text(loan.isLiability ? 'History' : 'Money sent and received',
+          style: const TextStyle(fontWeight: FontWeight.w700)),
+      const SizedBox(height: 6),
+    ];
+    if (_historyError != null) {
+      return [
+        ...header,
+        Text(_historyError!,
+            style: const TextStyle(color: _badColor, fontSize: 12)),
+      ];
+    }
+    if (history == null) {
+      return [
+        ...header,
+        const LinearProgressIndicator(minHeight: 2),
+      ];
+    }
+    if (history.isEmpty) {
+      return [
+        ...header,
+        Text(
+          loan.isLiability
+              ? 'No payments recorded yet. Use Record payment after each EMI.'
+              : 'Nothing recorded yet.',
+          style: TextStyle(color: AppColors.inkSoft, fontSize: 12.5),
+        ),
+      ];
+    }
+
+    final out = loan.isLiability
+        ? history.where((m) => m.kind == LoanMovementKind.paid)
+        : history.where((m) => m.kind == LoanMovementKind.repaid);
+    final principal = out.fold<int>(0, (sum, m) => sum + m.principalMinor);
+    final interest = out.fold<int>(0, (sum, m) => sum + m.interestMinor);
+    final shown = _showAllHistory || history.length <= 6
+        ? history
+        : history.sublist(0, 6);
+
+    return [
+      ...header,
+      if (out.isNotEmpty)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Text(
+            '${loan.isLiability ? 'Paid so far' : 'Received back'}: '
+            '${_money(principal + interest, currency)} '
+            '(${_money(principal, currency)} principal'
+            '${interest > 0 ? ', ${_money(interest, currency)} interest' : ''}) '
+            'in ${out.length} ${out.length == 1 ? 'payment' : 'payments'}.',
+            style: TextStyle(color: AppColors.ink, fontSize: 13),
+          ),
+        ),
+      Container(
+        decoration: BoxDecoration(
+          border: Border.all(color: AppColors.outline),
+          borderRadius: BorderRadius.circular(14),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Column(
+          children: [
+            for (var i = 0; i < shown.length; i++) ...[
+              if (i > 0) const Divider(height: 1, color: AppColors.outline),
+              _movementRow(loan, shown[i]),
+            ],
+          ],
+        ),
+      ),
+      if (history.length > 6)
+        TextButton(
+          onPressed: () => setState(() => _showAllHistory = !_showAllHistory),
+          child: Text(_showAllHistory
+              ? 'Show fewer'
+              : 'Show all ${history.length}'),
+        ),
+    ];
+  }
+
+  Widget _movementRow(Loan loan, LoanMovement movement) {
+    final currency = loan.currencyCode;
+    final incoming = movement.kind == LoanMovementKind.received ||
+        movement.kind == LoanMovementKind.repaid;
+    final colour = incoming ? _goodColor : AppColors.ink;
+    final other = movement.otherAccountId;
+    final where = other == null
+        ? ''
+        : ' · ${incoming ? 'into' : 'from'} ${_accountName(other)}';
+    return InkWell(
+      onTap: () => _openMovement(movement),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        child: Row(
+          children: [
+            Icon(
+              incoming ? Icons.south_west_rounded : Icons.north_east_rounded,
+              size: 18,
+              color: incoming ? _goodColor : AppColors.violet,
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(loanMovementLabel(movement.kind, loan),
+                      style: const TextStyle(
+                          fontWeight: FontWeight.w600, fontSize: 13.5)),
+                  Text('${_date(movement.date)}$where',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style:
+                          TextStyle(color: AppColors.inkSoft, fontSize: 12)),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Text(
+                  '${incoming ? '+' : ''}${_money(movement.totalMinor, currency)}',
+                  style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 13.5,
+                      color: colour),
+                ),
+                if (movement.interestMinor > 0 && movement.principalMinor > 0)
+                  Text(
+                    '${_money(movement.principalMinor, currency)} + '
+                    '${_money(movement.interestMinor, currency)} int.',
+                    style: TextStyle(color: AppColors.inkSoft, fontSize: 11),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 
   @override
   void dispose() {
@@ -1519,6 +1804,8 @@ class _LoanDetailsDialogState extends State<_LoanDetailsDialog> {
       content: SizedBox(
         width: 560,
         child: SingleChildScrollView(
+          // Room for the first field's label, which sits above its box.
+          padding: const EdgeInsets.only(top: 8),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -1555,6 +1842,8 @@ class _LoanDetailsDialogState extends State<_LoanDetailsDialog> {
                 Text(loan.notes!,
                     style: TextStyle(color: AppColors.ink, fontSize: 13)),
               ],
+              if (_rates.isNotEmpty) ..._rateHistorySection(loan),
+              ..._historySection(loan),
               if (loan.hasInstalments && !done) ..._scheduleSection(loan, schedule),
               if (loan.hasInstalments && !done && schedule.paysOff)
                 ..._whatIfSection(loan, today),
@@ -1591,6 +1880,11 @@ class _LoanDetailsDialogState extends State<_LoanDetailsDialog> {
             onPressed: () => Navigator.of(context).pop(_DetailAction.edit),
             child: const Text('Edit'),
           ),
+          if (!done && loan.isLiability && loan.hasInstalments)
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(_DetailAction.rate),
+              child: const Text('Rate changed'),
+            ),
           if (!done)
             FilledButton(
               onPressed: () => Navigator.of(context).pop(_DetailAction.pay),
@@ -1620,7 +1914,7 @@ class _LoanDetailsDialogState extends State<_LoanDetailsDialog> {
 
     return [
       const SizedBox(height: 16),
-      const Text('Repayment schedule',
+      const Text('Upcoming EMIs',
           style: TextStyle(fontWeight: FontWeight.w700)),
       const SizedBox(height: 4),
       Text(
@@ -1639,7 +1933,7 @@ class _LoanDetailsDialogState extends State<_LoanDetailsDialog> {
           children: [
             _scheduleHeader(),
             for (var i = 0; i < rows.length; i++)
-              _scheduleRow(rows[i], currency, shaded: i.isOdd),
+              _scheduleRow(rows[i], currency, shaded: i.isOdd, next: i == 0),
           ],
         ),
       ),
@@ -1689,16 +1983,25 @@ class _LoanDetailsDialogState extends State<_LoanDetailsDialog> {
   }
 
   Widget _scheduleRow(ScheduleRow row, String currency,
-      {bool shaded = false}) {
+      {bool shaded = false, bool next = false}) {
     String short(int minor) =>
         NumberFormat.decimalPattern().format((minor / 100).round());
     return Container(
-      color: shaded ? const Color(0xFFF9F8FF) : Colors.white,
+      color: next
+          ? AppColors.violet.withValues(alpha: 0.08)
+          : shaded
+              ? const Color(0xFFF9F8FF)
+              : Colors.white,
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
       child: Row(
         children: [
-          _cell(DateFormat('d MMM yy').format(row.date),
-              align: TextAlign.left, flex: 3),
+          _cell(
+              next
+                  ? 'Next · ${DateFormat('d MMM').format(row.date)}'
+                  : DateFormat('d MMM yy').format(row.date),
+              align: TextAlign.left,
+              flex: 3,
+              bold: next),
           _cell(short(row.paymentMinor)),
           _cell(short(row.interestMinor)),
           _cell(short(row.principalMinor)),
@@ -1759,5 +2062,294 @@ class _LoanDetailsDialogState extends State<_LoanDetailsDialog> {
         result,
       ],
     ];
+  }
+}
+
+// ---------------------------------------------------------------------------
+// A new interest rate on a floating-rate loan
+// ---------------------------------------------------------------------------
+
+class _RateInput {
+  const _RateInput({
+    required this.rateBps,
+    required this.effectiveDate,
+    required this.keepEmi,
+    this.emiMinor,
+    this.tenureMonths,
+  });
+
+  final int rateBps;
+  final DateTime effectiveDate;
+  final bool keepEmi;
+  final int? emiMinor;
+  final int? tenureMonths;
+}
+
+class _RateChangeDialog extends StatefulWidget {
+  const _RateChangeDialog({required this.loan});
+
+  final Loan loan;
+
+  @override
+  State<_RateChangeDialog> createState() => _RateChangeDialogState();
+}
+
+class _RateChangeDialogState extends State<_RateChangeDialog> {
+  final _rate = TextEditingController();
+  late DateTime _from;
+  bool? _keepEmi;
+  String? _error;
+
+  Loan get _loan => widget.loan;
+
+  @override
+  void initState() {
+    super.initState();
+    _from = _loan.nextDueDate ?? forecastDate(DateTime.now());
+  }
+
+  @override
+  void dispose() {
+    _rate.dispose();
+    super.dispose();
+  }
+
+  int? get _newRate {
+    final text = _rate.text.trim();
+    if (text.isEmpty) return null;
+    return parseRateBps(text);
+  }
+
+  RateChangePreview? get _preview {
+    final rate = _newRate;
+    if (rate == null || rate == _loan.annualRateBps) return null;
+    return previewRateChange(_loan, rate, forecastDate(DateTime.now()));
+  }
+
+  void _save() {
+    final rate = _newRate;
+    final preview = _preview;
+    String? fail;
+    if (rate == null) {
+      fail = 'Enter the new rate, for example 8.75.';
+    } else if (rate == _loan.annualRateBps) {
+      fail = 'That is the rate the loan already has.';
+    } else if (preview == null) {
+      fail = 'This loan has no EMI to work from.';
+    } else if (_keepEmi == null) {
+      fail = 'Choose what your bank changed: the EMI or the tenure.';
+    } else if (_keepEmi! && !preview.keepEmi.possible) {
+      fail = preview.keepEmi.problem;
+    } else if (!_keepEmi! && !preview.keepTenure.possible) {
+      fail = preview.keepTenure.problem ?? 'That choice does not work here.';
+    }
+    if (fail != null) {
+      setState(() => _error = fail);
+      return;
+    }
+    Navigator.of(context).pop(_RateInput(
+      rateBps: rate!,
+      effectiveDate: _from,
+      keepEmi: _keepEmi!,
+      emiMinor: _keepEmi! ? null : preview!.keepTenure.emiMinor,
+      tenureMonths: _keepEmi! ? preview!.tenureWhenKeepingEmi(_loan) : null,
+    ));
+  }
+
+  Widget _option({
+    required bool keepEmi,
+    required String title,
+    required RateChangeOption option,
+    required RateChangePreview preview,
+  }) {
+    final currency = _loan.currencyCode;
+    final selected = _keepEmi == keepEmi;
+    final interestChange =
+        option.totalInterestMinor - preview.oldInterestMinor;
+    final String main;
+    final String change;
+    if (!option.possible) {
+      main = option.problem ?? 'Not possible.';
+      change = '';
+    } else if (keepEmi) {
+      final months = option.monthsLeft - preview.oldMonthsLeft;
+      main = 'EMI stays ${_money(option.emiMinor, currency)}. '
+          '${durationLabel(option.monthsLeft)} left'
+          '${option.payoffDate == null ? '' : ', until ${_date(option.payoffDate!)}'}.';
+      change = months == 0
+          ? 'Same end date.'
+          : '${months > 0 ? '${durationLabel(months)} longer' : '${durationLabel(-months)} shorter'}.';
+    } else {
+      final diff = option.emiMinor - preview.oldEmiMinor;
+      main = 'EMI becomes ${_money(option.emiMinor, currency)} '
+          '(${diff >= 0 ? '+' : '−'}${_money(diff.abs(), currency)} a month). '
+          'Ends as planned'
+          '${option.payoffDate == null ? '' : ', ${_date(option.payoffDate!)}'}.';
+      change = '';
+    }
+    final interestLine = option.possible && interestChange != 0
+        ? 'Interest still to pay: ${interestChange > 0 ? '+' : '−'}'
+            '${_money(interestChange.abs(), currency)}'
+        : '';
+    return InkWell(
+      borderRadius: BorderRadius.circular(14),
+      onTap: option.possible
+          ? () => setState(() {
+                _keepEmi = keepEmi;
+                _error = null;
+              })
+          : null,
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: selected ? AppColors.violet : AppColors.outline,
+            width: selected ? 2 : 1,
+          ),
+          color: selected ? AppColors.violet.withValues(alpha: 0.05) : null,
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(
+              selected
+                  ? Icons.radio_button_checked
+                  : Icons.radio_button_unchecked,
+              size: 20,
+              color: option.possible ? AppColors.violet : AppColors.inkSoft,
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(title,
+                      style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          color: option.possible
+                              ? AppColors.ink
+                              : AppColors.inkSoft)),
+                  const SizedBox(height: 4),
+                  Text(main,
+                      style: TextStyle(
+                          fontSize: 12.5,
+                          color: option.possible
+                              ? AppColors.ink
+                              : AppColors.inkSoft)),
+                  if (change.isNotEmpty || interestLine.isNotEmpty)
+                    Text(
+                      [change, interestLine]
+                          .where((t) => t.isNotEmpty)
+                          .join(' '),
+                      style:
+                          TextStyle(fontSize: 12, color: AppColors.inkSoft),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final preview = _preview;
+    final rate = _newRate;
+    return AlertDialog(
+      title: const Text('Interest rate changed'),
+      content: SizedBox(
+        width: 460,
+        child: SingleChildScrollView(
+          // Room for the first field's label, which sits above its box.
+          padding: const EdgeInsets.only(top: 8),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '${_loan.name} · now ${_loan.rateLabel} · EMI '
+                '${_money(_loan.emiMinor!, _loan.currencyCode)}',
+                style: TextStyle(color: AppColors.inkSoft, fontSize: 13),
+              ),
+              const SizedBox(height: 14),
+              _textField(
+                _rate,
+                'New rate (% a year)',
+                number: true,
+                onChanged: (_) => setState(() => _error = null),
+              ),
+              const SizedBox(height: 12),
+              InkWell(
+                onTap: () async {
+                  final picked = await showDatePicker(
+                    context: context,
+                    initialDate: _from,
+                    firstDate: DateTime(2000),
+                    lastDate: DateTime(DateTime.now().year + 2, 12, 31),
+                  );
+                  if (picked != null) setState(() => _from = picked);
+                },
+                child: InputDecorator(
+                  decoration: const InputDecoration(
+                    labelText: 'From',
+                    helperText: 'Usually the date of the next EMI',
+                    border: OutlineInputBorder(),
+                    suffixIcon: Icon(Icons.calendar_today_outlined, size: 18),
+                  ),
+                  child: Text(_date(_from)),
+                ),
+              ),
+              if (rate != null && rate == _loan.annualRateBps) ...[
+                const SizedBox(height: 12),
+                Text('That is the rate the loan already has.',
+                    style: TextStyle(color: AppColors.inkSoft, fontSize: 12)),
+              ],
+              if (preview != null) ...[
+                const SizedBox(height: 16),
+                const Text('What did your bank change?',
+                    style: TextStyle(fontWeight: FontWeight.w700)),
+                const SizedBox(height: 8),
+                _option(
+                  keepEmi: true,
+                  title: 'Kept the EMI, changed the tenure',
+                  option: preview.keepEmi,
+                  preview: preview,
+                ),
+                const SizedBox(height: 8),
+                _option(
+                  keepEmi: false,
+                  title: 'Kept the tenure, changed the EMI',
+                  option: preview.keepTenure,
+                  preview: preview,
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'Worked out from what is outstanding today. Your bank\'s '
+                  'letter is the final word: if its figures differ, use '
+                  'Edit to match them.',
+                  style: TextStyle(color: AppColors.inkSoft, fontSize: 11),
+                ),
+              ],
+              if (_error != null) ...[
+                const SizedBox(height: 12),
+                Text(_error!,
+                    style: const TextStyle(color: _badColor, fontSize: 13)),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(onPressed: _save, child: const Text('Save new rate')),
+      ],
+    );
   }
 }

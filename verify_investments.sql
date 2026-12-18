@@ -4,6 +4,16 @@
 
 BEGIN;
 
+-- These checks use accounts that start with no money in them. The rule
+-- that refuses spending beyond a balance is tested on its own in
+-- verify_spend_within_balance.sql, so it is switched off here (inside
+-- this transaction only; everything is rolled back at the end).
+DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'transactions_spend_within_balance') THEN
+    ALTER TABLE public.transactions DISABLE TRIGGER transactions_spend_within_balance;
+  END IF;
+END $$;
+
 CREATE SCHEMA ff_test;
 GRANT USAGE ON SCHEMA ff_test TO PUBLIC;
 CREATE TABLE ff_test.ids (k text PRIMARY KEY, v uuid NOT NULL);

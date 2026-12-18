@@ -3,6 +3,7 @@ import '../theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../models/credit_card_statement.dart' show minorToInputText;
+import '../models/account_rules.dart';
 import '../models/finance_category.dart';
 import '../models/usage_ranking.dart';
 import '../services/category_service.dart';
@@ -102,7 +103,7 @@ class _TransactionDialogState extends State<TransactionDialog> {
     final now = DateTime.now();
     _date = DateTime(now.year, now.month, now.day);
     _categories = [...widget.categories];
-    _accountId = widget.accounts.first['id'] as String;
+    _accountId = _sourceAccounts.first['id'] as String;
     final prefill = widget.prefill;
     if (prefill != null) {
       _amount.text = prefill.amountText;
@@ -168,9 +169,14 @@ class _TransactionDialogState extends State<TransactionDialog> {
   /// person or a bill has already chosen them.
   void _applyDefaults() {
     final usage = widget.usage;
-    if (!_accountChosen) {
-      final ids = [for (final account in widget.accounts) account['id'] as String];
-      _accountId = usage.topAccount(_type, ids) ?? _accountId;
+    final ids = [
+      for (final account in _sourceAccounts) account['id'] as String,
+    ];
+    if (!_accountChosen || !ids.contains(_accountId)) {
+      // A loan or an investment is never where spending comes from, so an
+      // account chosen for a transfer is swapped when the kind changes.
+      _accountId = usage.topAccount(_type, ids) ??
+          (ids.contains(_accountId) ? _accountId : ids.first);
     }
     if (!_categoryChosen && _type != 'transfer') {
       final top = usage.topCategory(
@@ -184,9 +190,14 @@ class _TransactionDialogState extends State<TransactionDialog> {
   }
 
   /// The accounts, most used for this kind of entry first.
+  /// The accounts this kind of entry can use: bank, cash, wallet and card
+  /// to spend or send from; bank, cash and wallet to receive income.
+  List<Map<String, dynamic>> get _sourceAccounts =>
+      accountsForEntry(_type, widget.accounts);
+
   List<Map<String, dynamic>> get _rankedAccounts {
     final byId = {
-      for (final account in widget.accounts) account['id'] as String: account,
+      for (final account in _sourceAccounts) account['id'] as String: account,
     };
     return [
       for (final id in widget.usage.rankAccounts(_type, byId.keys.toList()))
@@ -558,6 +569,10 @@ class _TransactionDialogState extends State<TransactionDialog> {
                   !_twoStep &&
                   _category.text.trim().isEmpty) {
                 problem = 'Enter a category, for example Groceries.';
+              }
+              if (problem == null && source != null && amount != null &&
+                  _type != 'income') {
+                problem = overspendProblem(source, (amount * 100).round());
               }
               if (problem != null) {
                 setState(() => _error = problem);

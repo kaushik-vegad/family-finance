@@ -95,4 +95,10 @@ fi
 if [ -f "$ROOT/verify_security.sql" ]; then
   run_checks verify_security.sql "security checks" "ALL SECURITY CHECKS PASSED"
 fi
+if [ -f "$ROOT/verify_spend_within_balance.sql" ]; then
+  run_checks verify_spend_within_balance.sql "spend within balance checks" "ALL SPEND WITHIN BALANCE CHECKS PASSED"
+fi
+if [ -f "$ROOT/verify_loan_rate_changes.sql" ]; then
+  run_checks verify_loan_rate_changes.sql "loan rate change checks" "ALL LOAN RATE CHANGE CHECKS PASSED"
+fi
 echo "OK: all checks passed (throwaway database removed)."

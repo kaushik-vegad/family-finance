@@ -2,6 +2,8 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../models/credit_card_statement.dart' show toDbDate;
 import '../models/loan.dart';
+import '../models/loan_history.dart';
+import '../models/loan_rate_change.dart';
 import 'category_service.dart';
 
 /// Data access for loans. Permissions are enforced by the database (RLS and
@@ -257,6 +259,15 @@ class LoanService {
         ? '${error.message} ${error.details ?? ''} ${error.code ?? ''}'
         : error.toString();
     final lower = text.toLowerCase();
+    if (lower.contains('record_loan_rate_change') ||
+        lower.contains('loan_rate_changes')) {
+      return 'Rate changes are not set up on this database yet. '
+          'Migration 20261223000200 needs to be applied first.';
+    }
+    if (lower.contains('not enough money') ||
+        lower.contains('over the credit limit')) {
+      return error is PostgrestException ? error.message : text;
+    }
     if (lower.contains('pgrst202') ||
         lower.contains('pgrst205') ||
         lower.contains('schema cache') ||
@@ -280,5 +291,97 @@ class LoanService {
     }
     if (error is PostgrestException) return error.message;
     return text;
+  }
+
+  static const _movementColumns =
+      'id, household_id, transaction_type, account_id, transfer_account_id, '
+      'amount_minor, currency_code, category_name, description, '
+      'transaction_date, created_by, created_at, reversal_of_id, '
+      'reversal_reason, bill_id';
+
+  /// Everything booked on [loan]: transfers into and out of its account,
+  /// the interest entries named for it, and any reversals of those.
+  Future<List<Map<String, dynamic>>> transactionsFor(Loan loan) async {
+    final results = await Future.wait([
+      _client
+          .from('transactions')
+          .select(_movementColumns)
+          .eq('household_id', loan.householdId)
+          .or('account_id.eq.${loan.accountId},'
+              'transfer_account_id.eq.${loan.accountId}')
+          .order('transaction_date', ascending: false)
+          .limit(600),
+      _client
+          .from('transactions')
+          .select(_movementColumns)
+          .eq('household_id', loan.householdId)
+          .eq('description', loanInterestDescription(loan))
+          .order('transaction_date', ascending: false)
+          .limit(600),
+    ]);
+    final rows = <String, Map<String, dynamic>>{};
+    for (final list in results) {
+      for (final row in list) {
+        final map = Map<String, dynamic>.from(row);
+        rows[map['id'].toString()] = map;
+      }
+    }
+    // A reversed interest entry's reversal sits on the bank account with
+    // another description, so it is fetched by what it reverses.
+    final ids = rows.keys.toList();
+    for (var start = 0; start < ids.length; start += 100) {
+      final end = start + 100 < ids.length ? start + 100 : ids.length;
+      final reversals = await _client
+          .from('transactions')
+          .select(_movementColumns)
+          .inFilter('reversal_of_id', ids.sublist(start, end));
+      for (final row in reversals) {
+        final map = Map<String, dynamic>.from(row);
+        rows[map['id'].toString()] = map;
+      }
+    }
+    return rows.values.toList();
+  }
+
+  /// The rate changes recorded for [loan], newest first. Empty if the
+  /// database does not have rate history yet (migration 20261223000200).
+  Future<List<LoanRateChangeRecord>> rateChanges(Loan loan) async {
+    try {
+      final rows = await _client
+          .from('loan_rate_changes')
+          .select('effective_date, old_rate_bps, new_rate_bps, kept, '
+              'old_emi_minor, new_emi_minor, old_tenure_months, '
+              'new_tenure_months')
+          .eq('account_id', loan.accountId)
+          .order('effective_date', ascending: false)
+          .order('created_at', ascending: false);
+      return [
+        for (final row in rows)
+          LoanRateChangeRecord.fromJson(Map<String, dynamic>.from(row)),
+      ];
+    } on PostgrestException {
+      return const [];
+    }
+  }
+
+  /// Saves a new rate from [effectiveDate], keeping either the EMI (the
+  /// tenure becomes [newTenureMonths]) or the tenure (the EMI becomes
+  /// [newEmiMinor]), and updates the loan's terms in the same step.
+  Future<void> recordRateChange({
+    required Loan loan,
+    required DateTime effectiveDate,
+    required int newRateBps,
+    required bool keepEmi,
+    int? newEmiMinor,
+    int? newTenureMonths,
+  }) async {
+    await _client.rpc('record_loan_rate_change', params: {
+      'p_account_id': loan.accountId,
+      'p_effective_date': toDbDate(effectiveDate),
+      'p_new_rate_bps': newRateBps,
+      'p_kept': keepEmi ? 'emi' : 'tenure',
+      'p_new_emi_minor': keepEmi ? null : newEmiMinor,
+      'p_new_tenure_months': keepEmi ? newTenureMonths : null,
+    });
   }
 }
