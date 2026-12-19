@@ -268,6 +268,22 @@ class _AccountScreenState extends State<AccountScreen> {
   /// Cash: type what is in hand; any difference becomes one entry.
   Future<void> _countCash() async {
     final controller = TextEditingController();
+    // Count by notes: how many of each, and coins as an amount.
+    const notes = [500, 200, 100, 50, 20, 10];
+    final counts = {for (final n in notes) n: TextEditingController()};
+    final coins = TextEditingController();
+    var byNotes = false;
+    void fromNotes() {
+      var total = 0;
+      for (final n in notes) {
+        total += n * (int.tryParse(counts[n]!.text.trim()) ?? 0);
+      }
+      final c = double.tryParse(coins.text.trim()) ?? 0;
+      final value = total + c;
+      controller.text = value == value.roundToDouble()
+          ? value.toStringAsFixed(0)
+          : value.toStringAsFixed(2);
+    }
     final counted = await showModalBottomSheet<int>(
       context: context,
       isScrollControlled: true,
@@ -279,7 +295,8 @@ class _AccountScreenState extends State<AccountScreen> {
         return Padding(
           padding: EdgeInsets.fromLTRB(
               20, 0, 20, 16 + MediaQuery.viewInsetsOf(context).bottom),
-          child: Column(
+          child: SingleChildScrollView(
+           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -303,6 +320,44 @@ class _AccountScreenState extends State<AccountScreen> {
                 ),
                 onChanged: (_) => setSheet(() {}),
               ),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  onPressed: () => setSheet(() => byNotes = !byNotes),
+                  icon: Icon(byNotes ? Icons.expand_less : Icons.grid_view,
+                      size: 18),
+                  label: Text(byNotes ? 'Hide notes' : 'Count by notes'),
+                ),
+              ),
+              if (byNotes)
+                GridView.count(
+                  crossAxisCount: 3,
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  mainAxisSpacing: 8,
+                  crossAxisSpacing: 8,
+                  childAspectRatio: 2.4,
+                  children: [
+                    for (final n in notes)
+                      TextField(
+                        controller: counts[n],
+                        keyboardType: TextInputType.number,
+                        decoration: InputDecoration(
+                          labelText: '₹$n ×',
+                          isDense: true,
+                        ),
+                        onChanged: (_) => setSheet(fromNotes),
+                      ),
+                    TextField(
+                      controller: coins,
+                      keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true),
+                      decoration: const InputDecoration(
+                          labelText: 'Coins ₹', isDense: true),
+                      onChanged: (_) => setSheet(fromNotes),
+                    ),
+                  ],
+                ),
               const SizedBox(height: 12),
               if (diff != null)
                 Container(
@@ -336,11 +391,16 @@ class _AccountScreenState extends State<AccountScreen> {
                 child: const Text('Save count'),
               ),
             ],
+           ),
           ),
         );
       }),
     );
     controller.dispose();
+    for (final c in counts.values) {
+      c.dispose();
+    }
+    coins.dispose();
     if (counted == null || !mounted) return;
     final diff = counted - _balance;
     if (diff == 0) {

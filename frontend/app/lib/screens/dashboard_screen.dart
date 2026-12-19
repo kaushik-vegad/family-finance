@@ -23,7 +23,6 @@ import '../services/bill_service.dart';
 import '../models/usage_ranking.dart';
 import '../services/local_snapshot.dart';
 import '../widgets/skeleton.dart';
-import '../widgets/stat_tiles.dart';
 import '../services/perf_log.dart';
 import '../services/reminder_service.dart';
 import 'statement_import_screen.dart';
@@ -2157,29 +2156,53 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final shared =
         accounts.where((a) => a['visibility'] == 'shared').length;
     final otherCurrencies = currencies.where((c) => c != base).length;
-    return StatTiles([
-      StatTile(
-        label: 'Accounts',
-        value: '${accounts.length}',
-        icon: Icons.account_balance_wallet_outlined,
-        color: AppColors.violet,
-        note: '$shared shared',
+    Widget figure(String label, int minor, Color color) => Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(label,
+                  style: const TextStyle(
+                      color: AppColors.inkSoft, fontSize: 12.5)),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(_money(minor, base),
+                    style: TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 17,
+                        color: color)),
+              ),
+            ],
+          ),
+        );
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        gradient: AppGradients.heroSoft,
+        borderRadius: BorderRadius.circular(22),
       ),
-      StatTile(
-        label: 'You have',
-        value: _money(have, base),
-        icon: Icons.savings_outlined,
-        color: AppColors.positive,
-        note: otherCurrencies > 0 ? '$base accounts' : null,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              figure('You have', have, AppColors.positive),
+              figure('You owe', owe,
+                  owe > 0 ? AppColors.negative : AppColors.ink),
+              figure('Net worth', have - owe,
+                  have - owe < 0 ? AppColors.negative : AppColors.ink),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            '${accounts.length} accounts'
+            '${shared > 0 ? ' · $shared shared' : ''}'
+            '${otherCurrencies > 0 ? ' · totals in $base only' : ''}',
+            style: const TextStyle(color: AppColors.inkSoft, fontSize: 12),
+          ),
+        ],
       ),
-      StatTile(
-        label: 'You owe',
-        value: _money(owe, base),
-        icon: Icons.credit_card_outlined,
-        color: owe > 0 ? AppColors.negative : AppColors.ink,
-        note: otherCurrencies > 0 ? '$base accounts' : null,
-      ),
-    ]);
+    );
   }
 
   int _balanceOf(Map<String, dynamic> account) {

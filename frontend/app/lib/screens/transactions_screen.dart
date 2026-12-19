@@ -1422,6 +1422,56 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
     );
   }
 
+  /// A searchable list, for when there are too many accounts or categories
+  /// to show as chips.
+  Future<String?> _searchPick(
+      String title, List<(String, String)> options) async {
+    var query = '';
+    return showDialog<String>(
+      context: context,
+      builder: (context) => StatefulBuilder(builder: (context, setDialog) {
+        final shown = [
+          for (final o in options)
+            if (o.$2.toLowerCase().contains(query.toLowerCase())) o,
+        ];
+        return AlertDialog(
+          title: Text(title),
+          content: SizedBox(
+            width: 400,
+            height: 420,
+            child: Column(
+              children: [
+                TextField(
+                  autofocus: true,
+                  decoration: const InputDecoration(
+                      prefixIcon: Icon(Icons.search), hintText: 'Search'),
+                  onChanged: (v) => setDialog(() => query = v),
+                ),
+                Expanded(
+                  child: ListView(
+                    children: [
+                      for (final (value, label) in shown)
+                        ListTile(
+                          dense: true,
+                          title: Text(label),
+                          onTap: () => Navigator.pop(context, value),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('Cancel')),
+          ],
+        );
+      }),
+    );
+  }
+
   /// Every filter in one sheet. Changes apply when it closes with "Show".
   Future<void> _openFilters() async {
     var period = _periodFilter;
@@ -1432,7 +1482,6 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
     var amount = _amountFilter;
     var status = _statusFilter;
     var currency = _currencyFilter;
-    var showAllCategories = false;
 
     final apply = await showModalBottomSheet<String>(
       context: context,
@@ -1482,8 +1531,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
         }
 
         final categories = _categories;
-        final shownCategories =
-            showAllCategories ? categories : categories.take(10).toList();
+        final shownCategories = categories.take(8).toList();
         return SafeArea(
           child: Padding(
             padding: EdgeInsets.fromLTRB(
@@ -1576,14 +1624,36 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                             'Account',
                             [
                               ('all', 'All'),
-                              for (final a in widget.accounts)
+                              for (final a in widget.accounts.take(6))
                                 (
                                   a['id'].toString(),
                                   a['name']?.toString() ?? 'Account'
                                 ),
+                              if (account != 'all' &&
+                                  !widget.accounts
+                                      .take(6)
+                                      .any((a) => a['id'].toString() == account))
+                                (account, _accountName(account)),
+                              if (widget.accounts.length > 6)
+                                ('__more_accounts__', 'More… (${widget.accounts.length})'),
                             ],
                             account,
-                            (value) => account = value,
+                            (value) async {
+                              if (value != '__more_accounts__') {
+                                account = value;
+                                return;
+                              }
+                              final picked = await _searchPick('Account', [
+                                for (final a in widget.accounts)
+                                  (
+                                    a['id'].toString(),
+                                    a['name']?.toString() ?? 'Account'
+                                  ),
+                              ]);
+                              if (picked != null) {
+                                setSheet(() => account = picked);
+                              }
+                            },
                           ),
                           group(
                             'Category',
@@ -1593,20 +1663,24 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                               if (category != 'all' &&
                                   !shownCategories.contains(category))
                                 (category, category),
+                              if (categories.length > shownCategories.length)
+                                ('__more_categories__',
+                                    'More… (${categories.length})'),
                             ],
                             category,
-                            (value) => category = value,
+                            (value) async {
+                              if (value != '__more_categories__') {
+                                category = value;
+                                return;
+                              }
+                              final picked = await _searchPick('Category', [
+                                for (final c in categories) (c, c),
+                              ]);
+                              if (picked != null) {
+                                setSheet(() => category = picked);
+                              }
+                            },
                           ),
-                          if (categories.length > 10 && !showAllCategories)
-                            Align(
-                              alignment: Alignment.centerLeft,
-                              child: TextButton(
-                                onPressed: () =>
-                                    setSheet(() => showAllCategories = true),
-                                child: Text(
-                                    'All ${categories.length} categories'),
-                              ),
-                            ),
                           group(
                             'Amount',
                             const [
