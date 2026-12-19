@@ -82,6 +82,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
   int? _budgetLimitMinor;
   int _budgetSpentMinor = 0;
 
+  /// A section whose add form should open as it shows (from Add account).
+  FinanceSection? _openAddIn;
+
   /// Money set aside for goals, by account: still in the account, but not
   /// counted as money you can spend.
   Map<String, int> _setAside = const {};
@@ -832,14 +835,17 @@ class _DashboardScreenState extends State<DashboardScreen> {
     }
     final type = await _pickAccountType();
     if (type == null || !mounted) return;
-    if (type == 'loan' || type == 'receivable') {
-      _selectSection(FinanceSection.loans);
-      _show('Tap + on Loans & EMIs to add it.');
-      return;
-    }
-    if (type == 'investment') {
-      _selectSection(FinanceSection.investments);
-      _show('Tap + on Investments to add it.');
+    if (type == 'loan' ||
+        type == 'receivable' ||
+        type == 'investment') {
+      // Their own forms, opened as their sections show.
+      final section = type == 'investment'
+          ? FinanceSection.investments
+          : FinanceSection.loans;
+      setState(() => _openAddIn = section);
+      _selectSection(section);
+      WidgetsBinding.instance
+          .addPostFrameCallback((_) => _openAddIn = null);
       return;
     }
     final result = await showDialog<AccountInput>(
@@ -1818,6 +1824,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         accounts: List<Map<String, dynamic>>.from(_accounts),
         role: _role ?? 'viewer',
         onChanged: _refresh,
+        openAddOnStart: _openAddIn == FinanceSection.investments,
       );
     }
 
@@ -1830,6 +1837,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         accounts: List<Map<String, dynamic>>.from(_accounts),
         role: _role ?? 'viewer',
         onChanged: _refresh,
+        openAddOnStart: _openAddIn == FinanceSection.loans,
       );
     }
 

@@ -2,6 +2,9 @@ import '../theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'package:intl/intl.dart';
+
+import '../services/report_export.dart';
 import '../widgets/app_lock_settings_card.dart';
 import '../widgets/settings_section.dart';
 import '../widgets/skeleton.dart';
@@ -27,6 +30,81 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
+  bool _exporting = false;
+
+  /// Every entry in the workspace, oldest first, with account names.
+  Future<void> _downloadAll() async {
+    final client = Supabase.instance.client;
+    final householdId = widget.household['id'].toString();
+    setState(() => _exporting = true);
+    try {
+      final accounts = await client
+          .from('accounts')
+          .select('id, name')
+          .eq('household_id', householdId);
+      final names = {
+        for (final a in accounts) a['id'].toString(): a['name']?.toString() ?? '',
+      };
+      const pageSize = 1000;
+      final rows = <Map<String, dynamic>>[];
+      for (var offset = 0;; offset += pageSize) {
+        final page = await client
+            .from('transactions')
+            .select('id, transaction_date, transaction_type, category_name, '
+                'description, account_id, transfer_account_id, amount_minor, '
+                'currency_code, reversal_of_id')
+            .eq('household_id', householdId)
+            .order('transaction_date')
+            .order('id')
+            .range(offset, offset + pageSize - 1);
+        rows.addAll(List<Map<String, dynamic>>.from(page));
+        if (page.length < pageSize) break;
+      }
+      final reversed = {
+        for (final r in rows)
+          if (r['reversal_of_id'] != null) r['reversal_of_id'].toString(),
+      };
+      final table = <List<Object?>>[
+        ['Date', 'Type', 'Status', 'Category', 'Description', 'From account',
+          'To account', 'Amount', 'Currency'],
+        for (final r in rows)
+          [
+            r['transaction_date'],
+            r['transaction_type'],
+            r['reversal_of_id'] != null
+                ? 'Reversal'
+                : reversed.contains(r['id']?.toString())
+                    ? 'Reversed'
+                    : 'Active',
+            r['category_name'],
+            r['description'],
+            names[r['account_id']?.toString()] ?? '',
+            names[r['transfer_account_id']?.toString()] ?? '',
+            (((r['amount_minor'] as num?)?.toInt() ?? 0) / 100)
+                .toStringAsFixed(2),
+            r['currency_code'],
+          ],
+      ];
+      final ok = await saveExport(
+        name: 'Family Finance all entries '
+            '${DateFormat('d MMM yyyy').format(DateTime.now())}',
+        bytes: csvBytes(table),
+        extension: 'csv',
+        mime: 'text/csv',
+      );
+      if (ok && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Saved ${rows.length} entries.')));
+      }
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not download: $error')));
+    } finally {
+      if (mounted) setState(() => _exporting = false);
+    }
+  }
+
   final _client = Supabase.instance.client;
   final _displayNameController = TextEditingController();
   final _householdNameController = TextEditingController();
@@ -288,6 +366,30 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
             const SizedBox(height: 18),
             const AppLockSettingsCard(),
+            const SizedBox(height: 18),
+            _sectionCard(
+              title: 'Your data',
+              description: 'Every entry in this workspace, as one CSV file '
+                  'that opens in Excel or Google Sheets.',
+              icon: Icons.download_outlined,
+              children: [
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: OutlinedButton.icon(
+                    onPressed: _exporting ? null : _downloadAll,
+                    icon: _exporting
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2))
+                        : const Icon(Icons.download_rounded),
+                    label: Text(_exporting
+                        ? 'Gathering entries…'
+                        : 'Download all my data'),
+                  ),
+                ),
+              ],
+            ),
             const SizedBox(height: 18),
             _sectionCard(
               title: 'Household Settings',

@@ -175,7 +175,11 @@ class InvestmentsScreen extends StatefulWidget {
     required this.accounts,
     required this.role,
     required this.onChanged,
+    this.openAddOnStart = false,
   });
+
+  /// Opens the add form as soon as the screen shows (from Add account).
+  final bool openAddOnStart;
 
   final String householdId;
   final List<Map<String, dynamic>> accounts;
@@ -214,6 +218,11 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
   void initState() {
     super.initState();
     _load().then((_) => _refreshNavs());
+    if (widget.openAddOnStart && widget.role != 'viewer') {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _add();
+      });
+    }
   }
 
   /// Looks up the latest NAV of every mutual fund that has a scheme and units

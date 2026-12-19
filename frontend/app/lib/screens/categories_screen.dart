@@ -1,7 +1,11 @@
 import '../theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:intl/intl.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+
 import '../models/finance_category.dart';
+import '../models/money_format.dart';
 import '../services/category_service.dart';
 import '../widgets/category_field.dart';
 import '../widgets/skeleton.dart';
@@ -64,7 +68,46 @@ class _CategoriesScreenState extends State<CategoriesScreen> {
     super.dispose();
   }
 
+  /// This month's total and number of entries per category (lower case).
+  Map<String, (int, int)> _month = const {};
+  String _currency = 'INR';
+
+  Future<void> _loadMonth() async {
+    final now = DateTime.now();
+    try {
+      final client = Supabase.instance.client;
+      final rows = await client
+          .from('transactions')
+          .select('id, category_name, amount_minor, currency_code, '
+              'transaction_type, reversal_of_id')
+          .eq('household_id', widget.householdId)
+          .neq('transaction_type', 'transfer')
+          .gte('transaction_date',
+              DateFormat('yyyy-MM-dd').format(DateTime(now.year, now.month)));
+      final reversed = {
+        for (final r in rows)
+          if (r['reversal_of_id'] != null) r['reversal_of_id'].toString(),
+      };
+      final totals = <String, (int, int)>{};
+      for (final r in rows) {
+        if (r['reversal_of_id'] != null ||
+            reversed.contains(r['id']?.toString())) {
+          continue;
+        }
+        final key = (r['category_name'] ?? '').toString().trim().toLowerCase();
+        final (sum, count) = totals[key] ?? (0, 0);
+        totals[key] =
+            (sum + ((r['amount_minor'] as num?)?.toInt() ?? 0), count + 1);
+        _currency = r['currency_code']?.toString() ?? _currency;
+      }
+      if (mounted) setState(() => _month = totals);
+    } catch (_) {
+      // The amounts are a nicety; the list works without them.
+    }
+  }
+
   Future<void> _load() async {
+    _loadMonth();
     setState(() {
       _loading = _all.isEmpty;
       _error = null;
@@ -145,6 +188,14 @@ class _CategoriesScreenState extends State<CategoriesScreen> {
     });
   }
 
+  String _moneyText(int minor) {
+    try {
+      return moneyFormat(_currency, decimalDigits: 0).format(minor / 100);
+    } catch (_) {
+      return '$_currency ${(minor / 100).toStringAsFixed(0)}';
+    }
+  }
+
   Widget _categoryRow(FinanceCategory category, bool last) {
     final on = category.isActive;
     return Container(
@@ -170,17 +221,37 @@ class _CategoriesScreenState extends State<CategoriesScreen> {
           ),
           const SizedBox(width: 12),
           Expanded(
-            child: Text(
-              category.name,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 15,
-                fontWeight: FontWeight.w600,
-                color: on ? AppColors.ink : AppColors.inkSoft,
-              ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  category.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                    color: on ? AppColors.ink : AppColors.inkSoft,
+                  ),
+                ),
+                if ((_month[category.name.trim().toLowerCase()]?.$2 ?? 0) > 0)
+                  Text(
+                    '${_month[category.name.trim().toLowerCase()]!.$2} '
+                    'this month',
+                    style: const TextStyle(
+                        color: AppColors.inkSoft, fontSize: 12),
+                  ),
+              ],
             ),
           ),
+          if ((_month[category.name.trim().toLowerCase()]?.$1 ?? 0) > 0)
+            Padding(
+              padding: const EdgeInsets.only(left: 8),
+              child: Text(
+                _moneyText(_month[category.name.trim().toLowerCase()]!.$1),
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
+            ),
           if (!on)
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),

@@ -102,7 +102,11 @@ class LoansScreen extends StatefulWidget {
     required this.accounts,
     required this.role,
     required this.onChanged,
+    this.openAddOnStart = false,
   });
+
+  /// Opens the add form as soon as the screen shows (from Add account).
+  final bool openAddOnStart;
 
   final String householdId;
   final List<Map<String, dynamic>> accounts;
@@ -134,6 +138,11 @@ class _LoansScreenState extends State<LoansScreen> {
   void initState() {
     super.initState();
     _load();
+    if (widget.openAddOnStart && _canEdit) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _add();
+      });
+    }
   }
 
   Future<void> _load() async {
