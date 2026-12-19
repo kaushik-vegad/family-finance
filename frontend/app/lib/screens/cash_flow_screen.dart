@@ -5,14 +5,18 @@ import 'package:intl/intl.dart';
 import '../theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:family_finance/services/currency_conversion_service.dart';
+import '../models/cash_flow_chart.dart';
+import '../services/report_export.dart';
 import '../widgets/skeleton.dart';
 import '../widgets/stat_tiles.dart';
 
-/// Cash-flow analytics for one household.
+/// Cash flow: money in and out over a period, and where it went. This was
+/// Reports; the older Cash Flow screen was merged into it.
 ///
-/// Reversals and the original transactions they reverse are excluded from
-/// income and expense reporting. Transfers are not queried because they do
-/// not represent money entering or leaving the household as a whole.
+/// The report uses only transactions visible through the signed-in user's
+/// existing Supabase RLS policies. Transfers, reversal rows, and the original
+/// transactions those reversals cancel are excluded from report totals.
 class CashFlowScreen extends StatefulWidget {
   const CashFlowScreen({
     super.key,
@@ -32,48 +36,41 @@ class CashFlowScreen extends StatefulWidget {
 }
 
 class _CashFlowScreenState extends State<CashFlowScreen> {
-  final SupabaseClient _client = Supabase.instance.client;
-
   static const _incomeColor = AppColors.positive;
   static const _expenseColor = AppColors.pinkText;
 
-  static const List<String> _periodOptions = [
-    'This month',
-    'Last month',
-    'Last 3 months',
-    'This year',
-    'Custom range',
-  ];
-
+  final SupabaseClient _client = Supabase.instance.client;
   String _period = 'This month';
   late String _currency;
   DateTimeRange? _customRange;
   bool _loading = true;
   String? _error;
   List<Map<String, dynamic>> _transactions = [];
-  Set<String> _reversedTransactionIds = <String>{};
+  Set<String> _reversedIds = <String>{};
+  bool _exporting = false;
+  final Set<String> _showAllCategories = {};
+  Map<String, FxConversionResult> _conversionsById = {};
 
   @override
   void initState() {
     super.initState();
-    // One currency per workspace: the one chosen when it was created.
-    _currency = widget.initialCurrency;
-    _loadCashFlow();
+    _currency = widget.initialCurrency.toUpperCase();
+    _loadReport();
   }
 
   @override
   void didUpdateWidget(covariant CashFlowScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
 
-    if (oldWidget.initialCurrency != widget.initialCurrency) {
+    if (oldWidget.initialCurrency != widget.initialCurrency ||
+        oldWidget.householdId != widget.householdId) {
       _currency = widget.initialCurrency;
+
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _loadReport();
+      });
     }
   }
-
-  Map<String, dynamic> get _accountsById => {
-        for (final account in widget.accounts)
-          account['id'].toString(): account,
-      };
 
   DateTimeRange get _effectiveRange {
     final now = DateTime.now();
@@ -94,6 +91,11 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
           start: DateTime(now.year, 1, 1),
           end: DateTime(now.year, now.month, now.day),
         );
+      case 'Last 12 months':
+        return DateTimeRange(
+          start: DateTime(now.year, now.month - 11, 1),
+          end: DateTime(now.year, now.month, now.day),
+        );
       case 'Custom range':
         return _customRange ??
             DateTimeRange(
@@ -108,59 +110,142 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
     }
   }
 
-  Future<void> _loadCashFlow() async {
-    if (mounted) {
-      setState(() {
-        _loading = true;
-        _error = null;
-      });
-    }
+  Future<List<Map<String, dynamic>>> _fetchAllTransactions(
+    String start,
+    String end,
+  ) async {
+    const pageSize = 500;
+    final result = <Map<String, dynamic>>[];
+    var offset = 0;
 
-    try {
-      final range = _effectiveRange;
-      final start = DateFormat('yyyy-MM-dd').format(range.start);
-      final end = DateFormat('yyyy-MM-dd').format(range.end);
-
-      // Transfers are intentionally excluded from cash-flow totals.
+    while (true) {
       final rows = await _client
           .from('transactions')
           .select(
-            'id, transaction_type, account_id, amount_minor, currency_code, '
+            'id, transaction_type, amount_minor, currency_code, '
             'category_name, description, transaction_date, reversal_of_id',
           )
           .eq('household_id', widget.householdId)
           .inFilter('transaction_type', ['income', 'expense'])
           .gte('transaction_date', start)
           .lte('transaction_date', end)
-          .order('transaction_date', ascending: false);
+          .order('transaction_date', ascending: true)
+          .order('id', ascending: true)
+          .range(offset, offset + pageSize - 1);
 
-      // Fetch all reversal links for this household, including reversals
-      // whose original transaction may be outside the selected date range.
-      final reversalRows = await _client
+      final page = List<Map<String, dynamic>>.from(rows);
+      result.addAll(page);
+      if (page.length < pageSize) break;
+      offset += pageSize;
+    }
+
+    return result;
+  }
+
+  Future<Set<String>> _fetchReversedIds() async {
+    const pageSize = 500;
+    final result = <String>{};
+    var offset = 0;
+
+    while (true) {
+      final rows = await _client
           .from('transactions')
           .select('reversal_of_id')
           .eq('household_id', widget.householdId)
-          .not('reversal_of_id', 'is', null);
+          .not('reversal_of_id', 'is', null)
+          .order('id', ascending: true)
+          .range(offset, offset + pageSize - 1);
 
-      final reversedIds = reversalRows
-          .map((row) => row['reversal_of_id']?.toString())
-          .whereType<String>()
+      final page = List<Map<String, dynamic>>.from(rows);
+      result.addAll(
+        page
+            .map((row) => row['reversal_of_id']?.toString())
+            .whereType<String>(),
+      );
+      if (page.length < pageSize) break;
+      offset += pageSize;
+    }
+
+    return result;
+  }
+
+  Future<void> _loadReport() async {
+    if (!mounted) return;
+
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+
+    try {
+      final range = _effectiveRange;
+      final start = DateFormat('yyyy-MM-dd').format(range.start);
+      final end = DateFormat('yyyy-MM-dd').format(range.end);
+
+      final results = await Future.wait([
+        _fetchAllTransactions(start, end),
+        _fetchReversedIds(),
+      ]);
+
+      final transactions = results[0] as List<Map<String, dynamic>>;
+      final reversedIds = results[1] as Set<String>;
+
+      final eligible = transactions.where((row) =>
+          row['reversal_of_id'] == null &&
+          !reversedIds.contains(row['id']?.toString()));
+
+      final sourceCurrencies = eligible
+          .map((row) => row['currency_code']?.toString() ?? '')
+          .where((value) => value.isNotEmpty)
           .toSet();
 
+      final rateBook =
+          await CurrencyConversionService(client: _client).loadRateBook(
+        baseCurrency: _currency,
+        sourceCurrencies: sourceCurrencies,
+        fromDate: range.start,
+        toDate: range.end,
+      );
+
+      final conversions = <String, FxConversionResult>{};
+
+      for (final row in eligible) {
+        final id = row['id']?.toString();
+        final date = DateTime.tryParse(
+          row['transaction_date']?.toString() ?? '',
+        );
+
+        if (id == null || date == null) continue;
+
+        final result = rateBook.convertToBase(
+          amountMinor: (row['amount_minor'] as num?)?.toInt() ?? 0,
+          sourceCurrency: row['currency_code']?.toString() ?? '',
+          asOfDate: date,
+        );
+
+        if (result != null) {
+          conversions[id] = result;
+        }
+      }
+
       if (!mounted) return;
+
       setState(() {
-        _transactions = List<Map<String, dynamic>>.from(rows);
-        _reversedTransactionIds = reversedIds;
+        _transactions = transactions;
+        _reversedIds = reversedIds;
+        _conversionsById = conversions;
         _loading = false;
       });
     } on PostgrestException catch (error) {
       if (!mounted) return;
+
       setState(() {
         _error = error.message;
         _loading = false;
       });
     } catch (error) {
       if (!mounted) return;
+
       setState(() {
         _error = error.toString();
         _loading = false;
@@ -168,141 +253,269 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
     }
   }
 
-  List<Map<String, dynamic>> get _eligibleTransactions =>
-      _transactions.where((row) {
-        final isReversal = row['reversal_of_id'] != null;
-        final originalWasReversed =
-            _reversedTransactionIds.contains(row['id']?.toString());
-        return !isReversal && !originalWasReversed;
-      }).toList();
-
-  List<Map<String, dynamic>> get _currencyTransactions => _eligibleTransactions
-      .where((row) => row['currency_code'] == _currency)
+  List<Map<String, dynamic>> get _eligibleTransactions => _transactions
+      .where((row) =>
+          row['reversal_of_id'] == null &&
+          !_reversedIds.contains(row['id']?.toString()))
       .toList();
 
-  int _totalFor(String type) => _currencyTransactions
-      .where((row) => row['transaction_type'] == type)
-      .fold<int>(
-        0,
-        (total, row) => total + ((row['amount_minor'] as num?)?.toInt() ?? 0),
-      );
+  List<Map<String, dynamic>> get _currencyTransactions {
+    return _eligibleTransactions.where((row) {
+      final id = row['id']?.toString();
+      return id != null && _conversionsById.containsKey(id);
+    }).toList();
+  }
+
+  int _convertedAmountOf(Map<String, dynamic> row) {
+    final id = row['id']?.toString();
+    return id == null ? 0 : (_conversionsById[id]?.convertedAmountMinor ?? 0);
+  }
+
+  int get _missingConversionCount {
+    return _eligibleTransactions.length - _currencyTransactions.length;
+  }
+
+  int _totalFor(String type) {
+    return _currencyTransactions
+        .where((row) => row['transaction_type'] == type)
+        .fold<int>(0, (total, row) => total + _convertedAmountOf(row));
+  }
 
   int get _incomeTotal => _totalFor('income');
   int get _expenseTotal => _totalFor('expense');
-  int get _netCashFlow => _incomeTotal - _expenseTotal;
+  int get _net => _incomeTotal - _expenseTotal;
 
-  String _money(int minor, String currency) {
+  String _money(int minor, {String? currency}) {
+    final code = (currency ?? _currency).toUpperCase();
     final amount = minor / 100;
+
     try {
-      return moneyFormat(currency, decimalDigits: 2)
-          .format(amount);
+      return moneyFormat(code, decimalDigits: 2).format(amount);
     } catch (_) {
-      return '$currency ${amount.toStringAsFixed(2)}';
+      return '$code ${amount.toStringAsFixed(2)}';
     }
   }
 
-  String _accountName(Object? id) {
-    if (id == null) return 'Account';
-    return _accountsById[id.toString()]?['name']?.toString() ?? 'Account';
+  List<_CategoryAmount> _categoryTotals(String type) {
+    final totals = <String, int>{};
+    for (final row in _currencyTransactions) {
+      if (row['transaction_type'] != type) continue;
+      final rawCategory = row['category_name']?.toString().trim();
+      final category = rawCategory == null || rawCategory.isEmpty
+          ? 'Uncategorised'
+          : rawCategory;
+      totals[category] = totals[category] ?? 0;
+      totals[category] = totals[category]! + _convertedAmountOf(row);
+    }
+
+    final items = totals.entries
+        .map((entry) => _CategoryAmount(
+              category: entry.key,
+              amount: entry.value,
+            ))
+        .toList()
+      ..sort((a, b) => b.amount.compareTo(a.amount));
+    return items;
   }
 
   Future<void> _changePeriod(String? value) async {
-    if (value == null) return;
+    if (value == null || (value == _period && value != 'Custom range')) return;
     if (value == 'Custom range') {
       final now = DateTime.now();
-      final picked = await showDateRangePicker(
+      final selected = await showDateRangePicker(
         context: context,
         firstDate: DateTime(2000),
         lastDate: DateTime(now.year + 1, 12, 31),
         initialDateRange: _customRange ?? _effectiveRange,
-        helpText: 'Choose cash-flow date range',
+        helpText: 'Choose report date range',
       );
-      if (picked == null || !mounted) return;
+      if (selected == null || !mounted) return;
       setState(() {
-        _customRange = picked;
+        _customRange = selected;
         _period = value;
       });
     } else {
       setState(() => _period = value);
     }
-    await _loadCashFlow();
+    await _loadReport();
   }
 
-  bool get _usesDailyBuckets {
-    final range = _effectiveRange;
-    return range.end.difference(range.start).inDays + 1 <= 35;
-  }
-
-  List<_FlowBucket> get _chartBuckets {
-    final range = _effectiveRange;
-    final useDaily = _usesDailyBuckets;
-
-    DateTime cursor = useDaily
-        ? DateTime(range.start.year, range.start.month, range.start.day)
-        : DateTime(range.start.year, range.start.month);
-
-    final lastBucket = useDaily
-        ? DateTime(range.end.year, range.end.month, range.end.day)
-        : DateTime(range.end.year, range.end.month);
-
-    final buckets = <DateTime, _FlowBucket>{};
-
-    // Create an empty bucket for every day or month.
-    while (!cursor.isAfter(lastBucket)) {
-      buckets[cursor] = _FlowBucket(startDate: cursor);
-
-      cursor = useDaily
-          ? cursor.add(const Duration(days: 1))
-          : DateTime(cursor.year, cursor.month + 1);
-    }
-
-    // Add eligible transactions to their respective buckets.
-    for (final row in _currencyTransactions) {
-      final date = DateTime.tryParse(
-        row['transaction_date']?.toString() ?? '',
-      );
-
-      if (date == null) continue;
-
-      final key = useDaily
-          ? DateTime(date.year, date.month, date.day)
-          : DateTime(date.year, date.month);
-
-      final bucket = buckets[key];
-      if (bucket == null) continue;
-
-      final amount = (row['amount_minor'] as num?)?.toInt() ?? 0;
-
-      if (row['transaction_type'] == 'income') {
-        bucket.income += amount;
-      } else if (row['transaction_type'] == 'expense') {
-        bucket.expenses += amount;
+  String _accountName(String? id) {
+    if (id == null) return '';
+    for (final account in widget.accounts) {
+      if (account['id']?.toString() == id) {
+        return account['name']?.toString() ?? '';
       }
     }
-
-    return buckets.values.toList();
+    return '';
   }
 
-  List<_CategoryTotal> get _categoryTotals {
-    final totals = <String, int>{};
-    for (final row in _currencyTransactions) {
-      if (row['transaction_type'] != 'expense') continue;
-      final category = row['category_name']?.toString().trim();
-      final label =
-          (category == null || category.isEmpty) ? 'Uncategorised' : category;
-      totals[label] =
-          (totals[label] ?? 0) + ((row['amount_minor'] as num?)?.toInt() ?? 0);
+  Future<void> _showDownload() async {
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (context) {
+        final range = _effectiveRange;
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('Download',
+                    style:
+                        TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
+                const SizedBox(height: 4),
+                Text(
+                  '${DateFormat('d MMM yyyy').format(range.start)} – '
+                  '${DateFormat('d MMM yyyy').format(range.end)} · every entry '
+                  'in this period, not just what is on screen.',
+                  style: TextStyle(color: AppColors.inkSoft, fontSize: 13),
+                ),
+                const SizedBox(height: 12),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.picture_as_pdf_outlined,
+                      color: AppColors.violet),
+                  title: const Text('PDF report'),
+                  subtitle: const Text(
+                      'Totals, chart and categories. To share or print.'),
+                  onTap: () => Navigator.pop(context, 'pdf'),
+                ),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.table_chart_outlined,
+                      color: AppColors.violet),
+                  title: const Text('Spreadsheet (CSV)'),
+                  subtitle: const Text(
+                      'Every entry, transfers included. Opens in Excel or Google Sheets.'),
+                  onTap: () => Navigator.pop(context, 'csv'),
+                ),
+                const SizedBox(height: 4),
+                Text('You choose where to save it.',
+                    style: TextStyle(color: AppColors.inkSoft, fontSize: 12.5)),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+    if (choice == null || !mounted) return;
+    setState(() => _exporting = true);
+    try {
+      final saved = choice == 'pdf' ? await _savePdf() : await _saveCsv();
+      if (!mounted) return;
+      if (saved != null) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(saved)));
+      }
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not download: $error')));
+    } finally {
+      if (mounted) setState(() => _exporting = false);
     }
-    final result = totals.entries
-        .map(
-            (entry) => _CategoryTotal(category: entry.key, amount: entry.value))
-        .toList()
-      ..sort((a, b) => b.amount.compareTo(a.amount));
-    return result.take(8).toList();
   }
 
-  Widget _sectionCard(
-      {required String title, required Widget child, IconData? icon}) {
+  /// Every entry in the period, transfers and reversals included, in pages.
+  Future<List<Map<String, dynamic>>> _allEntriesInPeriod() async {
+    final range = _effectiveRange;
+    final start = DateFormat('yyyy-MM-dd').format(range.start);
+    final end = DateFormat('yyyy-MM-dd').format(range.end);
+    const pageSize = 500;
+    final result = <Map<String, dynamic>>[];
+    var offset = 0;
+    while (true) {
+      final rows = await _client
+          .from('transactions')
+          .select('id, transaction_type, amount_minor, currency_code, '
+              'category_name, description, transaction_date, account_id, '
+              'transfer_account_id, reversal_of_id')
+          .eq('household_id', widget.householdId)
+          .gte('transaction_date', start)
+          .lte('transaction_date', end)
+          .order('transaction_date', ascending: true)
+          .order('id', ascending: true)
+          .range(offset, offset + pageSize - 1);
+      final page = List<Map<String, dynamic>>.from(rows);
+      result.addAll(page);
+      if (page.length < pageSize) break;
+      offset += pageSize;
+    }
+    return result;
+  }
+
+  Future<String?> _saveCsv() async {
+    final rows = await _allEntriesInPeriod();
+    final range = _effectiveRange;
+    final table = <List<Object?>>[
+      ['Date', 'Type', 'Status', 'Category', 'Description', 'From account',
+        'To account', 'Amount', 'Currency'],
+      for (final row in rows)
+        [
+          row['transaction_date'],
+          row['transaction_type'],
+          row['reversal_of_id'] != null
+              ? 'Reversal'
+              : _reversedIds.contains(row['id']?.toString())
+                  ? 'Reversed'
+                  : 'Active',
+          row['category_name'],
+          row['description'],
+          _accountName(row['account_id']?.toString()),
+          _accountName(row['transfer_account_id']?.toString()),
+          (((row['amount_minor'] as num?)?.toInt() ?? 0) / 100)
+              .toStringAsFixed(2),
+          row['currency_code'],
+        ],
+    ];
+    final ok = await saveExport(
+      name: exportFileName('Cash flow', range.start, range.end),
+      bytes: csvBytes(table),
+      extension: 'csv',
+      mime: 'text/csv',
+    );
+    return ok ? 'Saved ${rows.length} entries.' : null;
+  }
+
+  Future<String?> _savePdf() async {
+    final range = _effectiveRange;
+    final step = flowStepFor(range.start, range.end);
+    final buckets = _buckets.where((b) => !b.future).toList();
+    final bytes = await cashFlowPdf(
+      workspace: widget.householdName,
+      periodLabel: '${DateFormat('d MMM yyyy').format(range.start)} - '
+          '${DateFormat('d MMM yyyy').format(range.end)}',
+      incomeMinor: _incomeTotal,
+      expensesMinor: _expenseTotal,
+      bars: [
+        for (final b in buckets)
+          PdfBar(_bucketLabel(b, step), b.income, b.expenses),
+      ],
+      expenseCategories: [
+        for (final c in _categoryTotals('expense')) (c.category, c.amount),
+      ],
+      incomeCategories: [
+        for (final c in _categoryTotals('income')) (c.category, c.amount),
+      ],
+      entryCount: _currencyTransactions.length,
+    );
+    final ok = await saveExport(
+      name: exportFileName('Cash flow', range.start, range.end),
+      bytes: bytes,
+      extension: 'pdf',
+      mime: 'application/pdf',
+    );
+    return ok ? 'Report saved.' : null;
+  }
+
+  Widget _sectionCard({
+    required String title,
+    required IconData icon,
+    required Widget child,
+  }) {
     return SoftCard(
       padding: const EdgeInsets.all(20),
       child: Column(
@@ -310,14 +523,14 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
         children: [
           Row(
             children: [
-              if (icon != null) ...[
-                Icon(icon, color: AppColors.violet, size: 20),
-                const SizedBox(width: 8),
-              ],
+              Icon(icon, color: AppColors.violet, size: 20),
+              const SizedBox(width: 8),
               Expanded(
                 child: Text(title,
                     style: const TextStyle(
-                        fontSize: 17, fontWeight: FontWeight.w700)),
+                      fontSize: 17,
+                      fontWeight: FontWeight.w700,
+                    )),
               ),
             ],
           ),
@@ -328,39 +541,142 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
     );
   }
 
-  Widget _monthlyChart() {
-    final buckets = _chartBuckets;
-    final useDaily = _usesDailyBuckets;
+  Widget _categorySection(String type) {
+    final items = _categoryTotals(type);
+    final total = type == 'income' ? _incomeTotal : _expenseTotal;
+    final color = type == 'income' ? _incomeColor : _expenseColor;
+    final label = type == 'income' ? 'Where it came from' : 'Where it went';
 
-    final maxValue = buckets.fold<int>(
-      0,
-      (largest, item) =>
-          math.max(largest, math.max(item.income, item.expenses)),
-    );
-
-    final chartTitle =
-        useDaily ? 'Daily income vs expenses' : 'Monthly income vs expenses';
-
-    if (buckets.isEmpty ||
-        buckets.every(
-          (item) => item.income == 0 && item.expenses == 0,
-        )) {
+    if (items.isEmpty) {
       return _sectionCard(
-        title: chartTitle,
-        icon: Icons.bar_chart_rounded,
-        child: const Padding(
-          padding: EdgeInsets.symmetric(vertical: 28),
+        title: label,
+        icon: Icons.pie_chart_outline_rounded,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 18),
           child: Center(
-            child: Text('No income or expense activity in this period.'),
+            child: Text(
+                'No ${type == 'income' ? 'income' : 'expense'} records in this period.'),
           ),
         ),
       );
     }
 
-    final minChartWidth = buckets.length * (useDaily ? 38.0 : 82.0);
+    return _sectionCard(
+      title: label,
+      icon: Icons.pie_chart_outline_rounded,
+      child: Column(
+        children: [
+          ...(_showAllCategories.contains(type) ? items : items.take(6))
+              .map((item) {
+          final percentage = total == 0 ? 0.0 : item.amount / total * 100;
+          final progress = (percentage / 100).clamp(0.0, 1.0);
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 14),
+            child: Column(
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(item.category,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontWeight: FontWeight.w600)),
+                    ),
+                    const SizedBox(width: 12),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        Text(_money(item.amount),
+                            style:
+                                const TextStyle(fontWeight: FontWeight.w700)),
+                        Text('${percentage.toStringAsFixed(1)}%',
+                            style: TextStyle(
+                                color: AppColors.inkSoft, fontSize: 11)),
+                      ],
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 7),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(20),
+                  child: LinearProgressIndicator(
+                    value: progress,
+                    minHeight: 9,
+                    color: color,
+                    backgroundColor: AppColors.outline,
+                  ),
+                ),
+              ],
+            ),
+          );
+        }),
+          if (items.length > 6)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton(
+                onPressed: () => setState(() {
+                  if (!_showAllCategories.remove(type)) {
+                    _showAllCategories.add(type);
+                  }
+                }),
+                child: Text(_showAllCategories.contains(type)
+                    ? 'Show fewer'
+                    : 'All ${items.length} categories'),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  List<FlowBucket> get _buckets {
+    final range = _effectiveRange;
+    return flowBuckets(
+      start: range.start,
+      end: range.end,
+      today: DateTime.now(),
+      rows: [
+        for (final row in _currencyTransactions)
+          if (DateTime.tryParse(row['transaction_date']?.toString() ?? '')
+              case final date?)
+            (date, row['transaction_type'] == 'income', _convertedAmountOf(row)),
+      ],
+    );
+  }
+
+  String _bucketLabel(FlowBucket bucket, FlowStep step) => switch (step) {
+        FlowStep.day => '${bucket.start.day}',
+        FlowStep.week => DateFormat('d MMM').format(bucket.start),
+        FlowStep.month => DateFormat('MMM').format(bucket.start),
+      };
+
+  String _bucketTitle(FlowBucket bucket, FlowStep step) => switch (step) {
+        FlowStep.day => DateFormat('EEE, d MMM').format(bucket.start),
+        FlowStep.week => '${DateFormat('d MMM').format(bucket.start)} – '
+            '${DateFormat('d MMM').format(bucket.end)}',
+        FlowStep.month => DateFormat('MMMM yyyy').format(bucket.start),
+      };
+
+  Widget _monthlySection() {
+    final range = _effectiveRange;
+    final step = flowStepFor(range.start, range.end);
+    final buckets = _buckets;
+    final maxValue = buckets.fold<int>(
+      0,
+      (largest, item) =>
+          math.max(largest, math.max(item.income, item.expenses)),
+    );
+    final busiest = busiestBucket(buckets);
+    final title = switch (step) {
+      FlowStep.day => 'Day by day',
+      FlowStep.week => 'Week by week',
+      FlowStep.month => 'Month by month',
+    };
+    // Every bucket fits on a phone up to a year; longer custom periods scroll.
+    final slot = step == FlowStep.month && buckets.length > 12 ? 44.0 : 0.0;
 
     return _sectionCard(
-      title: chartTitle,
+      title: title,
       icon: Icons.bar_chart_rounded,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -369,118 +685,125 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
             spacing: 18,
             children: [
               _legendDot('Income', _incomeColor),
-              _legendDot('Expenses', _expenseColor),
+              _legendDot('Spent', _expenseColor),
             ],
           ),
-          const SizedBox(height: 12),
-          Text(
-            useDaily
-                ? 'Daily totals · Hover or tap a bar for details'
-                : 'Monthly totals · Hover or tap a bar for details',
-            style: TextStyle(
-              color: AppColors.inkSoft,
-              fontSize: 11,
-            ),
-          ),
-          const SizedBox(height: 12),
-          LayoutBuilder(builder: (context, constraints) {
-            final chartWidth = math.max(constraints.maxWidth, minChartWidth);
-            return SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Container(
-              width: chartWidth,
-              height: 200,
-              padding: const EdgeInsets.only(top: 6),
-              decoration: BoxDecoration(
-                color: AppColors.background.withValues(alpha: 0.6),
-                borderRadius: BorderRadius.circular(16),
-              ),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: buckets.map((item) {
-                  final incomeHeight =
-                      maxValue == 0 ? 0.0 : item.income / maxValue * 132;
-
-                  final expenseHeight =
-                      maxValue == 0 ? 0.0 : item.expenses / maxValue * 132;
-
-                  final label = useDaily
-                      ? DateFormat('d').format(item.startDate)
-                      : DateFormat('MMM yy').format(item.startDate);
-
-                  final fullDate = useDaily
-                      ? DateFormat('EEE, d MMM yyyy').format(item.startDate)
-                      : DateFormat('MMMM yyyy').format(item.startDate);
-
-                  return Expanded(
-                    child: Tooltip(
-                      message: '$fullDate\n'
-                          'Income: ${_money(item.income, _currency)}\n'
-                          'Expenses: ${_money(item.expenses, _currency)}',
-                      child: Padding(
-                        padding: EdgeInsets.symmetric(
-                          horizontal: useDaily ? 3 : 7,
-                        ),
-                        child: Column(
-                          children: [
-                            Expanded(
-                              child: Align(
-                                alignment: Alignment.bottomCenter,
-                                child: Row(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  crossAxisAlignment: CrossAxisAlignment.end,
-                                  children: [
-                                    _chartBar(
-                                      incomeHeight,
-                                      _incomeColor,
-                                      width: useDaily ? 8 : 17,
-                                    ),
-                                    SizedBox(width: useDaily ? 3 : 5),
-                                    _chartBar(
-                                      expenseHeight,
-                                      _expenseColor,
-                                      width: useDaily ? 8 : 17,
-                                    ),
-                                  ],
+          const SizedBox(height: 14),
+          if (buckets.every((item) => item.income == 0 && item.expenses == 0))
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 18),
+              child: Center(child: Text('Nothing came in or went out in this period.')),
+            )
+          else ...[
+            LayoutBuilder(builder: (context, constraints) {
+              final width = slot == 0
+                  ? constraints.maxWidth
+                  : math.max(constraints.maxWidth, buckets.length * slot);
+              final each = width / buckets.length;
+              final barWidth =
+                  math.max(1.5, math.min(16.0, (each - 3) / 2)).toDouble();
+              final labelEvery = step == FlowStep.day
+                  ? 7
+                  : (buckets.length > 8 ? 2 : 1);
+              final chart = SizedBox(
+                width: width,
+                height: 170,
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (var i = 0; i < buckets.length; i++)
+                      Expanded(
+                        child: Tooltip(
+                          message: '${_bucketTitle(buckets[i], step)}\n'
+                              'Income: ${_money(buckets[i].income)}\n'
+                              'Spent: ${_money(buckets[i].expenses)}',
+                          child: Column(
+                            children: [
+                              Expanded(
+                                child: Container(
+                                  alignment: Alignment.bottomCenter,
+                                  decoration: buckets[i].future
+                                      ? BoxDecoration(
+                                          color: AppColors.outline
+                                              .withValues(alpha: 0.35),
+                                          borderRadius:
+                                              BorderRadius.circular(3),
+                                        )
+                                      : null,
+                                  child: Row(
+                                    mainAxisAlignment:
+                                        MainAxisAlignment.center,
+                                    crossAxisAlignment: CrossAxisAlignment.end,
+                                    children: [
+                                      _chartBar(
+                                          maxValue == 0
+                                              ? 0
+                                              : buckets[i].income /
+                                                  maxValue *
+                                                  140,
+                                          _incomeColor,
+                                          barWidth),
+                                      const SizedBox(width: 1),
+                                      _chartBar(
+                                          maxValue == 0
+                                              ? 0
+                                              : buckets[i].expenses /
+                                                  maxValue *
+                                                  140,
+                                          _expenseColor,
+                                          barWidth),
+                                    ],
+                                  ),
                                 ),
                               ),
-                            ),
-                            const SizedBox(height: 9),
-                            Text(
-                              label,
-                              style: TextStyle(
-                                color: AppColors.inkSoft,
-                                fontSize: useDaily ? 10 : 11,
+                              const SizedBox(height: 6),
+                              SizedBox(
+                                height: 14,
+                                child: i % labelEvery == 0 ||
+                                        i == buckets.length - 1
+                                    ? OverflowBox(
+                                        maxWidth: 60,
+                                        child: Text(
+                                            _bucketLabel(buckets[i], step),
+                                            style: TextStyle(
+                                                color: AppColors.inkSoft,
+                                                fontSize: 10.5)),
+                                      )
+                                    : null,
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
                       ),
-                    ),
-                  );
-                }).toList(),
+                  ],
+                ),
+              );
+              return slot == 0
+                  ? chart
+                  : SingleChildScrollView(
+                      scrollDirection: Axis.horizontal, child: chart);
+            }),
+            if (busiest != null) ...[
+              const SizedBox(height: 10),
+              Text(
+                'Most spent: ${_bucketTitle(busiest, step)}, '
+                '${_money(busiest.expenses)}. Tap and hold a bar for its figures.',
+                style: TextStyle(color: AppColors.inkSoft, fontSize: 12.5),
               ),
-            ),
-          );
-          }),
+            ],
+          ],
         ],
       ),
     );
   }
 
-  Widget _chartBar(
-    double height,
-    Color color, {
-    double width = 17,
-  }) {
+  Widget _chartBar(double height, Color color, [double width = 17]) {
     return Container(
       width: width,
-      height: height == 0 ? 2.0 : math.max(4.0, height),
+      height: height == 0 ? 0.0 : math.max(3.0, height),
       decoration: BoxDecoration(
         color: color,
-        borderRadius: const BorderRadius.vertical(
-          top: Radius.circular(5),
-        ),
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(3)),
       ),
     );
   }
@@ -501,114 +824,79 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
     );
   }
 
-  Widget _categoryBreakdown() {
-    final categories = _categoryTotals;
+  Widget _recentRows() {
+    final rows =
+        _eligibleTransactions.reversed.take(10).toList().reversed.toList();
 
-    if (categories.isEmpty) {
-      return _sectionCard(
-        title: 'Expenses by category',
-        icon: Icons.pie_chart_outline_rounded,
-        child: const Padding(
-          padding: EdgeInsets.symmetric(vertical: 22),
-          child: Center(
-            child: Text('No expense categories in this period.'),
-          ),
-        ),
-      );
-    }
-
-    final totalExpenses = _expenseTotal;
-
-    return _sectionCard(
-      title: 'Expenses by category',
-      icon: Icons.pie_chart_outline_rounded,
-      child: Column(
-        children: categories.map((item) {
-          final percentage =
-              totalExpenses == 0 ? 0.0 : (item.amount / totalExpenses) * 100;
-
-          final progress = (percentage / 100).clamp(0.0, 1.0);
-
-          return Padding(
-            padding: const EdgeInsets.only(bottom: 14),
-            child: Column(
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        item.category,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        Text(
-                          _money(item.amount, _currency),
-                          style: const TextStyle(
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        Text(
-                          '${percentage.toStringAsFixed(1)}% of total',
-                          style: TextStyle(
-                            color: AppColors.inkSoft,
-                            fontSize: 11,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 7),
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(20),
-                  child: LinearProgressIndicator(
-                    value: progress,
-                    minHeight: 9,
-                    color: _expenseColor,
-                    backgroundColor: AppColors.outline,
-                  ),
-                ),
-              ],
-            ),
-          );
-        }).toList(),
-      ),
-    );
-  }
-
-  Widget _recentActivity() {
-    final rows = _currencyTransactions.take(10).toList();
     return _sectionCard(
       title: 'Included transactions',
       icon: Icons.receipt_long_outlined,
       child: rows.isEmpty
           ? const Padding(
-              padding: EdgeInsets.symmetric(vertical: 20),
+              padding: EdgeInsets.symmetric(vertical: 18),
               child: Center(
-                  child: Text('No eligible transactions in this period.')),
+                child: Text('No eligible transactions in this period.'),
+              ),
             )
           : Column(
               children: rows.map((row) {
                 final isIncome = row['transaction_type'] == 'income';
                 final color = isIncome ? _incomeColor : _expenseColor;
+
                 final amount = (row['amount_minor'] as num?)?.toInt() ?? 0;
+
+                final originalCurrency =
+                    (row['currency_code']?.toString() ?? _currency)
+                        .toUpperCase();
+
+                final id = row['id']?.toString();
+                final conversion = id == null ? null : _conversionsById[id];
+
                 final date = DateTime.tryParse(
-                    row['transaction_date']?.toString() ?? '');
-                final category = row['category_name']?.toString();
+                  row['transaction_date']?.toString() ?? '',
+                );
+
                 final description = row['description']?.toString().trim();
-                final title = (description == null || description.isEmpty)
-                    ? ((category == null || category.isEmpty)
-                        ? 'Transaction'
-                        : category)
+                final rawCategory = row['category_name']?.toString().trim();
+
+                final category = rawCategory == null || rawCategory.isEmpty
+                    ? 'Uncategorised'
+                    : rawCategory;
+
+                final title = description == null || description.isEmpty
+                    ? category
                     : description;
+
+                final subtitleLines = <String>[
+                  '$category · ${date == null ? '' : DateFormat('d MMM yyyy').format(date)}',
+                  'Original: ${_money(amount, currency: originalCurrency)}',
+                ];
+
+                if (conversion == null) {
+                  subtitleLines.add(
+                    'Not converted — exchange rate unavailable or too old',
+                  );
+                } else if (originalCurrency != _currency &&
+                    conversion.rate > 0) {
+                  final parsedRateDate = DateTime.tryParse(conversion.rateDate);
+                  final rateDate = parsedRateDate == null
+                      ? conversion.rateDate
+                      : DateFormat('d MMM yyyy').format(parsedRateDate);
+
+                  final baseAmount = 1 / conversion.rate;
+
+                  subtitleLines.add(
+                    'Rate: 1 $originalCurrency = '
+                    '${baseAmount.toStringAsFixed(4)} $_currency '
+                    '($rateDate)',
+                  );
+                }
+
+                final displayAmount = conversion == null
+                    ? _money(amount, currency: originalCurrency)
+                    : _money(conversion.convertedAmountMinor);
+
+                final errorColor = Theme.of(context).colorScheme.error;
                 return Container(
                   padding: const EdgeInsets.symmetric(vertical: 12),
                   decoration: const BoxDecoration(
@@ -616,6 +904,7 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
                         Border(bottom: BorderSide(color: AppColors.outline)),
                   ),
                   child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Container(
                         width: 42,
@@ -641,23 +930,30 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
                                     fontWeight: FontWeight.w600,
                                     fontSize: 15)),
                             const SizedBox(height: 3),
-                            Text(
-                              '${category ?? 'Uncategorised'} · ${_accountName(row['account_id'])} · ${date == null ? '' : DateFormat('d MMM yyyy').format(date)}',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                  color: AppColors.inkSoft, fontSize: 12),
-                            ),
+                            for (final line in subtitleLines)
+                              Padding(
+                                padding: const EdgeInsets.only(bottom: 1),
+                                child: Text(
+                                  line,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: line.startsWith('Not converted')
+                                        ? errorColor
+                                        : AppColors.inkSoft,
+                                  ),
+                                ),
+                              ),
                           ],
                         ),
                       ),
                       const SizedBox(width: 12),
                       Text(
-                        '${isIncome ? '+' : '−'}${_money(amount, _currency)}',
+                        '${isIncome ? '+' : '−'}$displayAmount',
                         style: TextStyle(
-                            color: color,
-                            fontWeight: FontWeight.w700,
-                            fontSize: 15),
+                          color: conversion == null ? errorColor : color,
+                          fontWeight: FontWeight.w700,
+                          fontSize: 15,
+                        ),
                       ),
                     ],
                   ),
@@ -670,69 +966,102 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
   @override
   Widget build(BuildContext context) {
     final range = _effectiveRange;
-    final dateLabel =
-        '${DateFormat('d MMM yyyy').format(range.start)} – ${DateFormat('d MMM yyyy').format(range.end)}';
+    final rangeLabel = '${DateFormat('d MMM yyyy').format(range.start)} – '
+        '${DateFormat('d MMM yyyy').format(range.end)}';
 
     return RefreshIndicator(
-      onRefresh: _loadCashFlow,
+      onRefresh: _loadReport,
       child: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 1250),
           child: ListView(
-            key: const PageStorageKey<String>('cash-flow-page-list'),
+            key: const PageStorageKey<String>('reports-page-list'),
             padding: const EdgeInsets.fromLTRB(20, 28, 20, 40),
             children: [
-              ScreenTitle(title: 'Cash Flow', subtitle: 'Understand money coming in and going out of ${widget.householdName}.'),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Expanded(
+                    child: ScreenTitle(
+                        title: 'Cash flow',
+                        subtitle: 'Money in and out, and where it went.'),
+                  ),
+                  const SizedBox(width: 8),
+                  OutlinedButton.icon(
+                    onPressed: _loading || _error != null || _exporting
+                        ? null
+                        : _showDownload,
+                    icon: _exporting
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2))
+                        : const Icon(Icons.download_rounded, size: 18),
+                    label: const Text('Download'),
+                  ),
+                ],
+              ),
               const SizedBox(height: 18),
-              // The period as one compact chip, with the dates it covers.
-              Align(
-                alignment: Alignment.centerLeft,
-                child: PopupMenuButton<String>(
-                  tooltip: 'Period',
-                  enabled: !_loading,
-                  initialValue: _period,
-                  onSelected: _changePeriod,
-                  itemBuilder: (_) => [
-                    for (final value in _periodOptions)
-                      PopupMenuItem(value: value, child: Text(value)),
-                  ],
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 12, vertical: 8),
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: AppColors.outline),
+              // The common periods are one tap; the rest are in a menu.
+              Row(
+                children: [
+                  for (final (value, label) in const [
+                    ('This month', 'This month'),
+                    ('Last month', 'Last month'),
+                    ('Last 3 months', '3 months'),
+                    ('This year', 'This year'),
+                  ]) ...[
+                    if (value != 'This month') const SizedBox(width: 6),
+                    Expanded(
+                      child: _PeriodChip(
+                        label: label,
+                        selected: _period == value,
+                        onTap: _loading ? null : () => _changePeriod(value),
+                      ),
                     ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(Icons.date_range_outlined,
-                            size: 18, color: AppColors.violet),
-                        const SizedBox(width: 8),
-                        Flexible(
-                          child: Text.rich(
-                            TextSpan(children: [
-                              TextSpan(
-                                text: _period,
-                                style: const TextStyle(
-                                    fontWeight: FontWeight.w700),
-                              ),
-                              TextSpan(
-                                text: '  ·  $dateLabel',
-                                style: TextStyle(
-                                    color: AppColors.inkSoft, fontSize: 12),
-                              ),
-                            ]),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                        const Icon(Icons.arrow_drop_down, size: 20),
-                      ],
+                  ],
+                ],
+              ),
+              const SizedBox(height: 6),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      _period == 'Last 12 months' || _period == 'Custom range'
+                          ? '$_period · $rangeLabel'
+                          : rangeLabel,
+                      style: TextStyle(color: AppColors.inkSoft, fontSize: 13),
                     ),
                   ),
-                ),
+                  PopupMenuButton<String>(
+                    tooltip: 'Other periods',
+                    enabled: !_loading,
+                    onSelected: _changePeriod,
+                    itemBuilder: (_) => const [
+                      PopupMenuItem(
+                          value: 'Last 12 months',
+                          child: Text('Last 12 months')),
+                      PopupMenuItem(
+                          value: 'Custom range',
+                          child: Text('Custom dates…')),
+                    ],
+                    child: const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 8),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.calendar_month_outlined,
+                              size: 16, color: AppColors.violet),
+                          SizedBox(width: 4),
+                          Text('Other dates',
+                              style: TextStyle(
+                                  color: AppColors.violet,
+                                  fontWeight: FontWeight.w600)),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
               ),
               const SizedBox(height: 18),
               if (_loading)
@@ -746,12 +1075,12 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
                       children: [
                         const Icon(Icons.cloud_off_outlined, size: 36),
                         const SizedBox(height: 8),
-                        const Text('Could not load cash-flow data'),
+                        const Text('Could not load report data'),
                         const SizedBox(height: 6),
                         SelectableText(_error!, textAlign: TextAlign.center),
                         const SizedBox(height: 12),
                         FilledButton.icon(
-                          onPressed: _loadCashFlow,
+                          onPressed: _loadReport,
                           icon: const Icon(Icons.refresh),
                           label: const Text('Try again'),
                         ),
@@ -763,36 +1092,74 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
                 StatTiles([
                     StatTile(
                       label: 'Income',
-                      value: _money(_incomeTotal, _currency),
+                      value: _money(_incomeTotal),
                       icon: Icons.trending_up,
                       color: _incomeColor,
                     ),
                     StatTile(
-                      label: 'Expenses',
-                      value: _money(_expenseTotal, _currency),
+                      label: 'Spent',
+                      value: _money(_expenseTotal),
                       icon: Icons.trending_down,
                       color: _expenseColor,
                     ),
                     StatTile(
-                      label: 'Net',
-                      value:
-                          '${_netCashFlow < 0 ? '−' : '+'}${_money(_netCashFlow.abs(), _currency)}',
-                      icon: _netCashFlow >= 0
-                          ? Icons.account_balance_wallet_outlined
-                          : Icons.warning_amber_rounded,
-                      color: _netCashFlow >= 0 ? _incomeColor : _expenseColor,
-                      note: _netCashFlow < 0 ? 'Net outflow' : 'Net inflow',
+                      label: _net < 0 ? 'Short by' : 'Saved',
+                      value: _money(_net.abs()),
+                      icon: Icons.account_balance_wallet_outlined,
+                      color: _net < 0 ? _expenseColor : _incomeColor,
                     ),
                 ]),
-                const SizedBox(height: 18),
-                _monthlyChart(),
                 const SizedBox(height: 16),
-                _categoryBreakdown(),
+                if (_missingConversionCount > 0) ...[
+                  Container(
+                    decoration: BoxDecoration(
+                      color: Theme.of(context)
+                          .colorScheme
+                          .error
+                          .withValues(alpha: 0.08),
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: ListTile(
+                      leading: Icon(
+                        Icons.warning_amber_rounded,
+                        color: Theme.of(context).colorScheme.error,
+                      ),
+                      title: Text(
+                        '$_missingConversionCount transactions could not be converted',
+                      ),
+                      subtitle: const Text(
+                        'These transactions are excluded from converted income and '
+                        'expense totals because a valid exchange rate is unavailable '
+                        'or too old. Their original amounts remain visible below.',
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                ],
+                _monthlySection(),
                 const SizedBox(height: 16),
-                _recentActivity(),
+                LayoutBuilder(builder: (context, c) {
+                  if (c.maxWidth < 900) {
+                    return Column(children: [
+                      _categorySection('expense'),
+                      const SizedBox(height: 16),
+                      _categorySection('income'),
+                    ]);
+                  }
+                  return Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(child: _categorySection('expense')),
+                      const SizedBox(width: 16),
+                      Expanded(child: _categorySection('income')),
+                    ],
+                  );
+                }),
+                const SizedBox(height: 16),
+                _recentRows(),
                 const SizedBox(height: 12),
                 Text(
-                  'Reporting note: transfers are excluded. Reversal entries and the original transactions they reverse are both excluded from income and expense totals. Account balances are not changed by this report.',
+                  'Reporting note: Transfers are excluded. Reversal entries and the original transactions they reverse are excluded. Eligible income and expense transactions are converted into the household base currency using the latest available exchange rate on or before the transaction date. Transactions without a sufficiently recent rate are excluded from converted totals, but their original amounts remain visible. Data is limited to transactions visible under your household role.',
                   style: TextStyle(color: AppColors.inkSoft, fontSize: 11),
                 ),
               ],
@@ -804,17 +1171,57 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
   }
 }
 
-class _FlowBucket {
-  _FlowBucket({required this.startDate});
-
-  final DateTime startDate;
-  int income = 0;
-  int expenses = 0;
-}
-
-class _CategoryTotal {
-  const _CategoryTotal({required this.category, required this.amount});
-
+class _CategoryAmount {
+  const _CategoryAmount({required this.category, required this.amount});
   final String category;
   final int amount;
+}
+
+/// One of the period buttons at the top of Reports.
+class _PeriodChip extends StatelessWidget {
+  const _PeriodChip({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: selected ? AppColors.violet : Colors.white,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: selected
+            ? BorderSide.none
+            : const BorderSide(color: Color(0xFFD9D6F3)),
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: onTap,
+        child: SizedBox(
+          height: 40,
+          child: Center(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                child: Text(
+                  label,
+                  style: TextStyle(
+                    color: selected ? Colors.white : AppColors.ink,
+                    fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+                    fontSize: 13,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }

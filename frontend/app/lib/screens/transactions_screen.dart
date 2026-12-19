@@ -5,7 +5,7 @@ import '../models/money_format.dart';
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:file_saver/file_saver.dart';
+import '../services/report_export.dart';
 import 'package:intl/intl.dart';
 import '../theme/app_theme.dart';
 import '../widgets/phone_nav_bar.dart';
@@ -252,16 +252,38 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
   List<Map<String, dynamic>> get _exportedTransactions =>
       _matching(hideReversalEntries: false);
 
+  /// The first day the period filter shows, or null for no lower limit.
+  DateTime? _periodStart(DateTime now) => switch (_periodFilter) {
+        'last30' => DateTime(now.year, now.month, now.day)
+            .subtract(const Duration(days: 29)),
+        'last3months' => DateTime(now.year, now.month - 2, 1),
+        'thisyear' => DateTime(now.year, 1, 1),
+        'custom' => _dateRange?.start,
+        _ => null,
+      };
+
+  /// Loads older pages until everything the filters can show is here, so a
+  /// download holds every matching entry and not only what was scrolled to.
+  Future<void> _loadAllMatching() async {
+    final start = _periodStart(DateTime.now());
+    var guard = 0;
+    while (_hasMore && mounted && guard < 400) {
+      if (start != null && _transactions.isNotEmpty) {
+        final oldest = DateTime.tryParse(
+            _transactions.last['transaction_date']?.toString() ?? '');
+        if (oldest != null && oldest.isBefore(start)) break;
+      }
+      final before = _transactions.length;
+      await _loadTransactions();
+      if (_error != null || _transactions.length == before) break;
+      guard++;
+    }
+  }
+
   List<Map<String, dynamic>> _matching({required bool hideReversalEntries}) {
     final query = _search.trim().toLowerCase();
     final now = DateTime.now();
-    final periodStart = switch (_periodFilter) {
-      'last30' => DateTime(now.year, now.month, now.day)
-          .subtract(const Duration(days: 29)),
-      'last3months' => DateTime(now.year, now.month - 2, 1),
-      'thisyear' => DateTime(now.year, 1, 1),
-      _ => null,
-    };
+    final periodStart = _periodStart(now);
 
     return _transactions.where((row) {
       final type = row['transaction_type']?.toString() ?? '';
@@ -455,14 +477,15 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
   }
 
   Future<void> _exportCsv() async {
-    final rows = _exportedTransactions;
-    if (rows.isEmpty) {
-      _showMessage('There are no loaded transactions to export.');
-      return;
-    }
-
     setState(() => _exporting = true);
     try {
+      await _loadAllMatching();
+      if (!mounted) return;
+      final rows = _exportedTransactions;
+      if (rows.isEmpty) {
+        _showMessage('Nothing matches these filters.');
+        return;
+      }
       final csvRows = <List<String>>[
         [
           'Date',
@@ -498,18 +521,19 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
       final csv =
           csvRows.map((row) => row.map(_csvCell).join(',')).join('\r\n');
       final fileName =
-          'family_finance_transactions_${DateFormat('yyyyMMdd_HHmm').format(DateTime.now())}';
+          'Family Finance entries ${DateFormat('d MMM yyyy').format(DateTime.now())}';
 
-      await FileSaver.instance.saveFile(
+      // Saved where the person chooses; it used to go into the app's private
+      // folder on Android, where nobody could find it.
+      final saved = await saveExport(
         name: fileName,
         bytes: Uint8List.fromList(utf8.encode('\uFEFF$csv')),
-        fileExtension: 'csv',
-        mimeType: MimeType.custom,
-        customMimeType: 'text/csv',
+        extension: 'csv',
+        mime: 'text/csv',
       );
 
-      if (mounted) {
-        _showMessage('CSV export prepared (${rows.length} loaded rows).');
+      if (mounted && saved) {
+        _showMessage('Saved ${rows.length} entries.');
       }
     } catch (error) {
       if (mounted) _showMessage('Could not export CSV: $error');

@@ -37,7 +37,7 @@ extension FinanceSectionDetails on FinanceSection {
         FinanceSection.budget => 'Budget',
         FinanceSection.forecast => 'Safe to spend',
         FinanceSection.reminders => 'Reminders',
-        FinanceSection.cashFlow => 'Cash Flow',
+        FinanceSection.cashFlow => 'Cash flow',
         FinanceSection.balanceSheet => 'Balance Sheet',
         FinanceSection.netWorth => 'Net Worth',
         FinanceSection.reports => 'Reports',
@@ -70,7 +70,7 @@ extension FinanceSectionDetails on FinanceSection {
         FinanceSection.forecast =>
           'See what is safe to spend and how your balance will move.',
         FinanceSection.cashFlow =>
-          'Understand money coming in and going out over time.',
+          'Money in and out, and where it went.',
         FinanceSection.balanceSheet =>
           'Review assets, liabilities and household net worth.',
         FinanceSection.netWorth =>
@@ -163,7 +163,6 @@ class FinanceSidebar extends StatelessWidget {
     FinanceSection.cashFlow,
     FinanceSection.balanceSheet,
     FinanceSection.netWorth,
-    FinanceSection.reports,
     FinanceSection.yearlyTrends,
     FinanceSection.goals,
     FinanceSection.firePlanning,
