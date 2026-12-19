@@ -70,6 +70,8 @@ class RecurringTransaction {
     required this.nextDueDate,
     required this.autoPost,
     required this.isActive,
+    this.stepUpBps,
+    this.stepUpMinor,
   });
 
   factory RecurringTransaction.fromJson(Map<String, dynamic> json) {
@@ -93,6 +95,8 @@ class RecurringTransaction {
       nextDueDate: _parseDate(json['next_due_date']),
       autoPost: json['auto_post'] != false,
       isActive: json['is_active'] != false,
+      stepUpBps: (json['step_up_bps'] as num?)?.toInt(),
+      stepUpMinor: (json['step_up_minor'] as num?)?.toInt(),
     );
   }
 
@@ -112,6 +116,11 @@ class RecurringTransaction {
   final DateTime nextDueDate;
   final bool autoPost;
   final bool isActive;
+
+  /// A SIP's yearly step-up: a percentage in basis points (1000 = 10%) or a
+  /// fixed amount. Null when it does not step up.
+  final int? stepUpBps;
+  final int? stepUpMinor;
 
   bool get isTransfer => type == 'transfer';
 

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import '../models/money_format.dart';
 import 'package:intl/intl.dart';
 import '../theme/app_theme.dart';
@@ -8,7 +10,9 @@ import '../models/credit_card_statement.dart'
     show minorToInputText, parseMinorUnits;
 import '../models/investment.dart';
 import '../models/investment_auto.dart';
+import '../models/recurring_transaction.dart';
 import '../services/investment_service.dart';
+import '../services/recurring_transaction_service.dart';
 import '../services/mutual_fund_service.dart';
 import '../widgets/skeleton.dart';
 
@@ -275,7 +279,128 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
     }
   }
 
+  /// Monthly transfers into investments: the SIPs.
+  List<RecurringTransaction> _sips = const [];
+
+  List<RecurringTransaction> _sipsOf(String accountId) => [
+        for (final r in _sips)
+          if (r.transferAccountId == accountId) r,
+      ];
+
+  Future<void> _loadSips() async {
+    try {
+      final all = await RecurringTransactionService().load(widget.householdId);
+      final ids = {for (final a in _investmentAccounts) a['id'].toString()};
+      if (!mounted) return;
+      setState(() => _sips = [
+            for (final r in all)
+              if (r.type == 'transfer' &&
+                  r.frequency == 'monthly' &&
+                  ids.contains(r.transferAccountId) &&
+                  (r.isActive || r.endDate == null))
+                r,
+          ]);
+    } catch (_) {
+      // SIPs are shown when they load; the rest works without them.
+    }
+  }
+
+  String _accountName(String id) =>
+      widget.accounts
+          .where((a) => a['id']?.toString() == id)
+          .firstOrNull?['name']
+          ?.toString() ??
+      'Account';
+
+  Future<void> _addSip(_Holding holding) async {
+    final input = await showDialog<_SipInput>(
+      context: context,
+      builder: (_) => _AddSipDialog(
+        fundName: holding.name,
+        currency: holding.currency,
+        accounts: [
+          for (final a in widget.accounts)
+            if (const {'bank', 'cash', 'wallet'}
+                .contains(a['account_type']?.toString()))
+              a,
+        ],
+      ),
+    );
+    if (input == null) return;
+    var stepUpSaved = true;
+    await _run(() async {
+      stepUpSaved = await RecurringTransactionService().createSip(
+        householdId: widget.householdId,
+        fromAccountId: input.fromAccountId,
+        fundAccountId: holding.id,
+        amountMinor: input.amountMinor,
+        currencyCode: holding.currency,
+        startDate: input.startDate,
+        fundName: holding.name,
+        stepUpBps: input.stepUpBps,
+        stepUpMinor: input.stepUpMinor,
+      );
+    });
+    await _loadSips();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(stepUpSaved
+            ? 'SIP started. It posts on its day each month.'
+            : 'SIP started, without the step-up: run the latest database '
+                'update to turn step-ups on.')));
+  }
+
+  Future<void> _sipAction(_DetailAction action, String id) async {
+    final service = RecurringTransactionService();
+    switch (action) {
+      case _DetailAction.pauseSip:
+        await _run(() => service.setActive(id, false), success: 'SIP paused.');
+      case _DetailAction.resumeSip:
+        await _run(() => service.setActive(id, true), success: 'SIP resumed.');
+      case _DetailAction.stopSip:
+        await _run(() => service.delete(id), success: 'SIP stopped.');
+      case _DetailAction.changeSip:
+        final sip = _sips.where((r) => r.id == id).firstOrNull;
+        if (sip == null) return;
+        final controller =
+            TextEditingController(text: minorToInputText(sip.amountMinor));
+        final amount = await showDialog<int>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text('Change SIP amount'),
+            content: TextField(
+              controller: controller,
+              autofocus: true,
+              keyboardType:
+                  const TextInputType.numberWithOptions(decimal: true),
+              decoration: const InputDecoration(labelText: 'Every month'),
+            ),
+            actions: [
+              TextButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: const Text('Cancel')),
+              FilledButton(
+                onPressed: () {
+                  final v = parseMinorUnits(controller.text.trim());
+                  if (v != null && v > 0) Navigator.pop(context, v);
+                },
+                child: const Text('Save'),
+              ),
+            ],
+          ),
+        );
+        controller.dispose();
+        if (amount == null) return;
+        await _run(() => service.setAmount(id, amount),
+            success: 'SIP amount changed.');
+      default:
+        return;
+    }
+    await _loadSips();
+  }
+
   Future<void> _load() async {
+    unawaited(_loadSips());
     setState(() {
       _loading = _details.isEmpty && _valuations.isEmpty;
       _error = null;
@@ -495,10 +620,22 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
   Future<void> _openDetails(_Holding holding) async {
     final outcome = await showDialog<_DetailsOutcome>(
       context: context,
-      builder: (_) => _DetailsDialog(holding: holding, canEdit: _canEdit),
+      builder: (_) => _DetailsDialog(
+        holding: holding,
+        canEdit: _canEdit,
+        sips: _sipsOf(holding.id),
+        accountName: _accountName,
+      ),
     );
     if (outcome == null || !mounted) return;
     switch (outcome.action) {
+      case _DetailAction.addSip:
+        await _addSip(holding);
+      case _DetailAction.pauseSip:
+      case _DetailAction.resumeSip:
+      case _DetailAction.stopSip:
+      case _DetailAction.changeSip:
+        await _sipAction(outcome.action, outcome.sipId ?? '');
       case _DetailAction.update:
         await _updateValue(holding);
       case _DetailAction.invest:
@@ -848,6 +985,8 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
       if (gain != null) _signedMoney(gain, h.currency),
       if (stats.returnFraction != null) percentLabel(stats.returnFraction!),
       if (stats.xirr != null) '${percentLabel(stats.xirr!)} a year',
+      if (_sipsOf(h.id).any((r) => r.isActive))
+        'SIP ${_money(_sipsOf(h.id).where((r) => r.isActive).fold<int>(0, (t, r) => t + r.amountMinor), h.currency)} a month',
     ];
 
     Widget pill(String label, VoidCallback onTap) => OutlinedButton(
@@ -1700,6 +1839,11 @@ class _EditDialogState extends State<_EditDialog> {
 // ===========================================================================
 
 enum _DetailAction {
+  addSip,
+  pauseSip,
+  resumeSip,
+  stopSip,
+  changeSip,
   update,
   invest,
   withdraw,
@@ -1710,17 +1854,146 @@ enum _DetailAction {
 }
 
 class _DetailsOutcome {
-  const _DetailsOutcome(this.action, [this.date]);
+  const _DetailsOutcome(this.action, [this.date, this.sipId]);
 
   final _DetailAction action;
   final DateTime? date;
+  final String? sipId;
 }
 
 class _DetailsDialog extends StatelessWidget {
-  const _DetailsDialog({required this.holding, required this.canEdit});
+  const _DetailsDialog({
+    required this.holding,
+    required this.canEdit,
+    required this.sips,
+    required this.accountName,
+  });
 
   final _Holding holding;
   final bool canEdit;
+  final List<RecurringTransaction> sips;
+  final String Function(String id) accountName;
+
+  String _ordinal(int day) {
+    if (day >= 11 && day <= 13) return '${day}th';
+    return switch (day % 10) {
+      1 => '${day}st',
+      2 => '${day}nd',
+      3 => '${day}rd',
+      _ => '${day}th',
+    };
+  }
+
+  Widget _sipsCard(BuildContext context) {
+    final currency = holding.currency;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        border: Border.all(color: AppColors.outline),
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Expanded(
+                child: Text('SIPs',
+                    style:
+                        TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+              ),
+              if (canEdit && !holding.isClosed)
+                TextButton(
+                  onPressed: () => Navigator.of(context)
+                      .pop(const _DetailsOutcome(_DetailAction.addSip)),
+                  child: const Text('+ Add SIP'),
+                ),
+            ],
+          ),
+          if (sips.isEmpty)
+            const Text(
+                'No SIP yet. Add one to invest a fixed amount every month.',
+                style: TextStyle(color: AppColors.inkSoft, fontSize: 12.5)),
+          for (final sip in sips)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                            '${_money(sip.amountMinor, currency)} every month '
+                            'on the ${_ordinal(sip.nextDueDate.day)}',
+                            style:
+                                const TextStyle(fontWeight: FontWeight.w700)),
+                      ),
+                      Text(sip.isActive ? 'Active' : 'Paused',
+                          style: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 12,
+                              color: sip.isActive
+                                  ? AppColors.positive
+                                  : const Color(0xFFB45309))),
+                    ],
+                  ),
+                  Text(
+                    [
+                      'From ${accountName(sip.accountId)}',
+                      'next ${DateFormat('d MMM').format(sip.nextDueDate)}',
+                      if (sip.stepUpBps != null)
+                        '+${(sip.stepUpBps! / 100).toStringAsFixed(sip.stepUpBps! % 100 == 0 ? 0 : 1)}% a year',
+                      if (sip.stepUpMinor != null)
+                        '+${_money(sip.stepUpMinor!, currency)} a year',
+                    ].join(' · '),
+                    style: const TextStyle(
+                        color: AppColors.inkSoft, fontSize: 12.5),
+                  ),
+                  if (canEdit)
+                    Wrap(
+                      spacing: 4,
+                      children: [
+                        TextButton(
+                          onPressed: () => Navigator.of(context).pop(
+                              _DetailsOutcome(
+                                  sip.isActive
+                                      ? _DetailAction.pauseSip
+                                      : _DetailAction.resumeSip,
+                                  null,
+                                  sip.id)),
+                          child: Text(sip.isActive ? 'Pause' : 'Resume'),
+                        ),
+                        TextButton(
+                          onPressed: () => Navigator.of(context).pop(
+                              _DetailsOutcome(
+                                  _DetailAction.changeSip, null, sip.id)),
+                          child: const Text('Change'),
+                        ),
+                        TextButton(
+                          onPressed: () => Navigator.of(context).pop(
+                              _DetailsOutcome(
+                                  _DetailAction.stopSip, null, sip.id)),
+                          style: TextButton.styleFrom(
+                              foregroundColor: AppColors.negative),
+                          child: const Text('Stop'),
+                        ),
+                      ],
+                    ),
+                ],
+              ),
+            ),
+          const SizedBox(height: 4),
+          const Text(
+            'Posted on the day from the bank. If the bank is short that '
+            'month, it is skipped and you are told.',
+            style: TextStyle(color: AppColors.inkSoft, fontSize: 11.5),
+          ),
+        ],
+      ),
+    );
+  }
 
   Widget _fact(String label, String value, {Color? color}) {
     return Expanded(
@@ -1940,9 +2213,7 @@ class _DetailsDialog extends StatelessWidget {
                   ),
                 ),
               const SizedBox(height: 16),
-              _note('To invest every month (a SIP), add a monthly transfer '
-                  'from your bank to "${h.name}" under Recurring. It is '
-                  'counted automatically.'),
+              _sipsCard(context),
             ],
           ),
         ),
@@ -1966,6 +2237,257 @@ class _DetailsDialog extends StatelessWidget {
               child: const Text('Update value'),
             ),
         ],
+      ],
+    );
+  }
+}
+
+class _SipInput {
+  const _SipInput({
+    required this.fromAccountId,
+    required this.amountMinor,
+    required this.startDate,
+    this.stepUpBps,
+    this.stepUpMinor,
+  });
+  final String fromAccountId;
+  final int amountMinor;
+  final DateTime startDate;
+  final int? stepUpBps;
+  final int? stepUpMinor;
+}
+
+/// Starting a SIP: how much, from which account, from when, and an
+/// optional yearly step-up (a percentage or a fixed amount).
+class _AddSipDialog extends StatefulWidget {
+  const _AddSipDialog({
+    required this.fundName,
+    required this.currency,
+    required this.accounts,
+  });
+
+  final String fundName;
+  final String currency;
+  final List<Map<String, dynamic>> accounts;
+
+  @override
+  State<_AddSipDialog> createState() => _AddSipDialogState();
+}
+
+class _AddSipDialogState extends State<_AddSipDialog> {
+  final _amount = TextEditingController();
+  final _stepAmount = TextEditingController();
+  String? _from;
+  late DateTime _start;
+  bool _stepUp = false;
+  int? _stepBps = 1000; // null: a fixed amount instead
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    final now = DateTime.now();
+    _start = DateTime(now.year, now.month + 1, 5);
+    _from = widget.accounts.isEmpty
+        ? null
+        : widget.accounts.first['id'].toString();
+  }
+
+  @override
+  void dispose() {
+    _amount.dispose();
+    _stepAmount.dispose();
+    super.dispose();
+  }
+
+  int? get _amountMinor {
+    final v = parseMinorUnits(_amount.text.trim());
+    return v == null || v <= 0 ? null : v;
+  }
+
+  /// What goes in over five years, step-ups included.
+  int? get _fiveYears {
+    final base = _amountMinor;
+    if (base == null) return null;
+    var monthly = base;
+    var total = 0;
+    final fixed = parseMinorUnits(_stepAmount.text.trim()) ?? 0;
+    for (var year = 0; year < 5; year++) {
+      total += monthly * 12;
+      if (!_stepUp) continue;
+      monthly = _stepBps != null
+          ? monthly + (monthly * _stepBps! + 5000) ~/ 10000
+          : monthly + fixed;
+    }
+    return total;
+  }
+
+  void _save() {
+    final amount = _amountMinor;
+    int? stepMinor;
+    String? fail;
+    if (amount == null) {
+      fail = 'Enter the amount for each month.';
+    } else if (_from == null) {
+      fail = 'Choose the account it is paid from.';
+    } else if (_stepUp && _stepBps == null) {
+      stepMinor = parseMinorUnits(_stepAmount.text.trim());
+      if (stepMinor == null || stepMinor <= 0) {
+        fail = 'Enter how much it goes up each year.';
+      }
+    }
+    if (fail != null) {
+      setState(() => _error = fail);
+      return;
+    }
+    Navigator.of(context).pop(_SipInput(
+      fromAccountId: _from!,
+      amountMinor: amount!,
+      startDate: _start,
+      stepUpBps: _stepUp ? _stepBps : null,
+      stepUpMinor: _stepUp && _stepBps == null ? stepMinor : null,
+    ));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final five = _fiveYears;
+    return AlertDialog(
+      title: Text('Add SIP · ${widget.fundName}'),
+      content: SizedBox(
+        width: 440,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              TextField(
+                controller: _amount,
+                autofocus: true,
+                keyboardType:
+                    const TextInputType.numberWithOptions(decimal: true),
+                decoration: InputDecoration(
+                  labelText: 'Amount every month',
+                  prefixText: '${currencySymbol(widget.currency).trim()} ',
+                ),
+                onChanged: (_) => setState(() => _error = null),
+              ),
+              const SizedBox(height: 12),
+              if (widget.accounts.isEmpty)
+                const Text('Add a bank account to pay the SIP from first.',
+                    style: TextStyle(color: AppColors.negative))
+              else
+                DropdownButtonFormField<String>(
+                  initialValue: _from,
+                  isExpanded: true,
+                  decoration: const InputDecoration(labelText: 'Paid from'),
+                  items: [
+                    for (final a in widget.accounts)
+                      DropdownMenuItem(
+                        value: a['id'].toString(),
+                        child: Text(a['name']?.toString() ?? 'Account',
+                            overflow: TextOverflow.ellipsis),
+                      ),
+                  ],
+                  onChanged: (v) => setState(() => _from = v),
+                ),
+              const SizedBox(height: 12),
+              OutlinedButton.icon(
+                onPressed: () async {
+                  final now = DateTime.now();
+                  final picked = await showDatePicker(
+                    context: context,
+                    initialDate: _start,
+                    firstDate: DateTime(now.year - 1),
+                    lastDate: DateTime(now.year + 2),
+                    helpText: 'First SIP on',
+                  );
+                  if (picked != null) setState(() => _start = picked);
+                },
+                icon: const Icon(Icons.event_outlined, size: 18),
+                label: Text(
+                    'First SIP on ${DateFormat('d MMM yyyy').format(_start)} '
+                    '(then every month)'),
+              ),
+              const SizedBox(height: 8),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Step up every year'),
+                subtitle: const Text('Raise the SIP once a year'),
+                value: _stepUp,
+                onChanged: (v) => setState(() => _stepUp = v),
+              ),
+              if (_stepUp) ...[
+                Wrap(
+                  spacing: 6,
+                  children: [
+                    for (final (bps, label) in const [
+                      (500, '5%'),
+                      (1000, '10%'),
+                      (1500, '15%'),
+                    ])
+                      ChoiceChip(
+                        label: Text(label),
+                        selected: _stepBps == bps,
+                        onSelected: (_) => setState(() => _stepBps = bps),
+                      ),
+                    ChoiceChip(
+                      label: const Text('₹ amount'),
+                      selected: _stepBps == null,
+                      onSelected: (_) => setState(() => _stepBps = null),
+                    ),
+                  ],
+                ),
+                if (_stepBps == null)
+                  TextField(
+                    controller: _stepAmount,
+                    keyboardType:
+                        const TextInputType.numberWithOptions(decimal: true),
+                    decoration: const InputDecoration(
+                        labelText: 'Goes up by, each year'),
+                    onChanged: (_) => setState(() => _error = null),
+                  ),
+                const SizedBox(height: 4),
+                Text(
+                  'Each year from ${DateFormat('MMMM').format(_start)}.',
+                  style:
+                      const TextStyle(color: AppColors.inkSoft, fontSize: 12.5),
+                ),
+              ],
+              if (five != null) ...[
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF7F3FF),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Text(
+                    'In 5 years you will have put in about '
+                    '${_money(five, widget.currency)}. It posts '
+                    'automatically; if the bank is short that month, it is '
+                    'skipped and you are told.',
+                    style: const TextStyle(fontSize: 13),
+                  ),
+                ),
+              ],
+              if (_error != null) ...[
+                const SizedBox(height: 10),
+                Text(_error!,
+                    style: const TextStyle(color: AppColors.negative)),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel')),
+        FilledButton(
+          onPressed: widget.accounts.isEmpty ? null : _save,
+          child: const Text('Start SIP'),
+        ),
       ],
     );
   }

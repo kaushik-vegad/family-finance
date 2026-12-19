@@ -73,6 +73,62 @@ class RecurringTransactionService {
     });
   }
 
+  /// A SIP: a monthly transfer from [fromAccountId] into the investment
+  /// [fundAccountId], posted automatically, optionally stepping up once a
+  /// year. Returns false when the step-up could not be saved because the
+  /// database update for it has not been run yet (the SIP itself is saved).
+  Future<bool> createSip({
+    required String householdId,
+    required String fromAccountId,
+    required String fundAccountId,
+    required int amountMinor,
+    required String currencyCode,
+    required DateTime startDate,
+    required String fundName,
+    int? stepUpBps,
+    int? stepUpMinor,
+  }) async {
+    final row = {
+      'household_id': householdId,
+      'transaction_type': 'transfer',
+      'account_id': fromAccountId,
+      'transfer_account_id': fundAccountId,
+      'amount_minor': amountMinor,
+      'currency_code': currencyCode,
+      'category_name': 'Transfer',
+      'description': 'SIP: $fundName',
+      'frequency': 'monthly',
+      'interval_count': 1,
+      'start_date': toDbDate(startDate),
+      'end_date': null,
+      'auto_post': true,
+      'created_by': _client.auth.currentUser!.id,
+    };
+    final stepUp = {
+      if (stepUpBps != null) 'step_up_bps': stepUpBps,
+      if (stepUpMinor != null) 'step_up_minor': stepUpMinor,
+    };
+    if (stepUp.isEmpty) {
+      await _client.from('recurring_transactions').insert(row);
+      return true;
+    }
+    try {
+      await _client.from('recurring_transactions').insert({...row, ...stepUp});
+      return true;
+    } on PostgrestException catch (error) {
+      if (!error.message.contains('step_up')) rethrow;
+      await _client.from('recurring_transactions').insert(row);
+      return false;
+    }
+  }
+
+  /// Changes a SIP's monthly amount (its step-up, if any, runs on from it).
+  Future<void> setAmount(String id, int amountMinor) async {
+    await _client
+        .from('recurring_transactions')
+        .update({'amount_minor': amountMinor}).eq('id', id);
+  }
+
   Future<void> update({
     required String id,
     required int amountMinor,
