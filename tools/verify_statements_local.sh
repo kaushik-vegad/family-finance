@@ -104,4 +104,7 @@ fi
 if [ -f "$ROOT/verify_budget_groups.sql" ]; then
   run_checks verify_budget_groups.sql "budget group checks" "ALL BUDGET GROUP CHECKS PASSED"
 fi
+if [ -f "$ROOT/verify_sip_goal_accounts.sql" ]; then
+  run_checks verify_sip_goal_accounts.sql "SIP and goal account checks" "ALL SIP AND GOAL ACCOUNT CHECKS PASSED"
+fi
 echo "OK: all checks passed (throwaway database removed)."
