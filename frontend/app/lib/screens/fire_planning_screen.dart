@@ -1,3 +1,4 @@
+import 'package:intl/intl.dart';
 import '../models/money_format.dart';
 import 'dart:math' as math;
 
@@ -379,56 +380,6 @@ class _FirePlanningScreenState extends State<FirePlanningScreen> {
     return '$years years, $remainingMonths months';
   }
 
-  Widget _metricCard({
-    required String label,
-    required String value,
-    required IconData icon,
-    required Color color,
-    String? caption,
-  }) {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: AppColors.background,
-        borderRadius: BorderRadius.circular(18),
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 44,
-            height: 44,
-            decoration: BoxDecoration(
-              color: color.withValues(alpha: 0.12),
-              borderRadius: BorderRadius.circular(14),
-            ),
-            child: Icon(icon, color: color, size: 22),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(label,
-                    style: const TextStyle(color: _mutedColor, fontSize: 12)),
-                const SizedBox(height: 4),
-                Text(value,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                        fontSize: 18, fontWeight: FontWeight.w700)),
-                if (caption != null) ...[
-                  const SizedBox(height: 3),
-                  Text(caption,
-                      style: const TextStyle(color: _mutedColor, fontSize: 11)),
-                ],
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
   Widget _inputField({
     required String label,
     required String helper,
@@ -603,19 +554,6 @@ class _FirePlanningScreenState extends State<FirePlanningScreen> {
     );
   }
 
-  Widget _tileGrid(List<Widget> tiles) {
-    return LayoutBuilder(builder: (context, c) {
-      const gap = 14.0;
-      final cols = c.maxWidth >= 640 ? 2 : 1;
-      final w = (c.maxWidth - gap * (cols - 1)) / cols;
-      return Wrap(
-        spacing: gap,
-        runSpacing: gap,
-        children: [for (final t in tiles) SizedBox(width: w, child: t)],
-      );
-    });
-  }
-
   Widget _buildProjection(_FireProjection? projection) {
     if (projection == null) {
       return SoftCard(
@@ -634,42 +572,80 @@ class _FirePlanningScreenState extends State<FirePlanningScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('Your FIRE projection',
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
-          const SizedBox(height: 14),
-          _tileGrid([
-              _metricCard(
-                label: 'FIRE target today',
-                value: _moneyFromMinor(projection.targetTodayMinor),
-                icon: Icons.flag_outlined,
-                color: _primaryColor,
-                caption: 'Based on current monthly expenses',
-              ),
-              _metricCard(
-                label: 'Current invested corpus',
-                value: _moneyFromMinor(projection.currentCorpusMinor),
-                icon: Icons.account_balance_wallet_outlined,
-                color: _successColor,
-                caption:
-                    '${percentFunded.toStringAsFixed(1)}% of today’s target',
-              ),
-              _metricCard(
-                label: 'Estimated time to FIRE',
-                value: timeToFire,
-                icon: Icons.event_available_outlined,
-                color: const Color(0xFFE6A126),
-                caption: 'At the assumptions entered above',
-              ),
-              _metricCard(
-                label: 'Target at estimated FIRE date',
-                value: projection.targetAtFireMinor == null
-                    ? 'Not reached in projection'
-                    : _moneyFromMinor(projection.targetAtFireMinor!),
-                icon: Icons.trending_up_rounded,
-                color: const Color(0xFF7956C8),
-                caption: 'Inflation-adjusted future target',
-              ),
-          ]),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(18),
+            decoration: BoxDecoration(
+              gradient: AppGradients.heroSoft,
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('Financially free in',
+                    style: TextStyle(color: _mutedColor, fontSize: 13)),
+                Text(timeToFire,
+                    style: const TextStyle(
+                        fontSize: 30,
+                        fontWeight: FontWeight.w800,
+                        color: Color(0xFFC2410C))),
+                if (projection.monthsToFire != null &&
+                    projection.monthsToFire! > 0)
+                  Text(
+                    'Around ${DateFormat('MMM yyyy').format(DateTime(DateTime.now().year, DateTime.now().month + projection.monthsToFire!))}',
+                    style: const TextStyle(color: _mutedColor, fontSize: 13),
+                  ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    for (final (label, value) in [
+                      (
+                        'Needed in today’s money',
+                        _moneyFromMinor(projection.targetTodayMinor)
+                      ),
+                      (
+                        'Needed then',
+                        projection.targetAtFireMinor == null
+                            ? '—'
+                            : _moneyFromMinor(projection.targetAtFireMinor!)
+                      ),
+                      (
+                        'Invested now',
+                        _moneyFromMinor(projection.currentCorpusMinor)
+                      ),
+                    ])
+                      Expanded(
+                        child: Container(
+                          margin: const EdgeInsets.only(right: 6),
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.8),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(label,
+                                  maxLines: 2,
+                                  style: const TextStyle(
+                                      color: _mutedColor, fontSize: 11.5)),
+                              FittedBox(
+                                fit: BoxFit.scaleDown,
+                                alignment: Alignment.centerLeft,
+                                child: Text(value,
+                                    style: const TextStyle(
+                                        fontWeight: FontWeight.w800,
+                                        fontSize: 15)),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
           const SizedBox(height: 18),
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,

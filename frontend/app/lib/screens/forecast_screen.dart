@@ -442,36 +442,7 @@ class _ForecastScreenState extends State<ForecastScreen> {
               ),
             ],
             const SizedBox(height: 16),
-            Container(
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.7),
-                borderRadius: BorderRadius.circular(16),
-              ),
-              child: IntrinsicHeight(
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(
-                      child: _figure(
-                          'In your accounts', _money(forecast.openingMinor)),
-                    ),
-                    Expanded(
-                      child: _figure('Bills', _money(safe.committedMinor)),
-                    ),
-                    Expanded(
-                      child: _figure(
-                        'Income expected',
-                        _includeIncome
-                            ? _money(safe.incomeMinor)
-                            : 'Not counted',
-                        muted: !_includeIncome,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
+            _breakdown(safe, forecast),
             if (accountCount == 0)
               Padding(
                 padding: const EdgeInsets.only(top: 12),
@@ -485,30 +456,59 @@ class _ForecastScreenState extends State<ForecastScreen> {
     );
   }
 
-  Widget _figure(String label, String value, {bool muted = false}) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Text(
-          label,
-          maxLines: 2,
-          style: TextStyle(color: AppColors.inkSoft, fontSize: 11.5),
-        ),
-        const SizedBox(height: 4),
-        FittedBox(
-          fit: BoxFit.scaleDown,
-          alignment: Alignment.centerLeft,
-          child: Text(
-            value,
-            style: TextStyle(
-              fontWeight: muted ? FontWeight.w500 : FontWeight.w700,
-              fontSize: muted ? 13 : 15,
-              color: muted ? AppColors.inkSoft : null,
-            ),
+  /// How the figure is worked out, line by line.
+  Widget _breakdown(SafeToSpend safe, CashForecast forecast) {
+    final income = _includeIncome ? safe.incomeMinor : 0;
+    // What the lowest day needs on top of the bills: money that arrives
+    // after a bill is due cannot pay for it, so some is kept back.
+    final kept = forecast.openingMinor +
+        income -
+        safe.committedMinor -
+        safe.amountMinor;
+    Widget line(String label, int minor,
+            {String sign = '', Color? color, bool bold = false}) =>
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 3),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(label,
+                    style: TextStyle(
+                        color: bold ? AppColors.ink : AppColors.inkSoft,
+                        fontWeight: bold ? FontWeight.w700 : FontWeight.w400,
+                        fontSize: 13.5)),
+              ),
+              Text('$sign${_money(minor)}',
+                  style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 13.5,
+                      color: color ?? AppColors.ink)),
+            ],
           ),
-        ),
-      ],
+        );
+    return Container(
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.8),
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Column(
+        children: [
+          line('Money you can spend now', forecast.openingMinor),
+          if (_includeIncome && income > 0)
+            line('Income expected', income,
+                sign: '+', color: AppColors.positive),
+          line('Bills, EMIs and SIPs due', safe.committedMinor,
+              sign: '−', color: _badColor),
+          if (kept > 0)
+            line('Kept back for days before income arrives', kept,
+                sign: '−', color: _badColor),
+          const Divider(height: 14),
+          line(safe.isShortfall ? 'Short by' : 'Safe to spend',
+              safe.amountMinor.abs(),
+              color: safe.isShortfall ? _badColor : _goodColor, bold: true),
+        ],
+      ),
     );
   }
 
