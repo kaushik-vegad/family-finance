@@ -8,6 +8,7 @@ import '../models/credit_card_statement.dart';
 import '../models/statement_figures.dart';
 import '../services/credit_card_statement_service.dart';
 import '../widgets/skeleton.dart';
+import '../widgets/load_on_scroll.dart';
 
 String _formatMoney(int minor, String currency) {
   final value = minor / 100;
@@ -146,6 +147,27 @@ class _CreditCardStatementsScreenState
   DateTime? _to;
   int _recentCount = _step;
   int _periodCount = _step;
+  // Rows in the list on screen, and a reveal waiting for the next frame:
+  // more rows appear as the page is scrolled near its end.
+  int _listTotal = 0;
+  bool _revealQueued = false;
+
+  void _nearEnd(bool scrolling) {
+    final shown = _tab == 'recent' ? _recentCount : _periodCount;
+    if (_revealQueued || shown >= _listTotal) return;
+    _revealQueued = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _revealQueued = false;
+      if (!mounted) return;
+      setState(() {
+        if (_tab == 'recent') {
+          _recentCount += _step;
+        } else {
+          _periodCount += _step;
+        }
+      });
+    });
+  }
 
   String get _accountId => widget.account['id'].toString();
   String get _currency => widget.account['currency_code']?.toString() ?? 'INR';
@@ -612,7 +634,9 @@ class _CreditCardStatementsScreenState
         constraints: const BoxConstraints(maxWidth: 900),
         child: RefreshIndicator(
           onRefresh: _load,
-          child: ListView(
+          child: LoadOnScroll(
+            onNearEnd: _nearEnd,
+            child: ListView(
             padding: const EdgeInsets.all(16),
             children: [
               _buildOverview(),
@@ -624,13 +648,12 @@ class _CreditCardStatementsScreenState
                   title: 'Recent transactions',
                   all: _entriesBetween(DateTime(2000), DateTime(2200)),
                   count: _recentCount,
-                  onMore: () => setState(() => _recentCount += _step),
-                  onAll: (total) => setState(() => _recentCount = total),
                   showAdd: true,
                 )
               else
                 ..._buildStatementsSection(),
             ],
+          ),
           ),
         ),
       ),
@@ -911,8 +934,6 @@ class _CreditCardStatementsScreenState
       title: 'Transactions in this period',
       all: _entriesBetween(period.start, period.end),
       count: _periodCount,
-      onMore: () => setState(() => _periodCount += _step),
-      onAll: (total) => setState(() => _periodCount = total),
     ));
     return widgets;
   }
@@ -1211,10 +1232,9 @@ class _CreditCardStatementsScreenState
     required String title,
     required List<CardLedgerEntry> all,
     required int count,
-    required VoidCallback onMore,
-    required void Function(int total) onAll,
     bool showAdd = false,
   }) {
+    _listTotal = all.length;
     final shown = all.take(count).toList();
     return Card(
       child: Padding(
@@ -1248,18 +1268,9 @@ class _CreditCardStatementsScreenState
             if (all.length > shown.length)
               Padding(
                 padding: const EdgeInsets.only(top: 8),
-                child: Wrap(
-                  spacing: 8,
-                  children: [
-                    OutlinedButton(
-                      onPressed: onMore,
-                      child: const Text('Show 10 more'),
-                    ),
-                    TextButton(
-                      onPressed: () => onAll(all.length),
-                      child: const Text('Show all'),
-                    ),
-                  ],
+                child: Text(
+                  'More appear as you scroll.',
+                  style: TextStyle(color: AppColors.inkSoft, fontSize: 12),
                 ),
               ),
           ],

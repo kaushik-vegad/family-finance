@@ -18,6 +18,7 @@ import '../widgets/category_field.dart';
 import '../widgets/skeleton.dart';
 import '../services/local_snapshot.dart';
 import '../services/perf_log.dart';
+import '../widgets/load_on_scroll.dart';
 import '../widgets/stat_tiles.dart';
 
 class TransactionsScreen extends StatefulWidget {
@@ -52,6 +53,11 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
   bool _loading = true;
   bool _loadingMore = false;
   bool _hasMore = true;
+  // Pages fetched on their own (no scrolling) since the person last
+  // scrolled: a filter that matches little would otherwise pull in the
+  // whole history.
+  int _autoPages = 0;
+  bool _pageQueued = false;
   bool _exporting = false;
   String? _error;
 
@@ -115,6 +121,20 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
   void dispose() {
     _searchController.dispose();
     super.dispose();
+  }
+
+  /// The end of the list is near: fetch the next page now, so it is there
+  /// before the person scrolls to it.
+  void _nearEnd(bool scrolling) {
+    if (scrolling) _autoPages = 0;
+    if (!_hasMore || _loading || _loadingMore || _error != null) return;
+    if (_pageQueued || (!scrolling && _autoPages >= 5)) return;
+    if (!scrolling) _autoPages++;
+    _pageQueued = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _pageQueued = false;
+      if (mounted) _loadTransactions();
+    });
   }
 
   Future<void> _loadTransactions({bool reset = false}) async {
@@ -1341,7 +1361,10 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                               child: ConstrainedBox(
                                 constraints:
                                     const BoxConstraints(maxWidth: 1450),
-                                child: ListView(
+                                child: LoadOnScroll(
+                                  onNearEnd: _nearEnd,
+                                  enabled: _hasMore && _error == null,
+                                  child: ListView(
                                   padding:
                                       const EdgeInsets.fromLTRB(24, 24, 24, 36),
                                   children: [
@@ -1617,7 +1640,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                                         padding:
                                             const EdgeInsets.only(bottom: 10),
                                         child: Text(
-                                          'The table and summary include loaded rows only. Load older transactions to include more history.',
+                                          'Totals cover the entries loaded so far. Older ones load as you scroll.',
                                           style: TextStyle(
                                               color: AppColors.inkSoft,
                                               fontSize: 12),
@@ -1654,28 +1677,43 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                                       _transactionList(filtered)
                                     else
                                       _transactionTable(filtered),
-                                    if (_hasMore) ...[
-                                      const SizedBox(height: 14),
-                                      Center(
-                                        child: OutlinedButton.icon(
-                                          onPressed: _loadingMore
-                                              ? null
-                                              : () => _loadTransactions(),
-                                          icon: _loadingMore
-                                              ? const SizedBox(
-                                                  width: 16,
-                                                  height: 16,
-                                                  child:
-                                                      CircularProgressIndicator(
-                                                          strokeWidth: 2),
-                                                )
-                                              : const Icon(Icons.expand_more),
-                                          label: Text(_loadingMore
-                                              ? 'Loading…'
-                                              : 'Load older transactions'),
+                                    if (_hasMore && _loadingMore)
+                                      const Padding(
+                                        padding: EdgeInsets.only(top: 14),
+                                        child: Row(
+                                          mainAxisAlignment:
+                                              MainAxisAlignment.center,
+                                          children: [
+                                            SizedBox(
+                                              width: 16,
+                                              height: 16,
+                                              child: CircularProgressIndicator(
+                                                  strokeWidth: 2),
+                                            ),
+                                            SizedBox(width: 10),
+                                            Text('Loading older entries…',
+                                                style: TextStyle(
+                                                    color: AppColors.inkSoft,
+                                                    fontSize: 12.5)),
+                                          ],
+                                        ),
+                                      )
+                                    else if (_hasMore && _error == null)
+                                      // Room to scroll into while the next
+                                      // page is fetched.
+                                      const SizedBox(height: 40)
+                                    else if (!_hasMore &&
+                                        _transactions.isNotEmpty)
+                                      Padding(
+                                        padding: const EdgeInsets.only(top: 14),
+                                        child: Text(
+                                          'That is everything.',
+                                          textAlign: TextAlign.center,
+                                          style: TextStyle(
+                                              color: AppColors.inkSoft,
+                                              fontSize: 12),
                                         ),
                                       ),
-                                    ],
                                     if (_error != null) ...[
                                       const SizedBox(height: 8),
                                       Text(
@@ -1684,6 +1722,16 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                                             color: Theme.of(context)
                                                 .colorScheme
                                                 .error),
+                                      ),
+                                      Center(
+                                        child: TextButton.icon(
+                                          onPressed: () {
+                                            setState(() => _error = null);
+                                            _loadTransactions();
+                                          },
+                                          icon: const Icon(Icons.refresh),
+                                          label: const Text('Try again'),
+                                        ),
                                       ),
                                     ],
                                     if (isViewer)
@@ -1698,6 +1746,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                                         ),
                                       ),
                                   ],
+                                ),
                                 ),
                               ),
                             ),
