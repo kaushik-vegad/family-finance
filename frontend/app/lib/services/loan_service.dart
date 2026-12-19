@@ -18,6 +18,7 @@ class LoanService {
   static const interestIncomeCategory = 'Interest Income';
   static const chargesCategory = 'Loan Charges';
   static const writtenOffCategory = 'Written Off';
+  static const adjustmentCategory = 'Loan Adjustment';
 
   Future<List<Map<String, dynamic>>> loadDetails(String householdId) async {
     final rows = await _client
@@ -233,10 +234,16 @@ class LoanService {
   /// balance as a transfer into the loan (so it ends at zero), plus any
   /// interest up to today and closing charges as expenses. All entries are
   /// saved together or not at all, then the loan is closed.
+  ///
+  /// [amountMinor] is what the lender asked for (their closure letter), which
+  /// can differ a little from the app's own figure. The loan still ends at
+  /// zero: paying more saves the extra as a closing adjustment expense;
+  /// paying less adjusts the loan itself by the gap.
   Future<void> payOff({
     required Loan loan,
     required String fromAccountId,
     required DateTime date,
+    required int amountMinor,
     required int interestMinor,
     required int chargesMinor,
   }) async {
@@ -254,16 +261,37 @@ class LoanService {
           'created_by': userId,
         };
     final rows = <Map<String, dynamic>>[
-      if (loan.outstandingMinor > 0)
+      if (amountMinor > 0)
         _transfer(
           householdId: loan.householdId,
           from: fromAccountId,
           to: loan.accountId,
-          amountMinor: loan.outstandingMinor,
+          amountMinor: amountMinor < loan.outstandingMinor
+              ? amountMinor
+              : loan.outstandingMinor,
           currency: loan.currencyCode,
           date: date,
           description: loanPaidOffDescription(loan),
         ),
+      // Paid more than the app's figure: the extra is a cost.
+      if (amountMinor > loan.outstandingMinor)
+        expense(amountMinor - loan.outstandingMinor, chargesCategory,
+            loanClosingAdjustmentDescription(loan)),
+      // Paid less: the lender settled for less, so the loan is adjusted by
+      // the gap without touching any account.
+      if (amountMinor < loan.outstandingMinor)
+        {
+          'household_id': loan.householdId,
+          'transaction_type': 'income',
+          'account_id': loan.accountId,
+          'transfer_account_id': null,
+          'amount_minor': loan.outstandingMinor - amountMinor,
+          'currency_code': loan.currencyCode,
+          'category_name': adjustmentCategory,
+          'description': loanClosingAdjustmentDescription(loan),
+          'transaction_date': toDbDate(date),
+          'created_by': userId,
+        },
       if (interestMinor > 0)
         expense(interestMinor, interestExpenseCategory,
             loanInterestDescription(loan)),
@@ -274,9 +302,13 @@ class LoanService {
       await _ensureCategory(loan.householdId, interestExpenseCategory,
           'expense', 'Loans & Insurance');
     }
-    if (chargesMinor > 0) {
+    if (chargesMinor > 0 || amountMinor > loan.outstandingMinor) {
       await _ensureCategory(
           loan.householdId, chargesCategory, 'expense', 'Loans & Insurance');
+    }
+    if (amountMinor < loan.outstandingMinor) {
+      await _ensureCategory(
+          loan.householdId, adjustmentCategory, 'income', 'Other Income');
     }
     if (rows.isNotEmpty) await _client.from('transactions').insert(rows);
     await setClosed(loan.accountId, true);
@@ -414,6 +446,7 @@ class LoanService {
           .inFilter('description', [
             loanInterestDescription(loan),
             loanChargesDescription(loan),
+            loanClosingAdjustmentDescription(loan),
           ])
           .order('transaction_date', ascending: false)
           .limit(600),

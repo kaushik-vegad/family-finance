@@ -285,6 +285,7 @@ class _LoansScreenState extends State<LoansScreen> {
           loan: loan,
           fromAccountId: input.accountId,
           date: input.date,
+          amountMinor: input.amountMinor,
           interestMinor: input.interestMinor,
           chargesMinor: input.chargesMinor,
         ),
@@ -2460,12 +2461,14 @@ class _PayOffInput {
   const _PayOffInput({
     required this.accountId,
     required this.date,
+    required this.amountMinor,
     required this.interestMinor,
     required this.chargesMinor,
   });
 
   final String accountId;
   final DateTime date;
+  final int amountMinor;
   final int interestMinor;
   final int chargesMinor;
 }
@@ -2522,6 +2525,7 @@ class _PayOffDialog extends StatefulWidget {
 }
 
 class _PayOffDialogState extends State<_PayOffDialog> {
+  final _amount = TextEditingController();
   final _interest = TextEditingController();
   final _charges = TextEditingController();
   String? _accountId;
@@ -2542,6 +2546,7 @@ class _PayOffDialogState extends State<_PayOffDialog> {
   void initState() {
     super.initState();
     _when = forecastDate(DateTime.now());
+    _amount.text = minorToInputText(_loan.outstandingMinor);
     final interest = _interestSinceLastDue(_loan, _when);
     if (interest > 0) _interest.text = minorToInputText(interest);
     final ids = [for (final a in _eligible) a['id'].toString()];
@@ -2553,6 +2558,7 @@ class _PayOffDialogState extends State<_PayOffDialog> {
 
   @override
   void dispose() {
+    _amount.dispose();
     _interest.dispose();
     _charges.dispose();
     super.dispose();
@@ -2565,14 +2571,22 @@ class _PayOffDialogState extends State<_PayOffDialog> {
     return value == null || value < 0 ? null : value;
   }
 
+  int? get _principal {
+    final value = parseMinorUnits(_amount.text.trim());
+    return value == null || value <= 0 ? null : value;
+  }
+
   int get _total =>
-      _loan.outstandingMinor + (_parse(_interest) ?? 0) + (_parse(_charges) ?? 0);
+      (_principal ?? 0) + (_parse(_interest) ?? 0) + (_parse(_charges) ?? 0);
 
   void _save() {
+    final principal = _principal;
     final interest = _parse(_interest);
     final charges = _parse(_charges);
     String? fail;
-    if (_accountId == null) {
+    if (principal == null) {
+      fail = 'Enter the amount the lender asked for to close the loan.';
+    } else if (_accountId == null) {
       fail = 'Choose the account the money is paid from.';
     } else if (interest == null) {
       fail = 'Interest must be an amount, or empty.';
@@ -2591,9 +2605,24 @@ class _PayOffDialogState extends State<_PayOffDialog> {
     Navigator.of(context).pop(_PayOffInput(
       accountId: _accountId!,
       date: _when,
+      amountMinor: principal!,
       interestMinor: interest!,
       chargesMinor: charges!,
     ));
+  }
+
+  /// Says what happens to a difference from the app's own figure.
+  String _gapNote(String currency) {
+    final principal = _principal;
+    if (principal == null || principal == _loan.outstandingMinor) {
+      return 'Change it to match your lender\'s closure letter.';
+    }
+    final gap = (principal - _loan.outstandingMinor).abs();
+    return principal > _loan.outstandingMinor
+        ? '${_money(gap, currency)} more than the app\'s figure: saved as a '
+            'closing adjustment expense.'
+        : '${_money(gap, currency)} less than the app\'s figure: the loan is '
+            'adjusted by the gap, so it still ends at zero.';
   }
 
   @override
@@ -2619,7 +2648,7 @@ class _PayOffDialogState extends State<_PayOffDialog> {
                 child: Row(
                   children: [
                     const Expanded(
-                      child: Text('Left to pay',
+                      child: Text('Left to pay, by the app',
                           style: TextStyle(color: AppColors.inkSoft)),
                     ),
                     Text(_money(_loan.outstandingMinor, currency),
@@ -2629,6 +2658,14 @@ class _PayOffDialogState extends State<_PayOffDialog> {
                 ),
               ),
               const SizedBox(height: 14),
+              _textField(
+                _amount,
+                'Amount to close the loan',
+                number: true,
+                helper: _gapNote(currency),
+                onChanged: (_) => setState(() => _error = null),
+              ),
+              const SizedBox(height: 12),
               if (eligible.isEmpty)
                 Text(
                   _loan.kind == LoanKind.cardEmi
@@ -2689,7 +2726,7 @@ class _PayOffDialogState extends State<_PayOffDialog> {
               ),
               const SizedBox(height: 4),
               Text(
-                'The amount left is moved into the loan so it ends at zero; '
+                'The amount is moved into the loan so it ends at zero; '
                 'interest and charges are saved as expenses. Then the loan '
                 'is closed.',
                 style: TextStyle(color: AppColors.inkSoft, fontSize: 11.5),
