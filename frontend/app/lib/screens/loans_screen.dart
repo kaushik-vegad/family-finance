@@ -14,6 +14,7 @@ import 'transaction_details_screen.dart';
 import '../models/loan_history.dart';
 import '../services/loan_service.dart';
 import '../widgets/skeleton.dart';
+import '../widgets/load_on_scroll.dart';
 import '../widgets/stat_tiles.dart';
 
 String _money(int minor, String currency) {
@@ -1536,8 +1537,19 @@ class _LoanDetailsDialog extends StatefulWidget {
 class _LoanDetailsDialogState extends State<_LoanDetailsDialog> {
   final _lump = TextEditingController();
   final _extra = TextEditingController();
-  bool _showAll = false;
-  bool _showAllHistory = false;
+  // Upcoming EMIs shown so far: more appear as the list is scrolled.
+  int _scheduleShown = 12;
+  int _scheduleTotal = 0;
+  bool _revealQueued = false;
+
+  void _nearEnd(bool scrolling) {
+    if (_revealQueued || _scheduleShown >= _scheduleTotal) return;
+    _revealQueued = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _revealQueued = false;
+      if (mounted) setState(() => _scheduleShown += 12);
+    });
+  }
   List<LoanMovement>? _history;
   String? _historyError;
   List<LoanRateChangeRecord> _rates = const [];
@@ -1667,9 +1679,7 @@ class _LoanDetailsDialogState extends State<_LoanDetailsDialog> {
         : history.where((m) => m.kind == LoanMovementKind.repaid);
     final principal = out.fold<int>(0, (sum, m) => sum + m.principalMinor);
     final interest = out.fold<int>(0, (sum, m) => sum + m.interestMinor);
-    final shown = _showAllHistory || history.length <= 6
-        ? history
-        : history.sublist(0, 6);
+    final shown = history;
 
     return [
       ...header,
@@ -1700,13 +1710,6 @@ class _LoanDetailsDialogState extends State<_LoanDetailsDialog> {
           ],
         ),
       ),
-      if (history.length > 6)
-        TextButton(
-          onPressed: () => setState(() => _showAllHistory = !_showAllHistory),
-          child: Text(_showAllHistory
-              ? 'Show fewer'
-              : 'Show all ${history.length}'),
-        ),
     ];
   }
 
@@ -1863,7 +1866,10 @@ class _LoanDetailsDialogState extends State<_LoanDetailsDialog> {
       ),
       content: SizedBox(
         width: 560,
-        child: SingleChildScrollView(
+        child: LoadOnScroll(
+          onNearEnd: _nearEnd,
+          ahead: 400,
+          child: SingleChildScrollView(
           // Room for the first field's label, which sits above its box.
           padding: const EdgeInsets.only(top: 8),
           child: Column(
@@ -1949,9 +1955,10 @@ class _LoanDetailsDialogState extends State<_LoanDetailsDialog> {
         ),
       ];
     }
-    final rows = _showAll || schedule.rows.length <= 12
+    _scheduleTotal = schedule.rows.length;
+    final rows = schedule.rows.length <= _scheduleShown
         ? schedule.rows
-        : schedule.rows.sublist(0, 12);
+        : schedule.rows.sublist(0, _scheduleShown);
 
     return [
       const SizedBox(height: 16),
@@ -1978,18 +1985,20 @@ class _LoanDetailsDialogState extends State<_LoanDetailsDialog> {
           ],
         ),
       ),
-      if (schedule.rows.length > 12)
-        TextButton(
-          onPressed: () => setState(() => _showAll = !_showAll),
-          child: Text(_showAll
-              ? 'Show fewer'
-              : 'Show all ${schedule.rows.length} payments'),
+      if (rows.length < schedule.rows.length)
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          child: Text(
+            'Showing ${rows.length} of ${schedule.rows.length}: more appear as you scroll.',
+            style: TextStyle(color: AppColors.inkSoft, fontSize: 11),
+          ),
         ),
       Text(
         'A guide worked out from the rate and balance. Your lender\'s own '
         'statement can differ by a little.',
         style: TextStyle(color: AppColors.inkSoft, fontSize: 11),
       ),
+        ),
     ];
   }
 
