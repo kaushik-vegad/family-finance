@@ -4,12 +4,14 @@
 BEGIN;
 
 CREATE SCHEMA ff_test;
+GRANT USAGE ON SCHEMA ff_test TO PUBLIC;
 CREATE FUNCTION ff_test.check_(p_ok boolean, p_msg text) RETURNS void
 LANGUAGE plpgsql AS $$
 BEGIN
   IF p_ok IS NOT TRUE THEN RAISE EXCEPTION 'FAIL: %', p_msg; END IF;
   RAISE NOTICE 'PASS: %', p_msg;
 END $$;
+GRANT EXECUTE ON FUNCTION ff_test.check_(boolean, text) TO PUBLIC;
 
 DO $$
 DECLARE
@@ -108,6 +110,40 @@ BEGIN
   EXCEPTION WHEN check_violation THEN
     RAISE NOTICE 'PASS: an unknown method is refused';
   END;
+END $$;
+
+-- link_goal_contribution, as the person who added it.
+DO $$
+DECLARE v_user uuid; v_c uuid; v_bank uuid; v_fund uuid;
+BEGIN
+  SELECT id INTO v_user FROM auth.users WHERE email = 'sip@example.test';
+  SELECT id INTO v_bank FROM public.accounts WHERE name = 'HDFC';
+  SELECT id INTO v_fund FROM public.accounts WHERE name = 'Flexi Cap';
+  SELECT id INTO v_c FROM public.goal_contributions
+  WHERE amount_minor = 50000;
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  PERFORM set_config('request.jwt.claim.sub', v_user::text, true);
+  PERFORM public.link_goal_contribution(v_c, v_bank, 'moved', NULL);
+  PERFORM ff_test.check_((SELECT method = 'moved' AND account_id = v_bank
+    FROM public.goal_contributions WHERE id = v_c),
+    'the person who added it can link it to a bank account');
+  BEGIN
+    PERFORM public.link_goal_contribution(v_c, v_bank, 'invested', NULL);
+    RAISE EXCEPTION 'FAIL: investing into a bank account was allowed';
+  EXCEPTION WHEN raise_exception THEN
+    IF sqlerrm LIKE 'FAIL%' THEN RAISE; END IF;
+    RAISE NOTICE 'PASS: invested must name an investment (%)', sqlerrm;
+  END;
+  PERFORM public.link_goal_contribution(v_c, v_fund, 'invested', NULL);
+  PERFORM ff_test.check_(true, 'invested into an investment is accepted');
+  PERFORM set_config('request.jwt.claim.sub', gen_random_uuid()::text, true);
+  BEGIN
+    PERFORM public.link_goal_contribution(v_c, v_bank, 'moved', NULL);
+    RAISE EXCEPTION 'FAIL: a stranger could change it';
+  EXCEPTION WHEN insufficient_privilege THEN
+    RAISE NOTICE 'PASS: nobody else can change it';
+  END;
+  RESET ROLE;
 END $$;
 
 DO $$ BEGIN RAISE NOTICE 'ALL SIP AND GOAL ACCOUNT CHECKS PASSED'; END $$;

@@ -107,4 +107,67 @@ ALTER TABLE public.savings_goals
   ADD COLUMN IF NOT EXISTS investment_account_id uuid
     REFERENCES public.accounts(id) ON DELETE SET NULL;
 
+-- Contributions are written only through functions. This one records where
+-- the money for a contribution the caller just added went: the account, how
+-- (set_aside / moved / invested) and the transfer, if any. Only the person
+-- who added the contribution, with write access, and only accounts they can
+-- see in the same workspace: bank, cash or wallet to set aside in or move
+-- to, an investment to invest in.
+CREATE OR REPLACE FUNCTION public.link_goal_contribution(
+  p_contribution_id uuid,
+  p_account_id uuid,
+  p_method text,
+  p_transaction_id uuid DEFAULT NULL
+) RETURNS void
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_row public.goal_contributions%rowtype;
+  v_type text;
+BEGIN
+  IF auth.uid() IS NULL THEN
+    RAISE EXCEPTION 'Authentication required' USING errcode = '42501';
+  END IF;
+  SELECT * INTO v_row FROM public.goal_contributions
+  WHERE id = p_contribution_id FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Contribution not found';
+  END IF;
+  IF NOT private.can_write_household(v_row.household_id)
+     OR v_row.created_by <> auth.uid() THEN
+    RAISE EXCEPTION 'You cannot change this contribution' USING errcode = '42501';
+  END IF;
+  IF p_method NOT IN ('set_aside', 'moved', 'invested') THEN
+    RAISE EXCEPTION 'Choose how the money is kept';
+  END IF;
+  SELECT account_type INTO v_type FROM public.accounts
+  WHERE id = p_account_id AND household_id = v_row.household_id;
+  IF v_type IS NULL
+     OR NOT private.can_access_account(p_account_id, v_row.household_id) THEN
+    RAISE EXCEPTION 'Account not found';
+  END IF;
+  IF (p_method = 'invested' AND v_type <> 'investment')
+     OR (p_method <> 'invested' AND v_type NOT IN ('bank', 'cash', 'wallet')) THEN
+    RAISE EXCEPTION 'Goal money is kept in a bank, cash or wallet account, or an investment';
+  END IF;
+  IF p_transaction_id IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM public.transactions
+    WHERE id = p_transaction_id AND household_id = v_row.household_id
+  ) THEN
+    RAISE EXCEPTION 'Transfer not found';
+  END IF;
+  UPDATE public.goal_contributions
+  SET account_id = p_account_id,
+      method = p_method,
+      transaction_id = p_transaction_id
+  WHERE id = p_contribution_id;
+END $$;
+
+REVOKE ALL ON FUNCTION public.link_goal_contribution(uuid, uuid, text, uuid)
+  FROM public, anon;
+GRANT EXECUTE ON FUNCTION public.link_goal_contribution(uuid, uuid, text, uuid)
+  TO authenticated;
+
 COMMIT;

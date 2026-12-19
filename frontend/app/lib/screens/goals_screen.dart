@@ -342,19 +342,64 @@ class _GoalsScreenState extends State<GoalsScreen> {
     }
     final result = await showDialog<_ContributionInput>(
       context: context,
-      builder: (_) => _ContributionDialog(currency: _selectedCurrency),
+      builder: (_) => _ContributionDialog(
+        currency: _selectedCurrency,
+        goalName: goal['name']?.toString() ?? 'Goal',
+        accounts: widget.accounts,
+      ),
     );
     if (result == null) return;
 
     try {
-      await _client.rpc('add_goal_contribution', params: {
+      final day = DateFormat('yyyy-MM-dd').format(result.contributionDate);
+      String? transferId;
+      if (result.method == 'moved' || result.method == 'invested') {
+        // A real transfer, so the account balances follow the money.
+        final saved = await _client
+            .from('transactions')
+            .insert({
+              'household_id': widget.householdId,
+              'transaction_type': 'transfer',
+              'account_id': result.fromAccountId,
+              'transfer_account_id': result.toAccountId,
+              'amount_minor': result.amountMinor,
+              'currency_code': _selectedCurrency,
+              'category_name': 'Transfer',
+              'description': 'Goal: ${goal['name'] ?? ''}',
+              'transaction_date': day,
+              'created_by': _client.auth.currentUser!.id,
+            })
+            .select('id')
+            .single();
+        transferId = saved['id']?.toString();
+      }
+      final id = await _client.rpc('add_goal_contribution', params: {
         'p_goal_id': goal['id'],
         'p_amount_minor': result.amountMinor,
-        'p_contribution_date':
-            DateFormat('yyyy-MM-dd').format(result.contributionDate),
+        'p_contribution_date': day,
         'p_note': result.note.isEmpty ? null : result.note,
       });
-      _show('Contribution recorded.');
+      var linked = true;
+      if (result.method != null && id != null) {
+        try {
+          await _client.rpc('link_goal_contribution', params: {
+            'p_contribution_id': id.toString(),
+            'p_account_id': result.method == 'set_aside'
+                ? result.fromAccountId
+                : result.toAccountId,
+            'p_method': result.method,
+            'p_transaction_id': transferId,
+          });
+        } on PostgrestException {
+          linked = false;
+        }
+      }
+      _show(linked
+          ? result.method == 'set_aside'
+              ? 'Set aside. It is no longer counted as money to spend.'
+              : 'Added to the goal.'
+          : 'Added to the goal. Run the latest database update to keep '
+              'which account it is in.');
       await _loadData();
     } on PostgrestException catch (error) {
       _show(error.message);
@@ -649,7 +694,7 @@ class _GoalsScreenState extends State<GoalsScreen> {
                   OutlinedButton.icon(
                     onPressed: () => _addContribution(goal),
                     icon: const Icon(Icons.add, size: 17),
-                    label: const Text('Add contribution'),
+                    label: const Text('Add money'),
                   ),
                 if (_canWrite)
                   OutlinedButton.icon(
@@ -1268,7 +1313,20 @@ class _ContributionInput {
     required this.amountMinor,
     required this.contributionDate,
     required this.note,
+    this.fromAccountId,
+    this.method,
+    this.toAccountId,
   });
+
+  /// Where the money comes from (bank, cash or wallet); null for an entry
+  /// not tied to an account, as before.
+  final String? fromAccountId;
+
+  /// 'set_aside', 'moved' or 'invested'.
+  final String? method;
+
+  /// For moved or invested: where it goes.
+  final String? toAccountId;
 
   final int amountMinor;
   final DateTime contributionDate;
@@ -1276,8 +1334,15 @@ class _ContributionInput {
 }
 
 class _ContributionDialog extends StatefulWidget {
-  const _ContributionDialog({required this.currency});
+  const _ContributionDialog({
+    required this.currency,
+    required this.goalName,
+    required this.accounts,
+  });
+
   final String currency;
+  final String goalName;
+  final List<Map<String, dynamic>> accounts;
 
   @override
   State<_ContributionDialog> createState() => _ContributionDialogState();
@@ -1288,6 +1353,40 @@ class _ContributionDialogState extends State<_ContributionDialog> {
   final _note = TextEditingController();
   DateTime _date = DateTime.now();
   String? _validationError;
+  String? _from;
+  String _method = 'set_aside';
+  String? _to;
+
+  static const _cashTypes = {'bank', 'cash', 'wallet'};
+
+  List<Map<String, dynamic>> get _sources => [
+        for (final a in widget.accounts)
+          if (_cashTypes.contains(a['account_type']?.toString()) &&
+              a['currency_code'] == widget.currency)
+            a,
+      ];
+
+  List<Map<String, dynamic>> get _targets => [
+        for (final a in widget.accounts)
+          if (a['id']?.toString() != _from &&
+              a['currency_code'] == widget.currency &&
+              (_method == 'invested'
+                  ? a['account_type'] == 'investment'
+                  : _cashTypes.contains(a['account_type']?.toString())))
+            a,
+      ];
+
+  @override
+  void initState() {
+    super.initState();
+    _from = _sources.isEmpty ? null : _sources.first['id'].toString();
+    _syncTo();
+  }
+
+  void _syncTo() {
+    final ids = [for (final a in _targets) a['id'].toString()];
+    if (!ids.contains(_to)) _to = ids.isEmpty ? null : ids.first;
+  }
 
   @override
   void dispose() {
@@ -1319,59 +1418,203 @@ class _ContributionDialogState extends State<_ContributionDialog> {
       setState(() => _validationError = 'Note cannot exceed 500 characters.');
       return;
     }
+    final amount = (parsed * 100).round();
+    if (_from != null) {
+      final from =
+          _sources.where((a) => a['id'].toString() == _from).firstOrNull;
+      final balance = (from?['current_balance_minor'] as num?)?.toInt();
+      if (balance != null && amount > balance) {
+        setState(() => _validationError =
+            'Not enough in ${from!['name']}: it has '
+            '${(balance / 100).toStringAsFixed(2)}.');
+        return;
+      }
+      if (_method != 'set_aside' && _to == null) {
+        setState(() => _validationError = _method == 'invested'
+            ? 'Add an investment first, or keep it in an account.'
+            : 'Choose the account to move it to.');
+        return;
+      }
+    }
     Navigator.pop(
       context,
       _ContributionInput(
-        amountMinor: (parsed * 100).round(),
+        amountMinor: amount,
         contributionDate: _date,
         note: _note.text.trim(),
+        fromAccountId: _from,
+        method: _from == null ? null : _method,
+        toAccountId: _from == null || _method == 'set_aside' ? null : _to,
       ),
     );
   }
 
+  Widget _choice(String value, String title, String detail) {
+    final selected = _method == value;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Material(
+        color: selected ? const Color(0xFFF7F3FF) : Colors.white,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: BorderSide(
+              color: selected ? AppColors.violet : AppColors.outline,
+              width: selected ? 2 : 1),
+        ),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: () => setState(() {
+            _method = value;
+            _syncTo();
+            _validationError = null;
+          }),
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Row(
+              children: [
+                Icon(
+                    selected
+                        ? Icons.radio_button_checked
+                        : Icons.radio_button_unchecked,
+                    size: 20,
+                    color: AppColors.violet),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(title,
+                          style: const TextStyle(fontWeight: FontWeight.w700)),
+                      Text(detail,
+                          style: const TextStyle(
+                              color: AppColors.inkSoft, fontSize: 12.5)),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  String _nameOf(String? id) =>
+      widget.accounts
+          .where((a) => a['id']?.toString() == id)
+          .firstOrNull?['name']
+          ?.toString() ??
+      'the account';
+
   @override
   Widget build(BuildContext context) {
+    final sources = _sources;
+    final targets = _targets;
     return AlertDialog(
-      title: const Text('Add contribution'),
+      title: Text('Add money · ${widget.goalName}'),
       content: SizedBox(
-        width: 400,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: _amount,
-              autofocus: true,
-              keyboardType:
-                  const TextInputType.numberWithOptions(decimal: true),
-              decoration: InputDecoration(
-                labelText: 'Contribution amount (${widget.currency})',
+        width: 420,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              TextField(
+                controller: _amount,
+                autofocus: true,
+                keyboardType:
+                    const TextInputType.numberWithOptions(decimal: true),
+                decoration: InputDecoration(
+                  labelText: 'Amount (${widget.currency})',
+                ),
               ),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: _note,
-              maxLength: 500,
-              decoration: const InputDecoration(labelText: 'Note (optional)'),
-            ),
-            const SizedBox(height: 8),
-            OutlinedButton.icon(
-              onPressed: _pickDate,
-              icon: const Icon(Icons.calendar_today_outlined),
-              label: Text(DateFormat('d MMM yyyy').format(_date)),
-            ),
-            if (_validationError != null) ...[
-              const SizedBox(height: 8),
-              Text(_validationError!,
-                  style: TextStyle(color: Theme.of(context).colorScheme.error)),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<String?>(
+                initialValue: _from,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'From'),
+                items: [
+                  for (final a in sources)
+                    DropdownMenuItem(
+                      value: a['id'].toString(),
+                      child: Text(a['name']?.toString() ?? 'Account',
+                          overflow: TextOverflow.ellipsis),
+                    ),
+                  const DropdownMenuItem(
+                    value: null,
+                    child: Text('Not from an account (just record it)'),
+                  ),
+                ],
+                onChanged: (v) => setState(() {
+                  _from = v;
+                  _syncTo();
+                  _validationError = null;
+                }),
+              ),
+              if (_from != null) ...[
+                const SizedBox(height: 14),
+                const Text('Keep it',
+                    style: TextStyle(
+                        fontWeight: FontWeight.w700, color: AppColors.inkSoft)),
+                const SizedBox(height: 8),
+                _choice('set_aside', 'Set aside in ${_nameOf(_from)}',
+                    'Stays in the account, no transfer. No longer counted as '
+                        'money to spend.'),
+                _choice('moved', 'Move to another account',
+                    'Recorded as a transfer, e.g. to a savings account or cash.'),
+                _choice('invested', 'Put into an investment',
+                    'A transfer into a fund or FD. The goal counts its value.'),
+                if (_method != 'set_aside')
+                  targets.isEmpty
+                      ? Text(
+                          _method == 'invested'
+                              ? 'No investment yet. Add one under Investments.'
+                              : 'No other account in this currency.',
+                          style: const TextStyle(
+                              color: AppColors.negative, fontSize: 13))
+                      : DropdownButtonFormField<String>(
+                          key: ValueKey('to-$_method-$_from'),
+                          initialValue: _to,
+                          isExpanded: true,
+                          decoration: const InputDecoration(labelText: 'To'),
+                          items: [
+                            for (final a in targets)
+                              DropdownMenuItem(
+                                value: a['id'].toString(),
+                                child: Text(a['name']?.toString() ?? 'Account',
+                                    overflow: TextOverflow.ellipsis),
+                              ),
+                          ],
+                          onChanged: (v) => setState(() => _to = v),
+                        ),
+              ],
+              const SizedBox(height: 12),
+              TextField(
+                controller: _note,
+                maxLength: 500,
+                decoration:
+                    const InputDecoration(labelText: 'Note (optional)'),
+              ),
+              OutlinedButton.icon(
+                onPressed: _pickDate,
+                icon: const Icon(Icons.calendar_today_outlined),
+                label: Text(DateFormat('d MMM yyyy').format(_date)),
+              ),
+              if (_validationError != null) ...[
+                const SizedBox(height: 8),
+                Text(_validationError!,
+                    style:
+                        TextStyle(color: Theme.of(context).colorScheme.error)),
+              ],
             ],
-          ],
+          ),
         ),
       ),
       actions: [
         TextButton(
             onPressed: () => Navigator.pop(context),
             child: const Text('Cancel')),
-        FilledButton(onPressed: _save, child: const Text('Save contribution')),
+        FilledButton(onPressed: _save, child: const Text('Add money')),
       ],
     );
   }

@@ -81,6 +81,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
   /// Home's budget line. Null when no budget is set for the month.
   int? _budgetLimitMinor;
   int _budgetSpentMinor = 0;
+
+  /// Money set aside for goals, by account: still in the account, but not
+  /// counted as money you can spend.
+  Map<String, int> _setAside = const {};
   List<Map<String, dynamic>> _transactions = [];
   List<Map<String, dynamic>> _monthlyTransactions = [];
   final Set<String> _reversedTransactionIds = <String>{};
@@ -366,6 +370,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       // owns when it is ready.
       _loadReminderBadge(household['id'] as String);
       unawaited(_loadBudgetLine(household['id'] as String));
+      unawaited(_loadSetAside(household['id'] as String));
       _loadMarketValues(householdId as String);
     } catch (error) {
       if (!mounted) return;
@@ -569,6 +574,28 @@ class _DashboardScreenState extends State<DashboardScreen> {
       });
     } catch (_) {
       // The bell is a convenience; never let it break the dashboard.
+    }
+  }
+
+  Future<void> _loadSetAside(String householdId) async {
+    try {
+      final rows = await _client
+          .from('goal_contributions')
+          .select('account_id, amount_minor, savings_goals!inner(status)')
+          .eq('household_id', householdId)
+          .eq('method', 'set_aside')
+          .neq('savings_goals.status', 'completed');
+      final byAccount = <String, int>{};
+      for (final row in rows) {
+        final id = row['account_id']?.toString();
+        if (id == null) continue;
+        byAccount[id] =
+            (byAccount[id] ?? 0) + ((row['amount_minor'] as num?)?.toInt() ?? 0);
+      }
+      if (!mounted || _selectedHouseholdId != householdId) return;
+      setState(() => _setAside = byAccount);
+    } catch (_) {
+      // Before the database update there is nothing set aside.
     }
   }
 
@@ -2514,7 +2541,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
             fit: BoxFit.scaleDown,
             alignment: Alignment.centerLeft,
             child: Text(
-              _money(_spendableBalance(accounts), currency),
+              _money(_spendableBalance(accounts) - _setAsideTotal(accounts),
+                  currency),
               style: const TextStyle(
                   color: Colors.white,
                   fontSize: 34,
@@ -2524,7 +2552,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
           ),
           const SizedBox(height: 6),
           Text(
-            'In your bank, cash and wallet accounts',
+            _setAsideTotal(accounts) > 0
+                ? 'After ${_money(_setAsideTotal(accounts), currency)} set aside for goals'
+                : 'In your bank, cash and wallet accounts',
             style: TextStyle(
                 color: Colors.white.withValues(alpha: 0.85), fontSize: 12),
           ),
@@ -2707,6 +2737,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
         ),
       ),
     );
+  }
+
+  int _setAsideTotal(List<Map<String, dynamic>> accounts) {
+    var total = 0;
+    for (final a in accounts) {
+      total += _setAside[a['id']?.toString()] ?? 0;
+    }
+    return total;
   }
 
   /// The budget line in the top card: what is left, the days left, and a
