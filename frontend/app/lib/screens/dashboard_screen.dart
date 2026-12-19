@@ -50,7 +50,6 @@ import '../models/daily_totals.dart';
 import 'cash_flow_screen.dart';
 import 'budget_screen.dart';
 import 'balance_sheet_screen.dart';
-import 'reports_screen.dart';
 import 'yearly_trends_screen.dart';
 import 'goals_screen.dart';
 import 'fire_planning_screen.dart';
@@ -1604,7 +1603,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
       );
     }
 
-    if (_activeSection == FinanceSection.cashFlow) {
+    // Cash flow and the old Reports are one screen now.
+    if (_activeSection == FinanceSection.cashFlow ||
+        _activeSection == FinanceSection.reports) {
       final household = _household;
       if (household == null) return const SizedBox.shrink();
 
@@ -1625,18 +1626,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
         accounts: List<Map<String, dynamic>>.from(_accounts),
         initialCurrency: currency,
         onRefresh: () => _refresh(postDueRecurring: true),
-      );
-    }
-
-    if (_activeSection == FinanceSection.reports) {
-      final household = _household;
-      if (household == null) return const SizedBox.shrink();
-
-      return ReportsScreen(
-        householdId: household['id'] as String,
-        householdName: household['name'] as String? ?? 'My household',
-        accounts: List<Map<String, dynamic>>.from(_accounts),
-        initialCurrency: currency,
       );
     }
 

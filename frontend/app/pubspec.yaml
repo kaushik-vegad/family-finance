@@ -14,6 +14,8 @@ dependencies:
   intl: ^0.20.2
   material_ui: ^1.11.1
   file_saver: ^0.7.0
+  # Builds the Cash flow PDF report (pure Dart, no native code).
+  pdf: ^3.11.1
   file_picker: ^8.1.2
   excel_plus: ^2.29.0
   http: ^1.2.0
