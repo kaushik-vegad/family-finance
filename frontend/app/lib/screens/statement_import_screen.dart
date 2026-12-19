@@ -545,7 +545,10 @@ class _StatementImportScreenState extends State<StatementImportScreen> {
         child: ListView(
           padding: const EdgeInsets.fromLTRB(20, 28, 20, 48),
           children: [
-            ScreenTitle(title: 'Import statements', subtitle: 'Bring in a bank or credit-card statement from a CSV or Excel file. You review everything before it is saved.'),
+            const ScreenTitle(
+                title: 'Import statement',
+                subtitle: 'Many entries at once from your bank or card. You '
+                    'check everything before it is saved.'),
             const SizedBox(height: 18),
             if (!_canImport)
               _card(
@@ -697,22 +700,51 @@ class _StatementImportScreenState extends State<StatementImportScreen> {
                   onChanged: _busy || _importing ? null : _changeAccount,
                 ),
               ),
-              FilledButton.icon(
-                onPressed: _busy || _importing ? null : _pickFile,
-                icon: const Icon(Icons.folder_open_outlined, size: 18),
-                label: Text(_fileName == null ? 'Choose statement file' : 'Choose another file'),
-              ),
               TextButton(
                 onPressed: () => setState(() => _showPaste = !_showPaste),
                 child: Text(_showPaste ? 'Hide pasted text' : 'Paste CSV text instead'),
               ),
             ],
           ),
-          if (_fileName != null) ...[
-            const SizedBox(height: 10),
-            Text('File: $_fileName  ·  ${_rows.length} lines read',
-                style: TextStyle(color: AppColors.inkSoft, fontSize: 13)),
-          ],
+          const SizedBox(height: 12),
+          InkWell(
+            borderRadius: BorderRadius.circular(16),
+            onTap: _busy || _importing ? null : _pickFile,
+            child: Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(vertical: 22, horizontal: 16),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFBFAFF),
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(
+                    color: const Color(0xFFD9D6F3), width: 1.5),
+              ),
+              child: Column(
+                children: [
+                  Icon(
+                      _fileName == null
+                          ? Icons.upload_file_outlined
+                          : Icons.description_outlined,
+                      size: 30,
+                      color: AppColors.violet),
+                  const SizedBox(height: 6),
+                  Text(
+                    _fileName ?? 'Choose the statement file',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  Text(
+                    _fileName == null
+                        ? 'CSV, XLS or XLSX from net banking'
+                        : '${_rows.length} lines read · tap to choose another',
+                    textAlign: TextAlign.center,
+                    style:
+                        TextStyle(color: AppColors.inkSoft, fontSize: 12.5),
+                  ),
+                ],
+              ),
+            ),
+          ),
           if (_showPaste) ...[
             const SizedBox(height: 12),
             TextField(
@@ -909,6 +941,31 @@ class _StatementImportScreenState extends State<StatementImportScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          Row(
+            children: [
+              for (final (label, value, color) in [
+                ('Found', '${_drafts.length}', AppColors.ink),
+                ('New', '${summary.count}', AppColors.positive),
+                ('Already in app', '$duplicates', AppColors.inkSoft),
+              ])
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(label,
+                          style: TextStyle(
+                              color: AppColors.inkSoft, fontSize: 12)),
+                      Text(value,
+                          style: TextStyle(
+                              fontWeight: FontWeight.w800,
+                              fontSize: 20,
+                              color: color)),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 12),
           Wrap(
             spacing: 8,
             runSpacing: 8,
@@ -961,18 +1018,21 @@ class _StatementImportScreenState extends State<StatementImportScreen> {
             const SizedBox(height: 8),
             const Text('Importing...'),
           ] else
-            Row(
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 FilledButton.icon(
+                  style: FilledButton.styleFrom(
+                      minimumSize: const Size.fromHeight(50)),
                   onPressed: summary.count == 0 || _busy ? null : _import,
                   icon: const Icon(Icons.download_done_outlined, size: 18),
                   label: Text(summary.count == 0
                       ? 'Nothing to import'
                       : 'Import ${summary.count} transactions'),
                 ),
-                const SizedBox(width: 12),
+                const SizedBox(height: 8),
                 if (summary.uncategorised > 0)
-                  Expanded(
+                  Center(
                     child: Text(
                       '${summary.uncategorised} without a category will be saved as Miscellaneous.',
                       style: TextStyle(color: AppColors.inkSoft, fontSize: 12),
