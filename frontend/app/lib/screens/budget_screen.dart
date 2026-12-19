@@ -537,12 +537,12 @@ class _BudgetScreenState extends State<BudgetScreen> {
 
   Future<void> _showBudgetDialog({
     Map<String, dynamic>? existing,
-    String? category,
+    String? forCategory,
     int? amountMinor,
     BudgetGroup? group,
   }) async {
     if (!_canEdit) return;
-    final name = existing?['category_name']?.toString() ?? category ?? '';
+    final name = existing?['category_name']?.toString() ?? forCategory ?? '';
     final key = _normaliseCategory(name);
     final lastMonth = DateFormat('yyyy-MM')
         .format(DateTime(_month.year, _month.month - 1));
@@ -1551,7 +1551,7 @@ class _BudgetScreenState extends State<BudgetScreen> {
                           fontSize: 12.5, fontWeight: FontWeight.w600),
                     ),
                     onPressed: () => _showBudgetDialog(
-                      category: item.category,
+                      forCategory: item.category,
                       amountMinor: suggestion,
                       group: guessBudgetGroup(item.category),
                     ),
