@@ -26,24 +26,24 @@ enum FinanceSection {
 
 extension FinanceSectionDetails on FinanceSection {
   String get title => switch (this) {
-        FinanceSection.dashboard => 'Dashboard',
+        FinanceSection.dashboard => 'Home',
         FinanceSection.accounts => 'Accounts',
-        FinanceSection.transactions => 'Transactions',
-        FinanceSection.importStatement => 'Import statements',
+        FinanceSection.transactions => 'Spend',
+        FinanceSection.importStatement => 'Import statement',
         FinanceSection.recurring => 'Recurring',
         FinanceSection.loans => 'Loans & EMIs',
         FinanceSection.investments => 'Investments',
         FinanceSection.categories => 'Categories',
         FinanceSection.budget => 'Budget',
         FinanceSection.forecast => 'Safe to spend',
-        FinanceSection.reminders => 'Reminders',
+        FinanceSection.reminders => 'Notifications',
         FinanceSection.cashFlow => 'Cash flow',
-        FinanceSection.balanceSheet => 'Balance Sheet',
-        FinanceSection.netWorth => 'Net Worth',
+        FinanceSection.balanceSheet => 'Balance sheet',
+        FinanceSection.netWorth => 'Net worth',
         FinanceSection.reports => 'Reports',
-        FinanceSection.yearlyTrends => 'Yearly Trends',
-        FinanceSection.goals => 'Goals & Milestones',
-        FinanceSection.firePlanning => 'FIRE Planning',
+        FinanceSection.yearlyTrends => 'Yearly trends',
+        FinanceSection.goals => 'Goals',
+        FinanceSection.firePlanning => 'FIRE plan',
         FinanceSection.settings => 'Settings',
       };
 

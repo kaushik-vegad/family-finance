@@ -257,7 +257,7 @@ class _RemindersScreenState extends State<RemindersScreen> {
             padding: const EdgeInsets.fromLTRB(16, 16, 16, 48),
             children: [
               ScreenTitle(
-                title: 'Reminders',
+                title: 'Notifications',
                 subtitle: 'Credit-card bills, loan EMIs and recurring payments that are '
                 'overdue or coming up. A card or loan that already has a '
                 'recurring payment is shown once, as that payment.',

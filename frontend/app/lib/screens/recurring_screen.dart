@@ -385,13 +385,22 @@ class _RecurringScreenState extends State<RecurringScreen> {
           child: ListView(
             padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
             children: [
-              ScreenTitle(
+              const ScreenTitle(
                 title: 'Recurring',
-                subtitle: 'Rent, EMIs, SIPs, subscriptions, salary and bills. Items set '
-                'to post automatically are added when you open the app; '
-                'others wait here for you to confirm.',
+                subtitle: 'Rent, EMIs, SIPs, bills and salary.',
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 14),
+              if (_items.isNotEmpty) ...[
+                _summary(),
+                const SizedBox(height: 8),
+                Text(
+                  'Auto items post on the day. Ask me ones wait for you to '
+                  'check the amount. Either is skipped if the account is '
+                  'short, and you are told.',
+                  style: TextStyle(color: AppColors.inkSoft, fontSize: 12),
+                ),
+                const SizedBox(height: 8),
+              ],
               if (_items.isEmpty)
                 Card(
                   child: Padding(
@@ -420,6 +429,66 @@ class _RecurringScreenState extends State<RecurringScreen> {
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  /// Roughly what one schedule adds up to in a month.
+  int _monthly(RecurringTransaction item) {
+    final every = item.intervalCount <= 0 ? 1 : item.intervalCount;
+    return switch (item.frequency) {
+      'weekly' => (item.amountMinor * 52 / 12 / every).round(),
+      'yearly' => (item.amountMinor / 12 / every).round(),
+      _ => (item.amountMinor / every).round(),
+    };
+  }
+
+  /// Goes out a month, comes in a month, and due in the next seven days.
+  Widget _summary() {
+    final active = _items.where((r) => r.isActive).toList();
+    final currency =
+        active.isEmpty ? 'INR' : active.first.currencyCode;
+    var out = 0, comesIn = 0, week = 0;
+    final weekEnd = _today.add(const Duration(days: 7));
+    for (final r in active) {
+      if (r.currencyCode != currency) continue;
+      if (r.type == 'income') {
+        comesIn += _monthly(r);
+      } else {
+        out += _monthly(r);
+        if (!r.nextDueDate.isAfter(weekEnd)) week += r.amountMinor;
+      }
+    }
+    Widget figure(String label, int minor, Color color) => Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(label,
+                  style: TextStyle(color: AppColors.inkSoft, fontSize: 12)),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(_money(minor, currency),
+                    style: TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 17,
+                        color: color)),
+              ),
+            ],
+          ),
+        );
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        gradient: AppGradients.heroSoft,
+        borderRadius: BorderRadius.circular(22),
+      ),
+      child: Row(
+        children: [
+          figure('Goes out a month', out, AppColors.pinkText),
+          figure('Comes in', comesIn, AppColors.positive),
+          figure('Next 7 days', week, AppColors.ink),
+        ],
       ),
     );
   }
@@ -504,7 +573,8 @@ class _RecurringScreenState extends State<RecurringScreen> {
                       ),
                       const SizedBox(height: 3),
                       Text(
-                        '${item.scheduleLabel} · $where',
+                        '${item.scheduleLabel} · $where · '
+                        '${!item.isActive ? 'Paused' : item.autoPost ? 'Auto' : 'Ask me'}',
                         style: TextStyle(
                             color: AppColors.inkSoft, fontSize: 12),
                       ),

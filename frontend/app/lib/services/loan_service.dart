@@ -355,6 +355,54 @@ class LoanService {
     await setClosed(loan.accountId, true);
   }
 
+  /// Pays [amountMinor] extra off a loan you owe, from [fromAccountId]: a
+  /// transfer into the loan, plus any prepayment charges as an expense, all
+  /// saved together. With [newEmiMinor] the EMI drops to it (the loan ends
+  /// on the same date); without, the EMI stays and the loan ends sooner.
+  Future<void> prepay({
+    required Loan loan,
+    required String fromAccountId,
+    required DateTime date,
+    required int amountMinor,
+    int chargesMinor = 0,
+    int? newEmiMinor,
+  }) async {
+    final userId = _client.auth.currentUser!.id;
+    if (chargesMinor > 0) {
+      await _ensureCategory(
+          loan.householdId, chargesCategory, 'expense', 'Loans & Insurance');
+    }
+    await _client.from('transactions').insert([
+      _transfer(
+        householdId: loan.householdId,
+        from: fromAccountId,
+        to: loan.accountId,
+        amountMinor: amountMinor,
+        currency: loan.currencyCode,
+        date: date,
+        description: 'Extra payment: ${loan.name}',
+      ),
+      if (chargesMinor > 0)
+        {
+          'household_id': loan.householdId,
+          'transaction_type': 'expense',
+          'account_id': fromAccountId,
+          'transfer_account_id': null,
+          'amount_minor': chargesMinor,
+          'currency_code': loan.currencyCode,
+          'category_name': chargesCategory,
+          'description': 'Prepayment charges: ${loan.name}',
+          'transaction_date': toDbDate(date),
+          'created_by': userId,
+        },
+    ]);
+    if (newEmiMinor != null && newEmiMinor > 0) {
+      await _client
+          .from('loan_details')
+          .update({'emi_minor': newEmiMinor}).eq('account_id', loan.accountId);
+    }
+  }
+
   Future<void> updateTerms({
     required String accountId,
     required int annualRateBps,
