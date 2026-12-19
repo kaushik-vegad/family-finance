@@ -7,6 +7,8 @@ import 'package:intl/intl.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'transactions_screen.dart';
 import 'account_screen.dart';
+import '../models/net_worth_history.dart';
+import '../services/net_worth_service.dart';
 import 'credit_card_statements_screen.dart';
 import 'recurring_screen.dart';
 import 'categories_screen.dart';
@@ -81,6 +83,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
   /// Home's budget line. Null when no budget is set for the month.
   int? _budgetLimitMinor;
   int _budgetSpentMinor = 0;
+
+  /// Last month's spending per day, for Home's chart; and the day tapped.
+  List<int> _lastMonthDaily = const [];
+  int? _spendDay;
+
+  /// Net worth's change since the end of last month, as on Net worth.
+  int? _netWorthChange;
 
   /// A section whose add form should open as it shows (from Add account).
   FinanceSection? _openAddIn;
@@ -374,6 +383,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
       _loadReminderBadge(household['id'] as String);
       unawaited(_loadBudgetLine(household['id'] as String));
       unawaited(_loadSetAside(household['id'] as String));
+      unawaited(_loadNetWorthChange(household['id'] as String));
+      unawaited(_loadLastMonthSpend(household['id'] as String));
       _loadMarketValues(householdId as String);
     } catch (error) {
       if (!mounted) return;
@@ -577,6 +588,62 @@ class _DashboardScreenState extends State<DashboardScreen> {
       });
     } catch (_) {
       // The bell is a convenience; never let it break the dashboard.
+    }
+  }
+
+  Future<void> _loadLastMonthSpend(String householdId) async {
+    final now = DateTime.now();
+    final start = DateTime(now.year, now.month - 1, 1);
+    final end = DateTime(now.year, now.month, 0);
+    try {
+      final rows = await _client
+          .from('transactions')
+          .select('id, transaction_type, amount_minor, currency_code, '
+              'transaction_date, reversal_of_id')
+          .eq('household_id', householdId)
+          .eq('transaction_type', 'expense')
+          .gte('transaction_date', DateFormat('yyyy-MM-dd').format(start))
+          .lte('transaction_date', DateFormat('yyyy-MM-dd').format(end));
+      final daily = dailyTotalsMinor(
+        rows: [for (final r in rows) Map<String, dynamic>.from(r)],
+        month: start,
+        type: 'expense',
+        currency: _household?['base_currency']?.toString() ?? 'INR',
+        reversedIds: _reversedTransactionIds,
+      );
+      if (!mounted || _selectedHouseholdId != householdId) return;
+      setState(() => _lastMonthDaily = daily);
+    } catch (_) {
+      // Without last month the chart shows this month alone.
+    }
+  }
+
+  Future<void> _loadNetWorthChange(String householdId) async {
+    try {
+      final data = await NetWorthService().load(householdId);
+      final currency = _household?['base_currency']?.toString() ?? 'INR';
+      final accounts = [
+        for (final a in data.accounts)
+          if (data.currencyOf[a.id] == currency) a,
+      ];
+      final ids = {for (final a in accounts) a.id};
+      final points = computeNetWorthSeries(
+        accounts: accounts,
+        events: [
+          for (final e in data.events)
+            if (ids.contains(e.accountId)) e,
+        ],
+        valuations: [
+          for (final v in data.valuations)
+            if (ids.contains(v.accountId)) v,
+        ],
+        dates: historyDates(DateTime.now(), 2),
+      );
+      final change = summariseNetWorth(points)?.changeSinceLastMonthMinor;
+      if (!mounted || _selectedHouseholdId != householdId) return;
+      setState(() => _netWorthChange = change);
+    } catch (_) {
+      // The change is a nicety; the tile works without it.
     }
   }
 
@@ -2009,38 +2076,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
               const SizedBox(height: 14),
               _spendingCard(currency),
               ..._recentEntries(currency),
-              const SizedBox(height: 22),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text('Where your money went',
-                      style: Theme.of(context)
-                          .textTheme
-                          .titleLarge
-                          ?.copyWith(fontWeight: FontWeight.bold)),
-                  TextButton.icon(
-                    onPressed: _openTransactions,
-                    icon: const Icon(Icons.arrow_forward, size: 16),
-                    label: const Text('All transactions'),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              if (_transactions.isEmpty)
-                const EmptyCard(
-                  icon: Icons.receipt_long_outlined,
-                  title: 'Nothing recorded yet',
-                  message:
-                      'Your income, expenses and transfers will appear here.',
-                )
-              else
-                CategoryBreakdownCard(
-                  title: 'This month by category',
-                  periodLabel: DateFormat('MMMM yyyy').format(DateTime.now()),
-                  income: _monthCategoryTotals('income', currency),
-                  expenses: _monthCategoryTotals('expense', currency),
-                  money: (minor) => _money(minor, currency),
-                ),
             ],
           ),
         ),
@@ -2811,7 +2846,23 @@ class _DashboardScreenState extends State<DashboardScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const CardTitle('Net worth'),
+              Row(
+                children: [
+                  const Expanded(child: CardTitle('Net worth')),
+                  if (_netWorthChange != null && _netWorthChange != 0)
+                    Text(
+                      '${_netWorthChange! < 0 ? '−' : '+'}'
+                      '${_money(_netWorthChange!.abs(), currency)} this month',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        color: _netWorthChange! < 0
+                            ? AppColors.negative
+                            : AppColors.positive,
+                      ),
+                    ),
+                ],
+              ),
               const SizedBox(height: 4),
               FittedBox(
                 fit: BoxFit.scaleDown,
@@ -3278,77 +3329,109 @@ class _DashboardScreenState extends State<DashboardScreen> {
     return '$sym${v.round()}';
   }
 
+  /// Spending so far this month, day by day, against last month's. Tapping
+  /// the chart shows the figures for that day.
   Widget _spendingCard(String currency) {
     final now = DateTime.now();
-    final daily = dailyTotalsMinor(
+    final daysInMonth = DateTime(now.year, now.month + 1, 0).day;
+    final thisDaily = dailyTotalsMinor(
       rows: _monthlyTransactions,
       month: now,
       type: 'expense',
       currency: currency,
       reversedIds: _reversedTransactionIds,
     );
-    final income = _monthTotal('income', currency);
-    final expenses = _monthTotal('expense', currency);
-    final String insight;
-    if (expenses == 0) {
-      insight = 'No spending recorded this month yet.';
-    } else if (income > 0) {
-      final percent = (expenses * 100 / income).round();
-      insight = 'You have spent $percent% of this month\'s income so far.';
-    } else {
-      insight = 'No income recorded this month to compare with.';
+    List<int> running(List<int> daily) {
+      var total = 0;
+      return [for (final d in daily) total += d];
     }
+
+    final thisRun = running(thisDaily).take(now.day).toList();
+    final lastRun = running(_lastMonthDaily);
+    final selected = (_spendDay ?? now.day).clamp(1, daysInMonth);
+    final thisValue =
+        selected <= thisRun.length ? thisRun[selected - 1] : null;
+    final lastValue = lastRun.isEmpty
+        ? null
+        : lastRun[(selected - 1).clamp(0, lastRun.length - 1)];
+    final lastName =
+        DateFormat('MMMM').format(DateTime(now.year, now.month - 1));
+    final diff = thisValue != null && lastValue != null
+        ? thisValue - lastValue
+        : null;
+
     return SoftCard(
+      padding: const EdgeInsets.fromLTRB(18, 16, 18, 14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const CardTitle('Spending this month'),
-          const SizedBox(height: 14),
-          StripedBarChart(
-            values: daily,
-            color: AppColors.pink,
-            height: 170,
-            semanticsLabel: 'Bar chart of spending for each day this month',
-            amountLabel: (value) => _shortMoney(value.round(), currency),
-            bottomLabels: [
-              for (var day = 1; day <= daily.length; day++) '$day',
-            ],
-            tooltipBuilder: (index, value) {
-              final date = DateTime(now.year, now.month, index + 1);
-              final spent = _money(value.round(), currency);
-              return '${DateFormat('EEE, d MMM').format(date)} · '
-                  '${value <= 0 ? 'nothing spent' : spent}';
-            },
-          ),
-          const Divider(height: 24),
           Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Padding(
-                padding: EdgeInsets.only(top: 2),
-                child: Icon(Icons.auto_awesome,
-                    size: 18, color: AppColors.violetSoft),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(insight,
-                    style: const TextStyle(
-                        fontSize: 14, color: AppColors.inkSoft)),
+              const Expanded(child: CardTitle('Spending this month')),
+              TextButton(
+                onPressed: () => _selectSection(FinanceSection.cashFlow),
+                child: const Text('Cash flow'),
               ),
             ],
+          ),
+          Wrap(
+            spacing: 14,
+            children: [
+              Row(mainAxisSize: MainAxisSize.min, children: [
+                Container(width: 14, height: 3, color: AppColors.pinkText),
+                const SizedBox(width: 6),
+                Text(DateFormat('MMMM').format(now),
+                    style: const TextStyle(
+                        fontSize: 12, color: AppColors.inkSoft)),
+              ]),
+              Row(mainAxisSize: MainAxisSize.min, children: [
+                Container(
+                    width: 14, height: 2, color: const Color(0xFFA5A3C8)),
+                const SizedBox(width: 6),
+                Text(lastName,
+                    style: const TextStyle(
+                        fontSize: 12, color: AppColors.inkSoft)),
+              ]),
+            ],
+          ),
+          const SizedBox(height: 8),
+          LayoutBuilder(builder: (context, c) {
+            void pick(Offset p) {
+              final day = (p.dx / c.maxWidth * (daysInMonth - 1)).round() + 1;
+              setState(() => _spendDay = day.clamp(1, daysInMonth));
+            }
+
+            return GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTapDown: (d) => pick(d.localPosition),
+              onHorizontalDragUpdate: (d) => pick(d.localPosition),
+              child: SizedBox(
+                width: c.maxWidth,
+                height: 130,
+                child: CustomPaint(
+                  painter: _RunningSpendPainter(
+                    thisMonth: thisRun,
+                    lastMonth: lastRun,
+                    days: daysInMonth,
+                    selectedDay: selected,
+                  ),
+                ),
+              ),
+            );
+          }),
+          const SizedBox(height: 6),
+          Text(
+            thisValue == null
+                ? '$selected ${DateFormat('MMM').format(now)}: still to come'
+                    '${lastValue == null ? '' : ' · $lastName by then: ${_money(lastValue, currency)}'}'
+                : '${_money(thisValue, currency)} by the $selected'
+                    '${diff == null ? '' : ' · ${_money(diff.abs(), currency)} ${diff >= 0 ? 'more' : 'less'} than $lastName by then'}',
+            style: const TextStyle(color: AppColors.inkSoft, fontSize: 12.5),
           ),
         ],
       ),
     );
   }
-
-  static const _accountGroupOrder = <(String, Set<String>)>[
-    ('Bank', {'bank'}),
-    ('Cash & wallets', {'cash', 'wallet'}),
-    ('Cards', {'credit_card'}),
-    ('Loans', {'loan', 'receivable'}),
-    ('Investments', {'investment'}),
-  ];
 
   /// Accounts as compact rows, grouped under Bank, Cash & wallets, Cards,
   /// Loans, Investments and Other.
@@ -3780,4 +3863,79 @@ class _ReadingBillCard extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Running totals: this month solid up to today, last month dashed, and a
+/// mark on the day picked.
+class _RunningSpendPainter extends CustomPainter {
+  _RunningSpendPainter({
+    required this.thisMonth,
+    required this.lastMonth,
+    required this.days,
+    required this.selectedDay,
+  });
+
+  final List<int> thisMonth;
+  final List<int> lastMonth;
+  final int days;
+  final int selectedDay;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final maxValue = [
+      ...thisMonth,
+      ...lastMonth,
+      1,
+    ].reduce((a, b) => a > b ? a : b);
+    Offset at(int index, int value) => Offset(
+          days <= 1 ? 0 : index / (days - 1) * size.width,
+          size.height - 4 - value / maxValue * (size.height - 12),
+        );
+    final grid = Paint()
+      ..color = const Color(0xFFEEEDF8)
+      ..strokeWidth = 1;
+    canvas.drawLine(Offset(0, size.height - 4),
+        Offset(size.width, size.height - 4), grid);
+
+    if (lastMonth.isNotEmpty) {
+      final paint = Paint()
+        ..color = const Color(0xFFA5A3C8)
+        ..strokeWidth = 2
+        ..style = PaintingStyle.stroke;
+      for (var i = 1; i < lastMonth.length && i < days; i++) {
+        if (i.isOdd) {
+          canvas.drawLine(at(i - 1, lastMonth[i - 1]), at(i, lastMonth[i]),
+              paint);
+        }
+      }
+    }
+    if (thisMonth.isNotEmpty) {
+      final path = Path()..moveTo(at(0, thisMonth[0]).dx, at(0, thisMonth[0]).dy);
+      for (var i = 1; i < thisMonth.length; i++) {
+        final p = at(i, thisMonth[i]);
+        path.lineTo(p.dx, p.dy);
+      }
+      canvas.drawPath(
+          path,
+          Paint()
+            ..color = AppColors.pinkText
+            ..strokeWidth = 2.6
+            ..style = PaintingStyle.stroke);
+    }
+    final x = at(selectedDay - 1, 0).dx;
+    canvas.drawLine(Offset(x, 0), Offset(x, size.height - 4),
+        Paint()
+          ..color = AppColors.violet.withValues(alpha: 0.35)
+          ..strokeWidth = 1.5);
+    if (selectedDay <= thisMonth.length) {
+      canvas.drawCircle(at(selectedDay - 1, thisMonth[selectedDay - 1]), 4.5,
+          Paint()..color = AppColors.pinkText);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_RunningSpendPainter old) =>
+      old.thisMonth != thisMonth ||
+      old.lastMonth != lastMonth ||
+      old.selectedDay != selectedDay;
 }
