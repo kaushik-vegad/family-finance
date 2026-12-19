@@ -93,4 +93,39 @@ void main() {
     ]);
     expect(history, isEmpty);
   });
+
+  test('a pay-off is one line: principal, interest and charges', () {
+    final loan = loanOf(LoanKind.bankLoan);
+    final history = loanHistory(loan, [
+      tx('transfer', 'bank', 14383241, '2026-12-20',
+          to: 'loan', description: 'Paid off: Home loan'),
+      tx('expense', 'bank', 85000, '2026-12-20',
+          description: 'Interest: Home loan'),
+      tx('expense', 'bank', 300000, '2026-12-20',
+          description: 'Closing charges: Home loan'),
+      tx('transfer', 'bank', 790600, '2026-12-05', to: 'loan'),
+    ]);
+    expect(history, hasLength(2));
+    final off = history.first;
+    expect(off.kind, LoanMovementKind.paidOff);
+    expect(loanMovementLabel(off.kind, loan), 'Paid off');
+    expect(off.principalMinor, 14383241);
+    expect(off.interestMinor, 85000);
+    expect(off.chargesMinor, 300000);
+    expect(off.totalMinor, 14383241 + 85000 + 300000);
+    expect(history.last.kind, LoanMovementKind.paid);
+  });
+
+  test('money lent that is written off', () {
+    final loan = loanOf(LoanKind.lent, emi: null, name: 'Lent to Ravi');
+    final history = loanHistory(loan, [
+      tx('transfer', 'bank', 2500000, '2026-11-01', to: 'loan'),
+      tx('expense', 'loan', 2500000, '2026-12-20',
+          description: 'Written off: Lent to Ravi'),
+    ]);
+    expect(history.first.kind, LoanMovementKind.writtenOff);
+    expect(loanMovementLabel(history.first.kind, loan), 'Written off');
+    expect(history.first.otherAccountId, isNull);
+  });
 }
+

@@ -265,6 +265,49 @@ class _LoansScreenState extends State<LoansScreen> {
     );
   }
 
+  /// Closing a loan moves its money: what is left is paid off from an
+  /// account (or, for money lent, comes back into one or is written off),
+  /// so the loan ends at zero. Only a loan already at zero just closes.
+  Future<void> _closeLoan(Loan loan) async {
+    if (loan.outstandingMinor <= 0) {
+      await _run(() => _service.setClosed(loan.accountId, true),
+          success: 'Closed: nothing was left to pay.');
+      return;
+    }
+    if (loan.isLiability) {
+      final input = await showDialog<_PayOffInput>(
+        context: context,
+        builder: (_) => _PayOffDialog(loan: loan, accounts: widget.accounts),
+      );
+      if (input == null) return;
+      await _run(
+        () => _service.payOff(
+          loan: loan,
+          fromAccountId: input.accountId,
+          date: input.date,
+          interestMinor: input.interestMinor,
+          chargesMinor: input.chargesMinor,
+        ),
+        success: 'Paid off and closed.',
+      );
+    } else {
+      final input = await showDialog<_SettleInput>(
+        context: context,
+        builder: (_) => _SettleDialog(loan: loan, accounts: widget.accounts),
+      );
+      if (input == null) return;
+      await _run(
+        () => _service.settleLent(
+          loan: loan,
+          date: input.date,
+          intoAccountId: input.accountId,
+          writeOff: input.writeOff,
+        ),
+        success: input.writeOff ? 'Written off and closed.' : 'Settled.',
+      );
+    }
+  }
+
   Future<void> _changeRate(Loan loan) async {
     final result = await showDialog<_RateInput>(
       context: context,
@@ -326,10 +369,7 @@ class _LoansScreenState extends State<LoansScreen> {
       case _DetailAction.rate:
         await _changeRate(loan);
       case _DetailAction.close:
-        await _run(() => _service.setClosed(loan.accountId, true),
-            success: loan.isLiability
-                ? 'Marked as paid off.'
-                : 'Marked as settled.');
+        await _closeLoan(loan);
       case _DetailAction.reopen:
         await _run(() => _service.setClosed(loan.accountId, false),
             success: 'Reopened.');
@@ -1675,7 +1715,9 @@ class _LoanDetailsDialogState extends State<_LoanDetailsDialog> {
     }
 
     final out = loan.isLiability
-        ? history.where((m) => m.kind == LoanMovementKind.paid)
+        ? history.where((m) =>
+            m.kind == LoanMovementKind.paid ||
+            m.kind == LoanMovementKind.paidOff)
         : history.where((m) => m.kind == LoanMovementKind.repaid);
     final principal = out.fold<int>(0, (sum, m) => sum + m.principalMinor);
     final interest = out.fold<int>(0, (sum, m) => sum + m.interestMinor);
@@ -1760,10 +1802,16 @@ class _LoanDetailsDialogState extends State<_LoanDetailsDialog> {
                       fontSize: 13.5,
                       color: colour),
                 ),
-                if (movement.interestMinor > 0 && movement.principalMinor > 0)
+                if (movement.principalMinor > 0 &&
+                    (movement.interestMinor > 0 || movement.chargesMinor > 0))
                   Text(
-                    '${_money(movement.principalMinor, currency)} + '
-                    '${_money(movement.interestMinor, currency)} int.',
+                    [
+                      _money(movement.principalMinor, currency),
+                      if (movement.interestMinor > 0)
+                        '${_money(movement.interestMinor, currency)} int.',
+                      if (movement.chargesMinor > 0)
+                        '${_money(movement.chargesMinor, currency)} charges',
+                    ].join(' + '),
                     style: TextStyle(color: AppColors.inkSoft, fontSize: 11),
                   ),
               ],
@@ -2403,3 +2451,416 @@ class _RateChangeDialogState extends State<_RateChangeDialog> {
     );
   }
 }
+
+// ---------------------------------------------------------------------------
+// Closing a loan: pay it off, or settle money lent
+// ---------------------------------------------------------------------------
+
+class _PayOffInput {
+  const _PayOffInput({
+    required this.accountId,
+    required this.date,
+    required this.interestMinor,
+    required this.chargesMinor,
+  });
+
+  final String accountId;
+  final DateTime date;
+  final int interestMinor;
+  final int chargesMinor;
+}
+
+class _SettleInput {
+  const _SettleInput({
+    required this.date,
+    required this.writeOff,
+    this.accountId,
+  });
+
+  final DateTime date;
+  final bool writeOff;
+  final String? accountId;
+}
+
+/// Interest from the last EMI date to [date] on what is outstanding: a
+/// guide for "interest up to today" when paying a loan off early.
+int _interestSinceLastDue(Loan loan, DateTime date) {
+  final next = loan.nextDueDate;
+  if (next == null || loan.annualRateBps <= 0) return 0;
+  final last = DateTime(next.year, next.month - 1, next.day);
+  final days = date.difference(last).inDays;
+  if (days <= 0) return 0;
+  return (loan.outstandingMinor * loan.annualRateBps * days / (365 * 10000))
+      .round();
+}
+
+Widget _dateButton(
+    BuildContext context, DateTime value, ValueChanged<DateTime> onPicked) {
+  return OutlinedButton.icon(
+    onPressed: () async {
+      final picked = await showDatePicker(
+        context: context,
+        initialDate: value,
+        firstDate: DateTime(value.year - 10, 1, 1),
+        lastDate: DateTime(value.year + 2, 12, 31),
+      );
+      if (picked != null) onPicked(picked);
+    },
+    icon: const Icon(Icons.event_outlined, size: 18),
+    label: Text('Date: ${_date(value)}'),
+  );
+}
+
+class _PayOffDialog extends StatefulWidget {
+  const _PayOffDialog({required this.loan, required this.accounts});
+
+  final Loan loan;
+  final List<Map<String, dynamic>> accounts;
+
+  @override
+  State<_PayOffDialog> createState() => _PayOffDialogState();
+}
+
+class _PayOffDialogState extends State<_PayOffDialog> {
+  final _interest = TextEditingController();
+  final _charges = TextEditingController();
+  String? _accountId;
+  late DateTime _when;
+  String? _error;
+
+  Loan get _loan => widget.loan;
+
+  List<Map<String, dynamic>> get _eligible => [
+        for (final account in widget.accounts)
+          if (_loan.kind == LoanKind.cardEmi
+              ? account['account_type'] == 'credit_card'
+              : _assetTypes.contains(account['account_type']))
+            account,
+      ];
+
+  @override
+  void initState() {
+    super.initState();
+    _when = forecastDate(DateTime.now());
+    final interest = _interestSinceLastDue(_loan, _when);
+    if (interest > 0) _interest.text = minorToInputText(interest);
+    final ids = [for (final a in _eligible) a['id'].toString()];
+    final preferred = _loan.payFromAccountId;
+    _accountId = preferred != null && ids.contains(preferred)
+        ? preferred
+        : (ids.isEmpty ? null : ids.first);
+  }
+
+  @override
+  void dispose() {
+    _interest.dispose();
+    _charges.dispose();
+    super.dispose();
+  }
+
+  int? _parse(TextEditingController c) {
+    final text = c.text.trim();
+    if (text.isEmpty) return 0;
+    final value = parseMinorUnits(text);
+    return value == null || value < 0 ? null : value;
+  }
+
+  int get _total =>
+      _loan.outstandingMinor + (_parse(_interest) ?? 0) + (_parse(_charges) ?? 0);
+
+  void _save() {
+    final interest = _parse(_interest);
+    final charges = _parse(_charges);
+    String? fail;
+    if (_accountId == null) {
+      fail = 'Choose the account the money is paid from.';
+    } else if (interest == null) {
+      fail = 'Interest must be an amount, or empty.';
+    } else if (charges == null) {
+      fail = 'Charges must be an amount, or empty.';
+    } else {
+      final from = _eligible
+          .where((a) => a['id'].toString() == _accountId)
+          .firstOrNull;
+      if (from != null) fail = overspendProblem(from, _total);
+    }
+    if (fail != null) {
+      setState(() => _error = fail);
+      return;
+    }
+    Navigator.of(context).pop(_PayOffInput(
+      accountId: _accountId!,
+      date: _when,
+      interestMinor: interest!,
+      chargesMinor: charges!,
+    ));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final currency = _loan.currencyCode;
+    final eligible = _eligible;
+    return AlertDialog(
+      title: Text('Pay off ${_loan.name}'),
+      content: SizedBox(
+        width: 440,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.only(top: 8),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF6F5FF),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Row(
+                  children: [
+                    const Expanded(
+                      child: Text('Left to pay',
+                          style: TextStyle(color: AppColors.inkSoft)),
+                    ),
+                    Text(_money(_loan.outstandingMinor, currency),
+                        style: const TextStyle(
+                            fontWeight: FontWeight.w800, fontSize: 16)),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
+              if (eligible.isEmpty)
+                Text(
+                  _loan.kind == LoanKind.cardEmi
+                      ? 'Add the credit card this EMI is on first.'
+                      : 'Add a bank, cash or wallet account to pay from first.',
+                  style: const TextStyle(color: _badColor, fontSize: 13),
+                )
+              else
+                _dropdown<String>(
+                  label: 'Paid from',
+                  value: _accountId ?? eligible.first['id'].toString(),
+                  items: [
+                    for (final a in eligible)
+                      DropdownMenuItem(
+                        value: a['id'].toString(),
+                        child: Text(a['name']?.toString() ?? 'Account',
+                            overflow: TextOverflow.ellipsis),
+                      ),
+                  ],
+                  onChanged: (value) => setState(() {
+                    _accountId = value;
+                    _error = null;
+                  }),
+                ),
+              const SizedBox(height: 12),
+              _textField(
+                _interest,
+                'Interest up to today (optional)',
+                number: true,
+                helper: 'Since the last EMI. Use the figure in your '
+                    'lender\'s closure letter if you have one.',
+                onChanged: (_) => setState(() => _error = null),
+              ),
+              const SizedBox(height: 12),
+              _textField(
+                _charges,
+                'Foreclosure / closing charges (optional)',
+                number: true,
+                onChanged: (_) => setState(() => _error = null),
+              ),
+              const SizedBox(height: 10),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: _dateButton(
+                    context, _when, (d) => setState(() => _when = d)),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  const Expanded(
+                    child: Text('Total going out',
+                        style: TextStyle(fontWeight: FontWeight.w700)),
+                  ),
+                  Text(_money(_total, currency),
+                      style: const TextStyle(
+                          fontWeight: FontWeight.w800, fontSize: 16)),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'The amount left is moved into the loan so it ends at zero; '
+                'interest and charges are saved as expenses. Then the loan '
+                'is closed.',
+                style: TextStyle(color: AppColors.inkSoft, fontSize: 11.5),
+              ),
+              if (_error != null) ...[
+                const SizedBox(height: 10),
+                Text(_error!,
+                    style: const TextStyle(color: _badColor, fontSize: 13)),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: eligible.isEmpty ? null : _save,
+          child: const Text('Pay off and close'),
+        ),
+      ],
+    );
+  }
+}
+
+class _SettleDialog extends StatefulWidget {
+  const _SettleDialog({required this.loan, required this.accounts});
+
+  final Loan loan;
+  final List<Map<String, dynamic>> accounts;
+
+  @override
+  State<_SettleDialog> createState() => _SettleDialogState();
+}
+
+class _SettleDialogState extends State<_SettleDialog> {
+  bool _writeOff = false;
+  String? _accountId;
+  late DateTime _when;
+  String? _error;
+
+  Loan get _loan => widget.loan;
+
+  List<Map<String, dynamic>> get _eligible => [
+        for (final account in widget.accounts)
+          if (_assetTypes.contains(account['account_type'])) account,
+      ];
+
+  @override
+  void initState() {
+    super.initState();
+    _when = forecastDate(DateTime.now());
+    final ids = [for (final a in _eligible) a['id'].toString()];
+    final preferred = _loan.payFromAccountId;
+    _accountId = preferred != null && ids.contains(preferred)
+        ? preferred
+        : (ids.isEmpty ? null : ids.first);
+  }
+
+  void _save() {
+    if (!_writeOff && _accountId == null) {
+      setState(() => _error = 'Choose the account the money came into.');
+      return;
+    }
+    Navigator.of(context).pop(_SettleInput(
+      date: _when,
+      writeOff: _writeOff,
+      accountId: _writeOff ? null : _accountId,
+    ));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final currency = _loan.currencyCode;
+    final eligible = _eligible;
+    final left = _money(_loan.outstandingMinor, currency);
+    return AlertDialog(
+      title: Text('Settle ${_loan.name}'),
+      content: SizedBox(
+        width: 440,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.only(top: 8),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text('$left is still owed to you.',
+                  style: const TextStyle(fontWeight: FontWeight.w600)),
+              const SizedBox(height: 12),
+              SegmentedButton<bool>(
+                segments: const [
+                  ButtonSegment(
+                    value: false,
+                    icon: Icon(Icons.south_west_rounded),
+                    label: Text('Paid back'),
+                  ),
+                  ButtonSegment(
+                    value: true,
+                    icon: Icon(Icons.money_off_rounded),
+                    label: Text('Write off'),
+                  ),
+                ],
+                selected: {_writeOff},
+                onSelectionChanged: (value) => setState(() {
+                  _writeOff = value.first;
+                  _error = null;
+                }),
+              ),
+              const SizedBox(height: 14),
+              if (!_writeOff) ...[
+                if (eligible.isEmpty)
+                  const Text(
+                    'Add a bank, cash or wallet account for the money first.',
+                    style: TextStyle(color: _badColor, fontSize: 13),
+                  )
+                else
+                  _dropdown<String>(
+                    label: 'Received into',
+                    value: _accountId ?? eligible.first['id'].toString(),
+                    items: [
+                      for (final a in eligible)
+                        DropdownMenuItem(
+                          value: a['id'].toString(),
+                          child: Text(a['name']?.toString() ?? 'Account',
+                              overflow: TextOverflow.ellipsis),
+                        ),
+                    ],
+                    onChanged: (value) => setState(() {
+                      _accountId = value;
+                      _error = null;
+                    }),
+                  ),
+                const SizedBox(height: 8),
+                Text(
+                  '$left is added to that account and the loan ends at zero.',
+                  style: TextStyle(color: AppColors.inkSoft, fontSize: 12),
+                ),
+              ] else
+                Text(
+                  '$left is written off as an expense ("Written Off"), so it '
+                  'no longer counts as money owed to you. No account changes.',
+                  style: TextStyle(color: AppColors.inkSoft, fontSize: 12),
+                ),
+              const SizedBox(height: 10),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: _dateButton(
+                    context, _when, (d) => setState(() => _when = d)),
+              ),
+              if (_error != null) ...[
+                const SizedBox(height: 10),
+                Text(_error!,
+                    style: const TextStyle(color: _badColor, fontSize: 13)),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: !_writeOff && eligible.isEmpty ? null : _save,
+          child: Text(_writeOff ? 'Write off and close' : 'Settle and close'),
+        ),
+      ],
+    );
+  }
+}
+

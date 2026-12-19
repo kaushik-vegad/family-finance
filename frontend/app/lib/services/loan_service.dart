@@ -16,6 +16,8 @@ class LoanService {
 
   static const interestExpenseCategory = 'Loan Interest';
   static const interestIncomeCategory = 'Interest Income';
+  static const chargesCategory = 'Loan Charges';
+  static const writtenOffCategory = 'Written Off';
 
   Future<List<Map<String, dynamic>>> loadDetails(String householdId) async {
     final rows = await _client
@@ -227,6 +229,100 @@ class LoanService {
     }
   }
 
+  /// Pays off what is left of a loan you owe, from [fromAccountId]: the
+  /// balance as a transfer into the loan (so it ends at zero), plus any
+  /// interest up to today and closing charges as expenses. All entries are
+  /// saved together or not at all, then the loan is closed.
+  Future<void> payOff({
+    required Loan loan,
+    required String fromAccountId,
+    required DateTime date,
+    required int interestMinor,
+    required int chargesMinor,
+  }) async {
+    final userId = _client.auth.currentUser!.id;
+    Map<String, dynamic> expense(int amount, String category, String text) => {
+          'household_id': loan.householdId,
+          'transaction_type': 'expense',
+          'account_id': fromAccountId,
+          'transfer_account_id': null,
+          'amount_minor': amount,
+          'currency_code': loan.currencyCode,
+          'category_name': category,
+          'description': text,
+          'transaction_date': toDbDate(date),
+          'created_by': userId,
+        };
+    final rows = <Map<String, dynamic>>[
+      if (loan.outstandingMinor > 0)
+        _transfer(
+          householdId: loan.householdId,
+          from: fromAccountId,
+          to: loan.accountId,
+          amountMinor: loan.outstandingMinor,
+          currency: loan.currencyCode,
+          date: date,
+          description: loanPaidOffDescription(loan),
+        ),
+      if (interestMinor > 0)
+        expense(interestMinor, interestExpenseCategory,
+            loanInterestDescription(loan)),
+      if (chargesMinor > 0)
+        expense(chargesMinor, chargesCategory, loanChargesDescription(loan)),
+    ];
+    if (interestMinor > 0) {
+      await _ensureCategory(loan.householdId, interestExpenseCategory,
+          'expense', 'Loans & Insurance');
+    }
+    if (chargesMinor > 0) {
+      await _ensureCategory(
+          loan.householdId, chargesCategory, 'expense', 'Loans & Insurance');
+    }
+    if (rows.isNotEmpty) await _client.from('transactions').insert(rows);
+    await setClosed(loan.accountId, true);
+  }
+
+  /// Settles money you lent: either it came back into [intoAccountId], or
+  /// (with [writeOff]) it will not, and what is left is written off as an
+  /// expense so it no longer counts as money owed to you.
+  Future<void> settleLent({
+    required Loan loan,
+    required DateTime date,
+    String? intoAccountId,
+    bool writeOff = false,
+  }) async {
+    final userId = _client.auth.currentUser!.id;
+    if (loan.outstandingMinor > 0) {
+      if (writeOff) {
+        await _ensureCategory(loan.householdId, writtenOffCategory, 'expense',
+            'Loans & Insurance');
+        await _client.from('transactions').insert({
+          'household_id': loan.householdId,
+          'transaction_type': 'expense',
+          'account_id': loan.accountId,
+          'transfer_account_id': null,
+          'amount_minor': loan.outstandingMinor,
+          'currency_code': loan.currencyCode,
+          'category_name': writtenOffCategory,
+          'description': loanWrittenOffDescription(loan),
+          'transaction_date': toDbDate(date),
+          'created_by': userId,
+        });
+      } else {
+        await _client.from('transactions').insert(_transfer(
+          householdId: loan.householdId,
+          from: loan.accountId,
+          to: intoAccountId!,
+          amountMinor: loan.outstandingMinor,
+          currency: loan.currencyCode,
+          date: date,
+          description: loanSettledDescription(loan),
+        ));
+      }
+    }
+    await setClosed(loan.accountId, true);
+  }
+
   Future<void> updateTerms({
     required String accountId,
     required int annualRateBps,
@@ -315,7 +411,10 @@ class LoanService {
           .from('transactions')
           .select(_movementColumns)
           .eq('household_id', loan.householdId)
-          .eq('description', loanInterestDescription(loan))
+          .inFilter('description', [
+            loanInterestDescription(loan),
+            loanChargesDescription(loan),
+          ])
           .order('transaction_date', ascending: false)
           .limit(600),
     ]);
