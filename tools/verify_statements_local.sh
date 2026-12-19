@@ -101,4 +101,7 @@ fi
 if [ -f "$ROOT/verify_loan_rate_changes.sql" ]; then
   run_checks verify_loan_rate_changes.sql "loan rate change checks" "ALL LOAN RATE CHANGE CHECKS PASSED"
 fi
+if [ -f "$ROOT/verify_budget_groups.sql" ]; then
+  run_checks verify_budget_groups.sql "budget group checks" "ALL BUDGET GROUP CHECKS PASSED"
+fi
 echo "OK: all checks passed (throwaway database removed)."
