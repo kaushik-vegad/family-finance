@@ -11,6 +11,8 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../models/account_rules.dart';
 import '../models/credit_card_math.dart';
+import '../models/credit_card_statement.dart';
+import '../services/credit_card_statement_service.dart';
 import '../models/money_format.dart';
 import '../models/reminders.dart';
 import '../services/report_export.dart';
@@ -80,6 +82,104 @@ class _AccountScreenState extends State<AccountScreen> {
   int _monthOut = 0;
   int _monthCount = 0;
 
+  /// A card's recent bills, newest first.
+  List<CreditCardStatement> _bills = const [];
+
+  Future<void> _loadBills() async {
+    if (_type != 'credit_card') return;
+    try {
+      final all = await CreditCardStatementService().loadStatements(_id);
+      all.sort((a, b) => b.statementDate.compareTo(a.statementDate));
+      if (mounted) setState(() => _bills = all.take(4).toList());
+    } catch (_) {
+      // Bills are a nicety; the page works without them.
+    }
+  }
+
+  Widget _billsCard() {
+    if (_bills.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: 14),
+      child: SoftCard(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Expanded(
+                  child: Text('Bills',
+                      style:
+                          TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+                ),
+                if (widget.actions.statements != null)
+                  TextButton(
+                    onPressed: () => _refreshAfter(widget.actions.statements!),
+                    child: const Text('All bills'),
+                  ),
+              ],
+            ),
+            for (final b in _bills)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('${DateFormat('MMMM').format(b.statementDate)} bill',
+                              style: const TextStyle(
+                                  fontWeight: FontWeight.w600)),
+                          Text(
+                            b.status == StatementStatus.paid
+                                ? 'Paid${b.lastPaymentDate == null ? '' : ' ${DateFormat('d MMM').format(b.lastPaymentDate!)}'}'
+                                : 'Pay by ${DateFormat('d MMM').format(b.dueDate)}'
+                                    '${b.paidMinor > 0 ? ' · ${_money(b.paidMinor)} paid' : ''}',
+                            style: TextStyle(
+                                color: b.status == StatementStatus.overdue
+                                    ? AppColors.negative
+                                    : AppColors.inkSoft,
+                                fontSize: 12.5),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        Text(_money(b.totalMinor),
+                            style:
+                                const TextStyle(fontWeight: FontWeight.w700)),
+                        Text(
+                          switch (b.status) {
+                            StatementStatus.paid => 'Paid',
+                            StatementStatus.partiallyPaid =>
+                              '${_money(b.remainingMinor)} left',
+                            StatementStatus.overdue => 'Late',
+                            StatementStatus.unpaid => 'Not paid',
+                          },
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: switch (b.status) {
+                              StatementStatus.paid => AppColors.positive,
+                              StatementStatus.overdue => AppColors.negative,
+                              _ => const Color(0xFFB45309),
+                            },
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
   /// A card paid in full here: its bill reminder no longer applies.
   bool _paidOff = false;
 
@@ -94,6 +194,7 @@ class _AccountScreenState extends State<AccountScreen> {
     super.initState();
     _load(reset: true);
     _loadMonth();
+    _loadBills();
   }
 
   @override
@@ -246,7 +347,7 @@ class _AccountScreenState extends State<AccountScreen> {
       }
     } catch (_) {}
     _paidOff = _type == 'credit_card' && _balance >= 0;
-    await Future.wait([_load(reset: true), _loadMonth()]);
+    await Future.wait([_load(reset: true), _loadMonth(), _loadBills()]);
   }
 
   // ---------------------------------------------------------------------
@@ -971,6 +1072,7 @@ class _AccountScreenState extends State<AccountScreen> {
                       const SizedBox(height: 14),
                       _buttons(),
                     ],
+                    _billsCard(),
                     _comingUp(),
                     const SizedBox(height: 14),
                     TextField(

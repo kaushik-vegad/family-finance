@@ -391,74 +391,146 @@ class _EditAccountDialogState extends State<EditAccountDialog> {
     final account = widget.account;
     final currency = account['currency_code']?.toString() ?? '';
     final type = account['account_type']?.toString() ?? 'other';
-    return AlertDialog(
-      scrollable: true,
-      title: const Text('Edit account'),
-      content: SizedBox(
-        width: 440,
-        child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: _name,
-                maxLength: 80,
-                textCapitalization: TextCapitalization.words,
-                decoration:
-                    const InputDecoration(labelText: 'Account nickname'),
+    final phone = MediaQuery.sizeOf(context).width < 700;
+    final form = ListView(
+      padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
+      children: [
+        Row(
+          children: [
+            Container(
+              width: 44,
+              height: 44,
+              decoration: BoxDecoration(
+                color: AppColors.violet.withValues(alpha: 0.10),
+                borderRadius: BorderRadius.circular(14),
               ),
-              const SizedBox(height: 8),
-              TextField(
+              child: Icon(
+                switch (type) {
+                  'credit_card' => Icons.credit_card,
+                  'cash' => Icons.payments_outlined,
+                  'wallet' => Icons.account_balance_wallet_outlined,
+                  'investment' => Icons.trending_up,
+                  _ => Icons.account_balance_outlined,
+                },
+                color: AppColors.violet,
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                '${_accountTypeLabelForDialog(type)} · ${currencyLabel(currency)}',
+                style: const TextStyle(color: AppColors.inkSoft),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 18),
+        TextField(
+          controller: _name,
+          maxLength: 80,
+          textCapitalization: TextCapitalization.words,
+          decoration: const InputDecoration(labelText: 'Name'),
+        ),
+        const SizedBox(height: 4),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              flex: 3,
+              child: TextField(
                 controller: _institution,
                 maxLength: 100,
                 textCapitalization: TextCapitalization.words,
-                decoration:
-                    const InputDecoration(labelText: 'Bank / institution name'),
+                decoration: InputDecoration(
+                    labelText: type == 'credit_card' || type == 'bank'
+                        ? 'Bank'
+                        : 'Provider'),
               ),
-              const SizedBox(height: 8),
-              TextField(
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              flex: 2,
+              child: TextField(
                 controller: _lastFour,
                 keyboardType: TextInputType.number,
                 maxLength: 4,
-                decoration: const InputDecoration(
-                  labelText: 'Last 4 digits',
-                  helperText: 'Never enter the full account number.',
-                ),
+                decoration: const InputDecoration(labelText: 'Last 4 digits'),
               ),
-              const SizedBox(height: 8),
-              TextField(
-                controller: _openingBalance,
-                keyboardType: const TextInputType.numberWithOptions(
-                  decimal: true,
-                  signed: true,
-                ),
-                decoration: InputDecoration(
-                  labelText: 'Opening balance (${currencySymbol(currency).trim()})',
-                  helperText: type == 'credit_card'
-                      ? 'Use a negative amount for an outstanding card balance.'
-                      : 'Changing this changes the calculated balance; transactions remain unchanged.',
-                ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 4),
+        TextField(
+          controller: _openingBalance,
+          keyboardType: const TextInputType.numberWithOptions(
+            decimal: true,
+            signed: true,
+          ),
+          decoration: InputDecoration(
+            labelText: 'Opening balance',
+            prefixText: '${currencySymbol(currency).trim()} ',
+          ),
+        ),
+        const SizedBox(height: 8),
+        Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: const Color(0xFFF7F3FF),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Text(
+            type == 'credit_card'
+                ? 'What the card owed when you started using the app, as a '
+                    'negative amount. Card limit and bill dates are under '
+                    'Card settings on the card’s page.'
+                : 'What the account held when you started using the app. '
+                    'Changing it moves the balance; your entries stay as '
+                    'they are.',
+            style: const TextStyle(fontSize: 13),
+          ),
+        ),
+        const SizedBox(height: 8),
+        const Text('Only the last 4 digits are kept, never the full number.',
+            style: TextStyle(color: AppColors.inkSoft, fontSize: 12)),
+        if (_error != null) ...[
+          const SizedBox(height: 12),
+          DialogErrorText(_error!),
+        ],
+      ],
+    );
+    final body = Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(8, 8, 12, 0),
+          child: Row(
+            children: [
+              IconButton(
+                tooltip: 'Close',
+                onPressed: () => Navigator.pop(context),
+                icon: const Icon(Icons.close),
               ),
-              const SizedBox(height: 8),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: Text(
-                  'Account type: ${_accountTypeLabelForDialog(type)} · Currency: ${currencyLabel(currency)}',
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
+              const Expanded(
+                child: Text('Edit account',
+                    style:
+                        TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
               ),
-              if (_error != null) ...[
-                const SizedBox(height: 12),
-                DialogErrorText(_error!),
-              ],
+              FilledButton(onPressed: _save, child: const Text('Save')),
             ],
           ),
-      ),
-      actions: [
-        TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel')),
-        FilledButton(onPressed: _save, child: const Text('Save changes')),
+        ),
+        Expanded(child: form),
       ],
+    );
+    if (phone) {
+      return Dialog.fullscreen(
+          backgroundColor: AppColors.background, child: body);
+    }
+    return Dialog(
+      backgroundColor: AppColors.background,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 480, maxHeight: 640),
+        child: body,
+      ),
     );
   }
 }
