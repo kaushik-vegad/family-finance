@@ -722,7 +722,17 @@ class _LoansScreenState extends State<LoansScreen> {
                     ],
                   ),
                   const SizedBox(height: 14),
-                  LinearProgressIndicator(value: loan.repaidFraction),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(4),
+                    child: LinearProgressIndicator(
+                      value: loan.repaidFraction.clamp(0.0, 1.0),
+                      minHeight: 8,
+                      color: loan.isLiability
+                          ? AppColors.positive
+                          : const Color(0xFF0369A1),
+                      backgroundColor: AppColors.outline,
+                    ),
+                  ),
                   if (facts.isNotEmpty || due != null) ...[
                     const SizedBox(height: 12),
                     Text.rich(

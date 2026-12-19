@@ -81,7 +81,43 @@ class _LoginScreenState extends State<LoginScreen> {
                       Expanded(child: _formCard(context)),
                     ],
                   )
-                : _formCard(context),
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: Container(
+                          width: 60,
+                          height: 60,
+                          decoration: BoxDecoration(
+                            gradient: const LinearGradient(colors: [
+                              Color(0xFF8B5CF6),
+                              Color(0xFF38BDF8),
+                            ]),
+                            borderRadius: BorderRadius.circular(18),
+                          ),
+                          child: const Icon(
+                              Icons.account_balance_wallet_rounded,
+                              color: Colors.white,
+                              size: 30),
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      Text('Family Finance',
+                          style: Theme.of(context)
+                              .textTheme
+                              .headlineMedium
+                              ?.copyWith(fontWeight: FontWeight.w700)),
+                      const SizedBox(height: 4),
+                      const Text(
+                        'Your money and your family’s, together. Personal '
+                        'accounts stay private.',
+                        style: TextStyle(color: AppColors.inkSoft),
+                      ),
+                      const SizedBox(height: 20),
+                      _formCard(context),
+                    ],
+                  ),
           ),
         ),
       ),
@@ -114,6 +150,18 @@ class _LoginScreenState extends State<LoginScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                SegmentedButton<bool>(
+                  showSelectedIcon: false,
+                  segments: const [
+                    ButtonSegment(value: false, label: Text('Sign in')),
+                    ButtonSegment(value: true, label: Text('Create account')),
+                  ],
+                  selected: {_register},
+                  onSelectionChanged: _busy
+                      ? null
+                      : (value) => setState(() => _register = value.first),
+                ),
+                const SizedBox(height: 18),
                 Text(_register ? 'Create your account' : 'Welcome back', style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.bold)),
                 const SizedBox(height: 8),
                 Text(_register ? 'Start your private finance workspace.' : 'Sign in to view your household finances.', style: const TextStyle(color: AppColors.inkSoft)),
@@ -162,11 +210,6 @@ class _LoginScreenState extends State<LoginScreen> {
                   onPressed: _busy ? null : _submit,
                   style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 16)),
                   child: _busy ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2)) : Text(_register ? 'Create account' : 'Sign in'),
-                ),
-                const SizedBox(height: 12),
-                TextButton(
-                  onPressed: _busy ? null : () => setState(() => _register = !_register),
-                  child: Text(_register ? 'Already registered? Sign in' : 'New here? Create an account'),
                 ),
               ],
             ),

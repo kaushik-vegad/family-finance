@@ -1633,10 +1633,29 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       final canRemove = !isSelf &&
                           (_role == 'owner' ||
                               (role == 'member' || role == 'viewer'));
+                      final name = names[id] ?? '${id.substring(0, 8)}…';
                       return ListTile(
-                        title: Text(names[id] ?? '${id.substring(0, 8)}…'),
-                        subtitle: Text(
-                            '${role[0].toUpperCase()}${role.substring(1)}${isSelf ? ' · You' : ''}'),
+                        contentPadding: EdgeInsets.zero,
+                        leading: CircleAvatar(
+                          backgroundColor:
+                              AppColors.violet.withValues(alpha: 0.12),
+                          child: Text(
+                            name.isEmpty ? '?' : name[0].toUpperCase(),
+                            style: const TextStyle(
+                                color: AppColors.violet,
+                                fontWeight: FontWeight.w800),
+                          ),
+                        ),
+                        title: Text('$name${isSelf ? ' (you)' : ''}',
+                            style:
+                                const TextStyle(fontWeight: FontWeight.w600)),
+                        subtitle: Text(switch (role) {
+                          'owner' => 'Owner · manages everything',
+                          'admin' => 'Admin · manages accounts and people',
+                          'member' => 'Member · adds and edits entries',
+                          'viewer' => 'Viewer · can only look',
+                          _ => role,
+                        }),
                         trailing: canRemove
                             ? IconButton(
                                 tooltip: 'Remove member',
@@ -1652,10 +1671,19 @@ class _DashboardScreenState extends State<DashboardScreen> {
           actions: [
             TextButton(
                 onPressed: () => Navigator.pop(dialogContext),
-                child: const Text('Close'))
+                child: const Text('Close')),
+            FilledButton.icon(
+              onPressed: () => Navigator.pop(dialogContext, '__invite__'),
+              icon: const Icon(Icons.person_add_alt_1_outlined, size: 18),
+              label: const Text('Invite someone'),
+            ),
           ],
         ),
       );
+      if (targetId == '__invite__') {
+        if (mounted) await _inviteMember();
+        return;
+      }
       if (targetId == null || !mounted) return;
       final targetRow =
           memberRows.firstWhere((row) => row['user_id'].toString() == targetId);
