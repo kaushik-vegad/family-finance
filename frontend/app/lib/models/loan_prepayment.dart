@@ -60,17 +60,28 @@ PrepaymentPreview? previewPrepayment(
     emiMinor: loan.emiMinor!,
     firstDue: first,
   );
-  final lowerEmi = emiMinor(
+  var lowerEmi = emiMinor(
     principalMinor: left,
     annualRateBps: loan.annualRateBps,
     months: current.months,
   );
-  final lower = buildLoanSchedule(
+  var lower = buildLoanSchedule(
     outstandingMinor: left,
     annualRateBps: loan.annualRateBps,
     emiMinor: lowerEmi,
     firstDue: first,
   );
+  // Rounding can leave a few paise for one more month: round the EMI up a
+  // rupee at a time until it ends on the same date.
+  for (var i = 0; i < 50 && lower.months > current.months; i++) {
+    lowerEmi += 100;
+    lower = buildLoanSchedule(
+      outstandingMinor: left,
+      annualRateBps: loan.annualRateBps,
+      emiMinor: lowerEmi,
+      firstDue: first,
+    );
+  }
   return PrepaymentPreview(
     now: PrepaymentOption(
       emiMinor: loan.emiMinor!,
