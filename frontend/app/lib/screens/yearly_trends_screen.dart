@@ -786,40 +786,39 @@ class _YearlyTrendsScreenState extends State<YearlyTrendsScreen> {
             key: const PageStorageKey<String>('yearly-trends-page-list'),
             padding: const EdgeInsets.fromLTRB(20, 28, 20, 40),
             children: [
-              ScreenTitle(title: 'Yearly Trends', subtitle: 'Explore yearly income, expenses and savings patterns for ${widget.householdName}.'),
-              const SizedBox(height: 18),
-              Wrap(
-                spacing: 12,
-                runSpacing: 10,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  SizedBox(
-                    width: 150,
-                    child: DropdownButtonFormField<int>(
-                      initialValue: _year,
-                      isExpanded: true,
-                      decoration: const InputDecoration(
-                        labelText: 'Year',
-                        prefixIcon: Icon(Icons.calendar_today_outlined),
+              const ScreenTitle(
+                  title: 'Yearly trends', subtitle: 'The year, month by month.'),
+              const SizedBox(height: 14),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    for (final year in _availableYears)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 6),
+                        child: ChoiceChip(
+                          label: Text('$year'),
+                          selected: _year == year,
+                          showCheckmark: false,
+                          selectedColor: AppColors.violet,
+                          labelStyle: TextStyle(
+                            color: _year == year
+                                ? Colors.white
+                                : AppColors.ink,
+                            fontWeight: FontWeight.w700,
+                          ),
+                          onSelected: _loading
+                              ? null
+                              : (_) => _changeYear(year),
+                        ),
                       ),
-                      items: _availableYears
-                          .map((value) => DropdownMenuItem(
-                                value: value,
-                                child: Text(value.toString()),
-                              ))
-                          .toList(),
-                      onChanged: _loading ? null : _changeYear,
-                    ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 8),
-                    child: Text(
-                      '$dateLabel · $monthsLabel',
-                      style:
-                          TextStyle(color: AppColors.inkSoft, fontSize: 12),
-                    ),
-                  ),
-                ],
+                  ],
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                '$dateLabel · $monthsLabel',
+                style: TextStyle(color: AppColors.inkSoft, fontSize: 12.5),
               ),
               const SizedBox(height: 18),
               if (_loading)

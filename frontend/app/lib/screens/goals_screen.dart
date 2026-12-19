@@ -4,7 +4,6 @@ import '../theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../widgets/skeleton.dart';
-import '../widgets/stat_tiles.dart';
 
 /// Household savings goals with milestone checkpoints and contribution history.
 /// Contributions are stored separately from account transactions and do not
@@ -34,7 +33,6 @@ class GoalsScreen extends StatefulWidget {
 class _GoalsScreenState extends State<GoalsScreen> {
   static const _primaryColor = AppColors.violet;
   static const _successColor = AppColors.positive;
-  static const _warningColor = Color(0xFFE6A126);
   static const _mutedColor = Color(0xFF68758A);
 
   final SupabaseClient _client = Supabase.instance.client;
@@ -211,16 +209,24 @@ class _GoalsScreenState extends State<GoalsScreen> {
           .order('sort_order')
           .limit(1000);
 
-      final contributionRows = await _client
-          .from('goal_contributions')
-          .select(
-            'id, goal_id, household_id, amount_minor, contribution_date, '
-            'note, created_by, created_at',
-          )
-          .eq('household_id', widget.householdId)
-          .order('contribution_date', ascending: false)
-          .order('created_at', ascending: false)
-          .limit(1000);
+      Future<List<Map<String, dynamic>>> contributionsWith(String extra) async =>
+          List<Map<String, dynamic>>.from(await _client
+              .from('goal_contributions')
+              .select(
+                'id, goal_id, household_id, amount_minor, contribution_date, '
+                'note, created_by, created_at$extra',
+              )
+              .eq('household_id', widget.householdId)
+              .order('contribution_date', ascending: false)
+              .order('created_at', ascending: false)
+              .limit(1000));
+      List<Map<String, dynamic>> contributionRows;
+      try {
+        contributionRows = await contributionsWith(', account_id, method');
+      } on PostgrestException {
+        // Before the database update: no accounts on contributions.
+        contributionRows = await contributionsWith('');
+      }
 
       if (!mounted) return;
       final loadedGoals = List<Map<String, dynamic>>.from(goalRows);
@@ -554,6 +560,46 @@ class _GoalsScreenState extends State<GoalsScreen> {
     );
   }
 
+  /// Where a goal's money is: each account with how much and how it was
+  /// kept, e.g. "HDFC ₹40,000 (set aside) · Cash ₹10,000".
+  String _keptIn(List<Map<String, dynamic>> contributions, String currency) {
+    final byAccount = <String, int>{};
+    final methodOf = <String, String>{};
+    var unlinked = 0;
+    for (final c in contributions) {
+      final amount = (c['amount_minor'] as num?)?.toInt() ?? 0;
+      final id = c['account_id']?.toString();
+      if (id == null) {
+        unlinked += amount;
+        continue;
+      }
+      byAccount[id] = (byAccount[id] ?? 0) + amount;
+      methodOf[id] = c['method']?.toString() ?? '';
+    }
+    if (byAccount.isEmpty) return '';
+    String name(String id) =>
+        widget.accounts
+            .where((a) => a['id']?.toString() == id)
+            .firstOrNull?['name']
+            ?.toString() ??
+        'an account';
+    final parts = [
+      for (final e in byAccount.entries)
+        '${name(e.key)} ${_moneyIn(e.value, currency)}'
+            '${methodOf[e.key] == 'set_aside' ? ' (set aside)' : methodOf[e.key] == 'invested' ? ' (invested)' : ''}',
+      if (unlinked > 0) '${_moneyIn(unlinked, currency)} not tied to an account',
+    ];
+    return parts.join(' · ');
+  }
+
+  String _moneyIn(int minor, String currency) {
+    try {
+      return moneyFormat(currency, decimalDigits: 0).format(minor / 100);
+    } catch (_) {
+      return '$currency ${(minor / 100).toStringAsFixed(0)}';
+    }
+  }
+
   Widget _goalCard(Map<String, dynamic> goal) {
     final goalId = goal['id']?.toString() ?? '';
     final currency = goal['currency_code']?.toString() ?? _selectedCurrency;
@@ -684,6 +730,23 @@ class _GoalsScreenState extends State<GoalsScreen> {
                   fontSize: 12,
                   fontWeight: FontWeight.w600),
             ),
+            if (_keptIn(contributions, currency).isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Icon(Icons.account_balance_wallet_outlined,
+                      size: 16, color: AppColors.violet),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      'Kept in ${_keptIn(contributions, currency)}',
+                      style: const TextStyle(fontSize: 12.5),
+                    ),
+                  ),
+                ],
+              ),
+            ],
             const SizedBox(height: 14),
             Wrap(
               spacing: 8,
@@ -926,7 +989,9 @@ class _GoalsScreenState extends State<GoalsScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        ScreenTitle(title: 'Goals & Milestones', subtitle: 'Plan savings targets and track each step for ${widget.householdName}.'),
+                        const ScreenTitle(
+                            title: 'Goals',
+                            subtitle: 'Save towards what matters.'),
                       ],
                     ),
                   ),
@@ -945,22 +1010,15 @@ class _GoalsScreenState extends State<GoalsScreen> {
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   if (widget.workspaceType == 'family')
-                    SizedBox(
-                      width: 180,
-                      child: DropdownButtonFormField<String>(
-                        initialValue: _planScope,
-                        decoration:
-                            const InputDecoration(labelText: 'Plan scope'),
-                        items: const [
-                          DropdownMenuItem(
-                              value: 'family', child: Text('Family goals')),
-                          DropdownMenuItem(
-                              value: 'personal', child: Text('Personal goals')),
-                        ],
-                        onChanged: (value) {
-                          if (value != null) setState(() => _planScope = value);
-                        },
-                      ),
+                    SegmentedButton<String>(
+                      showSelectedIcon: false,
+                      segments: const [
+                        ButtonSegment(value: 'personal', label: Text('Personal')),
+                        ButtonSegment(value: 'family', label: Text('Family')),
+                      ],
+                      selected: {_planScope},
+                      onSelectionChanged: (v) =>
+                          setState(() => _planScope = v.first),
                     ),
                   Text(
                     '${goals.length} ${goals.length == 1 ? 'goal' : 'goals'} · $_activeGoalCount active',
@@ -969,29 +1027,41 @@ class _GoalsScreenState extends State<GoalsScreen> {
                 ],
               ),
               const SizedBox(height: 16),
-              StatTiles([
-                  StatTile(
-                    label: 'Total target',
-                    value: _money(_totalTarget),
-                    icon: Icons.flag_outlined,
-                    color: _primaryColor,
-                    note: '${goals.length} goals in this currency',
-                  ),
-                  StatTile(
-                    label: 'Total saved',
-                    value: _money(_totalSaved),
-                    icon: Icons.savings_outlined,
-                    color: _successColor,
-                    note: 'Recorded contributions',
-                  ),
-                  StatTile(
-                    label: 'Still needed',
-                    value: _money(_totalRemaining),
-                    icon: Icons.trending_up,
-                    color: _warningColor,
-                    note: 'Across these goals',
-                  ),
-              ]),
+              Container(
+                padding: const EdgeInsets.all(18),
+                decoration: BoxDecoration(
+                  gradient: AppGradients.heroSoft,
+                  borderRadius: BorderRadius.circular(22),
+                ),
+                child: Row(
+                  children: [
+                    for (final (label, minor, color) in [
+                      ('Saved', _totalSaved, _successColor),
+                      ('Target', _totalTarget, AppColors.ink),
+                      ('Still needed', _totalRemaining, AppColors.ink),
+                    ])
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(label,
+                                style: const TextStyle(
+                                    color: AppColors.inkSoft, fontSize: 12.5)),
+                            FittedBox(
+                              fit: BoxFit.scaleDown,
+                              alignment: Alignment.centerLeft,
+                              child: Text(_money(minor),
+                                  style: TextStyle(
+                                      fontWeight: FontWeight.w800,
+                                      fontSize: 17,
+                                      color: color)),
+                            ),
+                          ],
+                        ),
+                      ),
+                  ],
+                ),
+              ),
               const SizedBox(height: 22),
               Row(
                 children: [
