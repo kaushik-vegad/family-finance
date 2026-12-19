@@ -24,6 +24,12 @@ enum LoanMovementKind {
   /// Someone paying back money you lent.
   repaid,
 
+  /// The loan paid off in full, closing it.
+  paidOff,
+
+  /// Money lent that will not come back, written off.
+  writtenOff,
+
   /// Anything else booked straight on the loan account.
   adjustment,
 }
@@ -44,10 +50,13 @@ class LoanMovement {
   int principalMinor = 0;
   int interestMinor = 0;
 
+  /// Closing or foreclosure charges paid with a pay-off.
+  int chargesMinor = 0;
+
   /// The transactions behind this line, principal first.
   final List<Map<String, dynamic>> transactions = [];
 
-  int get totalMinor => principalMinor + interestMinor;
+  int get totalMinor => principalMinor + interestMinor + chargesMinor;
 }
 
 String loanMovementLabel(LoanMovementKind kind, Loan loan) {
@@ -60,6 +69,10 @@ String loanMovementLabel(LoanMovementKind kind, Loan loan) {
       return 'Money lent';
     case LoanMovementKind.repaid:
       return 'Repayment received';
+    case LoanMovementKind.paidOff:
+      return 'Paid off';
+    case LoanMovementKind.writtenOff:
+      return 'Written off';
     case LoanMovementKind.adjustment:
       return 'Adjustment';
   }
@@ -67,6 +80,12 @@ String loanMovementLabel(LoanMovementKind kind, Loan loan) {
 
 /// The description the app gives the interest part of a payment.
 String loanInterestDescription(Loan loan) => 'Interest: ${loan.name}';
+
+/// Descriptions of the entries made when a loan is closed.
+String loanChargesDescription(Loan loan) => 'Closing charges: ${loan.name}';
+String loanPaidOffDescription(Loan loan) => 'Paid off: ${loan.name}';
+String loanSettledDescription(Loan loan) => 'Settled: ${loan.name}';
+String loanWrittenOffDescription(Loan loan) => 'Written off: ${loan.name}';
 
 int _int(Object? value) =>
     value is num ? value.toInt() : int.tryParse('${value ?? ''}') ?? 0;
@@ -114,7 +133,9 @@ List<LoanMovement> loanHistory(Loan loan, List<Map<String, dynamic>> rows) {
     final onLoan = from == loan.accountId || to == loan.accountId;
 
     if (!onLoan) {
-      if (row['description']?.toString() == loanInterestDescription(loan)) {
+      final text = row['description']?.toString();
+      if (text == loanInterestDescription(loan) ||
+          text == loanChargesDescription(loan)) {
         interestRows.add(row);
       }
       continue;
@@ -122,7 +143,19 @@ List<LoanMovement> loanHistory(Loan loan, List<Map<String, dynamic>> rows) {
 
     LoanMovementKind kind;
     String? other;
-    if (type == 'transfer' && to == loan.accountId) {
+    final text = row['description']?.toString() ?? '';
+    if (type == 'transfer' &&
+        to == loan.accountId &&
+        loan.isLiability &&
+        text == loanPaidOffDescription(loan)) {
+      kind = LoanMovementKind.paidOff;
+      other = from;
+    } else if (type == 'expense' &&
+        from == loan.accountId &&
+        text == loanWrittenOffDescription(loan)) {
+      kind = LoanMovementKind.writtenOff;
+      other = null;
+    } else if (type == 'transfer' && to == loan.accountId) {
       kind = loan.isLiability ? LoanMovementKind.paid : LoanMovementKind.lent;
       other = from;
     } else if (type == 'transfer' && from == loan.accountId) {
@@ -142,10 +175,22 @@ List<LoanMovement> loanHistory(Loan loan, List<Map<String, dynamic>> rows) {
   // account; on its own it is still a payment, just all interest.
   for (final row in interestRows) {
     final date = _date(row['transaction_date'])!;
-    final kind =
-        loan.isLiability ? LoanMovementKind.paid : LoanMovementKind.repaid;
-    final movement = line(date, kind, row['account_id']?.toString());
-    movement.interestMinor += _int(row['amount_minor']);
+    final other = row['account_id']?.toString();
+    // A pay-off's interest and charges join the pay-off line.
+    final payOffKey =
+        '${date.toIso8601String()}|${LoanMovementKind.paidOff.name}|$other';
+    final kind = byKey.containsKey(payOffKey)
+        ? LoanMovementKind.paidOff
+        : loan.isLiability
+            ? LoanMovementKind.paid
+            : LoanMovementKind.repaid;
+    final movement = line(date, kind, other);
+    final amount = _int(row['amount_minor']);
+    if (row['description']?.toString() == loanChargesDescription(loan)) {
+      movement.chargesMinor += amount;
+    } else {
+      movement.interestMinor += amount;
+    }
     movement.transactions.add(row);
   }
 
