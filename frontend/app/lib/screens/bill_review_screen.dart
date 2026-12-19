@@ -8,6 +8,7 @@ import '../models/bill_review.dart';
 import '../models/finance_category.dart';
 import '../models/money_format.dart';
 import '../services/category_service.dart';
+import '../services/on_device_ai.dart';
 import '../theme/app_theme.dart';
 import '../widgets/category_field.dart';
 
@@ -83,6 +84,54 @@ class BillReviewScreen extends StatefulWidget {
 class _BillReviewScreenState extends State<BillReviewScreen> {
   late final List<FinanceCategory> _categories = [...widget.categories];
   BillSaveMode _mode = BillSaveMode.byCategory;
+
+  /// True while the phone's own AI is suggesting categories.
+  bool _aiWorking = false;
+  int _aiFilled = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _askOnDeviceAi();
+  }
+
+  /// On phones with Google's on-device model, asks it about the lines that
+  /// have no category of their own yet. Nothing leaves the phone, and lines
+  /// the person has already touched are left alone.
+  Future<void> _askOnDeviceAi() async {
+    final ask = linesForAi(_lines);
+    if (ask.isEmpty) return;
+    if (!await OnDeviceAi.instance.ready() || !mounted) return;
+    final names = [
+      for (final c in categoriesOfKind(_categories, 'expense')) c.name,
+    ];
+    if (names.isEmpty) return;
+    setState(() => _aiWorking = true);
+    final answer = await OnDeviceAi.instance.generate(billCategoryPrompt(
+      lines: _lines,
+      ask: ask,
+      categories: names,
+      shop: _shop,
+    ));
+    if (!mounted) return;
+    final found = answer == null
+        ? const <int, String>{}
+        : parseBillCategoryAnswer(answer, asked: ask, categories: names);
+    setState(() {
+      _aiWorking = false;
+      for (final entry in found.entries) {
+        final line = _lines[entry.key];
+        if (line.source != LineCategorySource.none &&
+            line.source != LineCategorySource.bill) {
+          continue;
+        }
+        line
+          ..category = entry.value
+          ..source = LineCategorySource.ai;
+        _aiFilled++;
+      }
+    });
+  }
 
   List<ReviewLine> get _lines => widget.lines;
 
@@ -230,6 +279,33 @@ class _BillReviewScreenState extends State<BillReviewScreen> {
                     style: const TextStyle(
                         fontSize: 12.5, color: AppColors.inkSoft),
                   ),
+                  if (_aiWorking || _aiFilled > 0) ...[
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        if (_aiWorking)
+                          const SizedBox(
+                              width: 14,
+                              height: 14,
+                              child:
+                                  CircularProgressIndicator(strokeWidth: 2))
+                        else
+                          const Icon(Icons.auto_awesome,
+                              size: 16, color: AppColors.violet),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            _aiWorking
+                                ? "Your phone's AI is suggesting categories…"
+                                : "Your phone's AI suggested $_aiFilled "
+                                    '${_aiFilled == 1 ? 'category' : 'categories'}. Please check them.',
+                            style: const TextStyle(
+                                fontSize: 12.5, color: AppColors.inkSoft),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
                   const SizedBox(height: 12),
                   const Text('Save as',
                       style: TextStyle(
@@ -324,7 +400,7 @@ class _BillReviewScreenState extends State<BillReviewScreen> {
     final hasCategory = line.category.trim().isNotEmpty;
     final hint = switch (line.source) {
       LineCategorySource.remembered => 'Remembered',
-      LineCategorySource.ai => 'Suggested',
+      LineCategorySource.ai => 'Suggested by AI',
       _ => null,
     };
     final dim = !line.selected;

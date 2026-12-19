@@ -218,3 +218,59 @@ List<PlannedEntry> planBillEntries({
       ];
   }
 }
+
+/// Lines worth asking the on-device model about: ones with no category, or
+/// only the bill's overall one. Indexes into [lines], at most [max].
+List<int> linesForAi(List<ReviewLine> lines, {int max = 40}) => [
+      for (var i = 0; i < lines.length; i++)
+        if (lines[i].source == LineCategorySource.none ||
+            lines[i].source == LineCategorySource.bill)
+          i,
+    ].take(max).toList();
+
+/// The question for the on-device model: number each line, give the
+/// categories, ask for one "number: category" per line.
+String billCategoryPrompt({
+  required List<ReviewLine> lines,
+  required List<int> ask,
+  required List<String> categories,
+  String shop = '',
+}) {
+  final buffer = StringBuffer()
+    ..writeln('You sort items from an Indian shop bill into spending '
+        'categories.')
+    ..writeln('Categories (use these names exactly):')
+    ..writeln(categories.join(', '));
+  if (shop.trim().isNotEmpty) buffer.writeln('Shop: ${shop.trim()}');
+  buffer
+    ..writeln('Items:')
+    ..writeAll([
+      for (final i in ask) '${i + 1}: ${lines[i].description}\n',
+    ])
+    ..writeln('Answer with one line per item, in the form "number: category", '
+        'and nothing else. If unsure, use the closest category.');
+  return buffer.toString();
+}
+
+/// Reads the model's answer: line index → category, keeping only lines that
+/// were asked about and categories that exist (matched ignoring case).
+Map<int, String> parseBillCategoryAnswer(
+  String answer, {
+  required List<int> asked,
+  required List<String> categories,
+}) {
+  final byKey = {for (final c in categories) c.trim().toLowerCase(): c};
+  final wanted = asked.toSet();
+  final result = <int, String>{};
+  final pattern = RegExp(r'^\W*(\d+)\s*[:.)\-–]\s*(.+?)\W*$');
+  for (final raw in answer.split('\n')) {
+    final match = pattern.firstMatch(raw.trim());
+    if (match == null) continue;
+    final index = int.parse(match.group(1)!) - 1;
+    final name = byKey[match.group(2)!.trim().toLowerCase()];
+    if (name != null && wanted.contains(index)) {
+      result.putIfAbsent(index, () => name);
+    }
+  }
+  return result;
+}

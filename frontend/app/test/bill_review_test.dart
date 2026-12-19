@@ -153,4 +153,44 @@ void main() {
           isEmpty);
     });
   });
+
+  group('on-device AI', () {
+    final cats = ['Groceries', 'Household', 'Personal Care'];
+
+    test('asks only about lines without a good category', () {
+      final lines = [
+        ReviewLine(
+            description: 'Milk',
+            amountMinor: 1,
+            category: 'Dairy',
+            source: LineCategorySource.remembered),
+        line('Harpic 500ml', 1),
+        ReviewLine(
+            description: 'Soap',
+            amountMinor: 1,
+            category: 'Groceries',
+            source: LineCategorySource.bill),
+      ];
+      final ask = linesForAi(lines);
+      expect(ask, [1, 2]);
+      final prompt = billCategoryPrompt(
+          lines: lines, ask: ask, categories: cats, shop: 'D-Mart');
+      expect(prompt, contains('2: Harpic 500ml'));
+      expect(prompt, contains('3: Soap'));
+      expect(prompt, isNot(contains('1: Milk')));
+      expect(prompt, contains('Groceries, Household, Personal Care'));
+    });
+
+    test('reads the answer, ignoring unknown names and lines not asked', () {
+      const answer = """Sure!
+2: household
+3. Personal Care
+1: Groceries
+4: Electronics
+- 3: Groceries""";
+      expect(
+          parseBillCategoryAnswer(answer, asked: [1, 2, 3], categories: cats),
+          {1: 'Household', 2: 'Personal Care'});
+    });
+  });
 }
