@@ -36,15 +36,6 @@ class _ReportsScreenState extends State<ReportsScreen> {
   static const _incomeColor = AppColors.positive;
   static const _expenseColor = AppColors.pinkText;
 
-  static const _periodOptions = <String>[
-    'This month',
-    'Last month',
-    'Last 3 months',
-    'This year',
-    'Last 12 months',
-    'Custom range',
-  ];
-
   final SupabaseClient _client = Supabase.instance.client;
   String _period = 'This month';
   late String _currency;
@@ -351,7 +342,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
   }
 
   Future<void> _changePeriod(String? value) async {
-    if (value == null || value == _period) return;
+    if (value == null || (value == _period && value != 'Custom range')) return;
     if (value == 'Custom range') {
       final now = DateTime.now();
       final selected = await showDateRangePicker(
@@ -750,47 +741,64 @@ class _ReportsScreenState extends State<ReportsScreen> {
             children: [
               ScreenTitle(title: 'Reports', subtitle: 'Review income, expenses and spending patterns for ${widget.householdName}.'),
               const SizedBox(height: 18),
-              Wrap(
-                spacing: 12,
-                runSpacing: 10,
-                crossAxisAlignment: WrapCrossAlignment.center,
+              // The common periods are one tap; the rest are in a menu.
+              Row(
                 children: [
-                  SizedBox(
-                    width: 190,
-                    child: DropdownButtonFormField<String>(
-                      initialValue: _period,
-                      isExpanded: true,
-                      decoration: const InputDecoration(
-                        labelText: 'Reporting period',
-                        prefixIcon: Icon(Icons.date_range),
-                      ),
-                      items: _periodOptions
-                          .map((value) => DropdownMenuItem(
-                                value: value,
-                                child: Text(value),
-                              ))
-                          .toList(),
-                      onChanged: _loading ? null : _changePeriod,
-                    ),
-                  ),
-                  SizedBox(
-                    width: 180,
-                    child: InputDecorator(
-                      decoration: const InputDecoration(
-                        labelText: 'Reporting currency',
-                        prefixIcon: Icon(Icons.currency_exchange),
-                      ),
-                      child: Text(
-                        _currency,
-                        style: Theme.of(context).textTheme.titleMedium,
+                  for (final (value, label) in const [
+                    ('This month', 'This month'),
+                    ('Last month', 'Last month'),
+                    ('Last 3 months', '3 months'),
+                    ('This year', 'This year'),
+                  ]) ...[
+                    if (value != 'This month') const SizedBox(width: 6),
+                    Expanded(
+                      child: _PeriodChip(
+                        label: label,
+                        selected: _period == value,
+                        onTap: _loading ? null : () => _changePeriod(value),
                       ),
                     ),
+                  ],
+                ],
+              ),
+              const SizedBox(height: 6),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      _period == 'Last 12 months' || _period == 'Custom range'
+                          ? '$_period · $rangeLabel'
+                          : rangeLabel,
+                      style: TextStyle(color: AppColors.inkSoft, fontSize: 13),
+                    ),
                   ),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 8),
-                    child: Text(rangeLabel,
-                        style: TextStyle(
-                            color: AppColors.inkSoft, fontSize: 12)),
+                  PopupMenuButton<String>(
+                    tooltip: 'Other periods',
+                    enabled: !_loading,
+                    onSelected: _changePeriod,
+                    itemBuilder: (_) => const [
+                      PopupMenuItem(
+                          value: 'Last 12 months',
+                          child: Text('Last 12 months')),
+                      PopupMenuItem(
+                          value: 'Custom range',
+                          child: Text('Custom dates…')),
+                    ],
+                    child: const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 8),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.calendar_month_outlined,
+                              size: 16, color: AppColors.violet),
+                          SizedBox(width: 4),
+                          Text('Other dates',
+                              style: TextStyle(
+                                  color: AppColors.violet,
+                                  fontWeight: FontWeight.w600)),
+                        ],
+                      ),
+                    ),
                   ),
                 ],
               ),
@@ -913,4 +921,53 @@ class _MonthAmount {
   final DateTime month;
   int income = 0;
   int expenses = 0;
+}
+
+/// One of the period buttons at the top of Reports.
+class _PeriodChip extends StatelessWidget {
+  const _PeriodChip({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: selected ? AppColors.violet : Colors.white,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: selected
+            ? BorderSide.none
+            : const BorderSide(color: Color(0xFFD9D6F3)),
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: onTap,
+        child: SizedBox(
+          height: 40,
+          child: Center(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                child: Text(
+                  label,
+                  style: TextStyle(
+                    color: selected ? Colors.white : AppColors.ink,
+                    fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+                    fontSize: 13,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }

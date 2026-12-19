@@ -5,12 +5,12 @@ import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../models/budget_insights.dart';
+import '../models/budget_view.dart';
 import '../models/finance_category.dart';
 import '../services/category_service.dart';
 import '../widgets/category_field.dart';
 import '../widgets/skeleton.dart';
 import '../services/perf_log.dart';
-import '../widgets/stat_tiles.dart';
 
 /// Monthly category budgets for one household.
 ///
@@ -44,10 +44,7 @@ class BudgetScreen extends StatefulWidget {
 class _BudgetScreenState extends State<BudgetScreen> {
   final SupabaseClient _client = Supabase.instance.client;
 
-  static const _primaryColor = AppColors.violet;
   static const _incomeColor = AppColors.positive;
-  static const _warningColor = Color(0xFFE0A12B);
-  static const _expenseColor = AppColors.pinkText;
 
   late DateTime _month;
   late String _currency;
@@ -61,6 +58,10 @@ class _BudgetScreenState extends State<BudgetScreen> {
   List<FinanceCategory> _categories = [];
   bool _copying = false;
   bool _rolloverAvailable = true;
+  // Budget groups (Fixed, Flexible, Occasional) and targets: there once
+  // migration 20261224000100 is applied. Until then every budget is flexible.
+  bool _groupsAvailable = true;
+  bool _rebalanceDismissed = false;
   List<Map<String, dynamic>> _historyBudgets = [];
   bool _incomeAvailable = false;
   String? _incomePlanId;
@@ -146,33 +147,38 @@ class _BudgetScreenState extends State<BudgetScreen> {
     return all;
   }
 
-  /// This month's budgets, and whether the rollover columns exist yet. Until
-  /// the rollover migration is applied the screen works without rollover and
-  /// income plans.
-  Future<(List<Map<String, dynamic>>, bool)> _loadBudgetRows() async {
-    try {
-      return (
+  /// This month's budgets, and which optional columns the database has:
+  /// rollover (migration 20261212000100) and groups with targets
+  /// (20261224000100). Without them the page works with what is there.
+  Future<(List<Map<String, dynamic>>, bool, bool)> _loadBudgetRows() async {
+    const base = 'id, category_name, currency_code, limit_minor, '
+        'month_start, plan_scope, owner_user_id';
+    Future<List<Map<String, dynamic>>> load(String columns) async =>
         List<Map<String, dynamic>>.from(await _client
             .from('budgets')
-            .select('id, category_name, currency_code, limit_minor, '
-                'month_start, plan_scope, owner_user_id, rollover_enabled')
+            .select(columns)
             .eq('household_id', widget.householdId)
             .eq('month_start', _monthStart)
-            .order('category_name')),
+            .order('category_name'));
+    try {
+      return (
+        await load('$base, rollover_enabled, budget_group, target_minor, '
+            'target_date'),
+        true,
         true,
       );
     } on PostgrestException catch (error) {
+      if (!error.message.contains('budget_group') &&
+          !error.message.contains('target_')) {
+        if (!error.message.contains('rollover_enabled')) rethrow;
+        return (await load(base), false, false);
+      }
+    }
+    try {
+      return (await load('$base, rollover_enabled'), true, false);
+    } on PostgrestException catch (error) {
       if (!error.message.contains('rollover_enabled')) rethrow;
-      return (
-        List<Map<String, dynamic>>.from(await _client
-            .from('budgets')
-            .select('id, category_name, currency_code, limit_minor, '
-                'month_start, plan_scope, owner_user_id')
-            .eq('household_id', widget.householdId)
-            .eq('month_start', _monthStart)
-            .order('category_name')),
-        false,
-      );
+      return (await load(base), false, false);
     }
   }
 
@@ -236,7 +242,8 @@ class _BudgetScreenState extends State<BudgetScreen> {
                     .from('transactions')
                     .select(
                       'id, transaction_type, amount_minor, currency_code, '
-                      'category_name, transaction_date, reversal_of_id',
+                      'category_name, description, transaction_date, '
+                      'reversal_of_id',
                     )
                     .eq('household_id', transactionWorkspaceId)
                     .eq('transaction_type', 'expense')
@@ -292,8 +299,8 @@ class _BudgetScreenState extends State<BudgetScreen> {
                         .range(from, to)))),
               ]));
 
-      final (budgetRows, rolloverAvailable) =
-          results[0] as (List<Map<String, dynamic>>, bool);
+      final (budgetRows, rolloverAvailable, groupsAvailable) =
+          results[0] as (List<Map<String, dynamic>>, bool, bool);
       final expenseRows = results[1] as List<dynamic>;
       final reversalRows = results[2] as List<Map<String, dynamic>>;
       final historyRows = results[3] as List<Map<String, dynamic>>;
@@ -341,6 +348,7 @@ class _BudgetScreenState extends State<BudgetScreen> {
         _historyBudgets = historyBudgets;
         _reversedTransactionIds = reversedIds;
         _rolloverAvailable = rolloverAvailable;
+        _groupsAvailable = groupsAvailable;
         _incomeAvailable = incomeAvailable;
         _incomePlanId = incomePlanId;
         _incomePlanned = incomePlanned;
@@ -390,6 +398,7 @@ class _BudgetScreenState extends State<BudgetScreen> {
         totals[key] = _CategorySpend(category: category, amount: amount);
       } else {
         existing.amount += amount;
+        existing.count++;
       }
     }
 
@@ -485,26 +494,6 @@ class _BudgetScreenState extends State<BudgetScreen> {
         (sum, row) => sum + ((row['limit_minor'] as num?)?.toInt() ?? 0),
       );
 
-  /// Limits plus whatever was carried in.
-  int get _totalBudgeted => _currencyBudgets.fold<int>(
-        0,
-        (sum, row) => sum + _availableFor(row),
-      );
-
-  int get _totalSpent => _spendingByCategory.values.fold<int>(
-        0,
-        (sum, item) => sum + item.amount,
-      );
-
-  int get _budgetedSpend => _currencyBudgets.fold<int>(
-        0,
-        (sum, row) => sum + _spentFor(row['category_name']?.toString() ?? ''),
-      );
-
-  // Spending in categories without a configured limit is shown separately and
-  // does not reduce the remaining amount across the categories that are budgeted.
-  int get _remaining => _totalBudgeted - _budgetedSpend;
-
   int _spentFor(String category) =>
       _spendingByCategory[_normaliseCategory(category)]?.amount ?? 0;
 
@@ -546,14 +535,38 @@ class _BudgetScreenState extends State<BudgetScreen> {
     await _loadBudgetData();
   }
 
-  Future<void> _showBudgetDialog({Map<String, dynamic>? existing}) async {
+  Future<void> _showBudgetDialog({
+    Map<String, dynamic>? existing,
+    String? category,
+    int? amountMinor,
+    BudgetGroup? group,
+  }) async {
     if (!_canEdit) return;
+    final name = existing?['category_name']?.toString() ?? category ?? '';
+    final key = _normaliseCategory(name);
+    final lastMonth = DateFormat('yyyy-MM')
+        .format(DateTime(_month.year, _month.month - 1));
+    var lastMonthSpent = 0;
+    for (final row in _historyTransactions) {
+      if (row['currency_code']?.toString() != _currency ||
+          row['reversal_of_id'] != null ||
+          _reversedTransactionIds.contains(row['id']?.toString())) {
+        continue;
+      }
+      if ((row['transaction_date']?.toString() ?? '').startsWith(lastMonth) &&
+          _normaliseCategory(row['category_name']?.toString() ?? '') == key) {
+        lastMonthSpent += (row['amount_minor'] as num?)?.toInt() ?? 0;
+      }
+    }
+    final existingLimit = (existing?['limit_minor'] as num?)?.toInt();
 
-    final result = await showDialog<_BudgetInput>(
+    final result = await showModalBottomSheet<_BudgetInput>(
       context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
       builder: (_) => _BudgetDialog(
-        initialCategory: existing?['category_name']?.toString() ?? '',
-        initialAmountMinor: (existing?['limit_minor'] as num?)?.toInt(),
+        initialCategory: name,
+        initialAmountMinor: existingLimit ?? amountMinor,
         suggestedCategories: _suggestedCategories,
         rolloverAvailable: _rolloverAvailable,
         initialRollover: existing?['rollover_enabled'] == true,
@@ -562,6 +575,20 @@ class _BudgetScreenState extends State<BudgetScreen> {
         canChoosePlanScope:
             widget.workspaceType == 'family' && existing == null,
         initialPlanScope: existing?['plan_scope']?.toString() ?? _planScope,
+        groupsAvailable: _groupsAvailable,
+        initialGroup: existing != null
+            ? _groupOf(existing)
+            : group ?? (name.isEmpty ? BudgetGroup.flexible : guessBudgetGroup(name)),
+        initialTargetMinor: (existing?['target_minor'] as num?)?.toInt(),
+        initialTargetDate:
+            DateTime.tryParse(existing?['target_date']?.toString() ?? ''),
+        usualMinor: _averages[key] ?? 0,
+        lastMonthMinor: lastMonthSpent,
+        monthLabel: DateFormat('MMMM yyyy').format(_month),
+        freeToSpend: _freeAvailable - _freeSpent,
+        existingLimitMinor: existingLimit,
+        existingGroup: existing == null ? null : _groupOf(existing),
+        money: _money,
       ),
     );
 
@@ -587,6 +614,7 @@ class _BudgetScreenState extends State<BudgetScreen> {
           'category_name': category,
           'limit_minor': result.limitMinor,
           if (_rolloverAvailable) 'rollover_enabled': result.rollover,
+          ..._groupFields(result),
         }).eq('id', existingId);
       } else {
         await _client.from('budgets').insert({
@@ -595,6 +623,7 @@ class _BudgetScreenState extends State<BudgetScreen> {
           'currency_code': _currency,
           'limit_minor': result.limitMinor,
           if (_rolloverAvailable) 'rollover_enabled': result.rollover,
+          ..._groupFields(result),
           'month_start': _monthStart,
           'created_by': _client.auth.currentUser!.id,
           'plan_scope': result.planScope,
@@ -619,6 +648,19 @@ class _BudgetScreenState extends State<BudgetScreen> {
     }
   }
 
+  /// The group and target columns, once the database has them.
+  Map<String, dynamic> _groupFields(_BudgetInput result) => _groupsAvailable
+      ? {
+          'budget_group': result.group.name,
+          'target_minor':
+              result.group == BudgetGroup.occasional ? result.targetMinor : null,
+          'target_date': result.group == BudgetGroup.occasional &&
+                  result.targetDate != null
+              ? DateFormat('yyyy-MM-dd').format(result.targetDate!)
+              : null,
+        }
+      : const {};
+
   /// Copies last month's budgets (same plan scope and currency) into the
   /// selected month. Categories that already have a budget are left alone.
   Future<void> _copyLastMonth() async {
@@ -633,7 +675,8 @@ class _BudgetScreenState extends State<BudgetScreen> {
       final rows = await _client
           .from('budgets')
           .select('category_name, currency_code, limit_minor, plan_scope, '
-              'owner_user_id${_rolloverAvailable ? ', rollover_enabled' : ''}')
+              'owner_user_id${_rolloverAvailable ? ', rollover_enabled' : ''}'
+              '${_groupsAvailable ? ', budget_group, target_minor, target_date' : ''}')
           .eq('household_id', widget.householdId)
           .eq('month_start', previous);
 
@@ -661,6 +704,11 @@ class _BudgetScreenState extends State<BudgetScreen> {
           'limit_minor': row['limit_minor'],
           if (_rolloverAvailable)
             'rollover_enabled': row['rollover_enabled'] == true,
+          if (_groupsAvailable) ...{
+            'budget_group': row['budget_group'] ?? 'flexible',
+            'target_minor': row['target_minor'],
+            'target_date': row['target_date'],
+          },
           'month_start': _monthStart,
           'created_by': userId,
           'plan_scope': scope,
@@ -727,212 +775,207 @@ class _BudgetScreenState extends State<BudgetScreen> {
         .showSnackBar(SnackBar(content: Text(message)));
   }
 
-  Widget _sectionCard({
-    required String title,
-    required Widget child,
-    IconData? icon,
-    Widget? trailing,
-  }) {
-    return SoftCard(
-      padding: const EdgeInsets.all(20),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              if (icon != null) ...[
-                Icon(icon, color: AppColors.violet, size: 20),
-                const SizedBox(width: 8),
-              ],
-              Expanded(
-                child: Text(title,
-                    style: const TextStyle(
-                        fontSize: 16, fontWeight: FontWeight.w700)),
-              ),
-              if (trailing != null) trailing,
-            ],
-          ),
-          const SizedBox(height: 16),
-          child,
-        ],
-      ),
-    );
+  // ---------------------------------------------------------------------
+  // The page's figures, by group
+  // ---------------------------------------------------------------------
+
+  BudgetGroup _groupOf(Map<String, dynamic> row) =>
+      budgetGroupOf(row['budget_group']);
+
+  List<Map<String, dynamic>> _budgetsIn(BudgetGroup group) =>
+      [for (final row in _currencyBudgets) if (_groupOf(row) == group) row];
+
+  /// The budgets "free to spend" is worked out from: the flexible ones, or
+  /// every budget when none is flexible yet.
+  List<Map<String, dynamic>> get _spendingBudgets {
+    final flexible = _budgetsIn(BudgetGroup.flexible);
+    return flexible.isNotEmpty ? flexible : _currencyBudgets;
   }
 
-  Widget _budgetCard(Map<String, dynamic> row) {
-    final category = row['category_name']?.toString() ?? 'Category';
-    final limit = (row['limit_minor'] as num?)?.toInt() ?? 0;
-    final carry = _carryFor(category);
-    final available = limit + carry;
-    final spent = _spentFor(category);
-    final ratio = available <= 0 ? 1.0 : spent / available;
-    final percentage = ratio * 100;
-    final level = available <= 0
-        ? BudgetAlertLevel.over
-        : budgetAlertLevel(spent: spent, limit: available);
-    final isOver = level == BudgetAlertLevel.over;
-    final isNear = level == BudgetAlertLevel.near;
-    final pace = budgetPace(
+  int get _freeAvailable =>
+      _spendingBudgets.fold<int>(0, (sum, row) => sum + _availableFor(row));
+
+  int get _freeSpent => _spendingBudgets.fold<int>(
+      0, (sum, row) => sum + _spentFor(row['category_name'].toString()));
+
+  bool get _isCurrentMonth {
+    final now = DateTime.now();
+    return _month.year == now.year && _month.month == now.month;
+  }
+
+  Color _paceColor(PaceState state) => switch (state) {
+        PaceState.over => AppColors.negative,
+        PaceState.headingOver => _headingOverColor,
+        PaceState.onTrack => _incomeColor,
+      };
+
+  static const _headingOverColor = Color(0xFFC2410C);
+
+  /// Spending in the flexible budgets, day by day, for the pace line.
+  List<int> get _paceSeries {
+    final keys = {
+      for (final row in _spendingBudgets)
+        _normaliseCategory(row['category_name'].toString()),
+    };
+    final byDay = <int, int>{};
+    for (final row in _expenseTransactions) {
+      if (row['currency_code']?.toString() != _currency ||
+          row['reversal_of_id'] != null ||
+          _reversedTransactionIds.contains(row['id']?.toString())) {
+        continue;
+      }
+      final raw = row['category_name']?.toString().trim() ?? '';
+      if (!keys.contains(
+          _normaliseCategory(raw.isEmpty ? 'Uncategorised' : raw))) {
+        continue;
+      }
+      final date = DateTime.tryParse(row['transaction_date']?.toString() ?? '');
+      if (date == null) continue;
+      byDay[date.day] =
+          (byDay[date.day] ?? 0) + ((row['amount_minor'] as num?)?.toInt() ?? 0);
+    }
+    final daysInMonth = DateTime(_month.year, _month.month + 1, 0).day;
+    final upTo = _isCurrentMonth
+        ? DateTime.now().day
+        : (monthProgress(_month, DateTime.now()) >= 1 ? daysInMonth : 0);
+    return cumulativeByDay(byDay, daysInMonth, upTo);
+  }
+
+  // ---------------------------------------------------------------------
+  // Headline: free to spend, with the pace line
+  // ---------------------------------------------------------------------
+
+  Widget _headlineCard() {
+    final free = _freeAvailable - _freeSpent;
+    final daysLeft = daysLeftIn(_month, DateTime.now());
+    final state = paceState(
+      spent: _freeSpent,
+      available: _freeAvailable,
       month: _month,
       today: DateTime.now(),
-      spent: spent,
-      limit: available,
     );
-    final average = _averages[_normaliseCategory(category)];
-    final color = isOver
-        ? _expenseColor
-        : isNear
-            ? _warningColor
-            : _incomeColor;
-    final status = isOver
-        ? 'Over budget'
-        : isNear
-            ? 'Near limit'
-            : 'On track';
-    final remaining = available - spent;
+    final daysInMonth = DateTime(_month.year, _month.month + 1, 0).day;
+    final status = free < 0
+        ? 'Over budget by ${_money(-free)}'
+        : switch (state) {
+            PaceState.headingOver => 'Spending faster than planned',
+            PaceState.over => 'Over budget',
+            PaceState.onTrack => 'On track',
+          };
+    final planned = _incomePlanned;
 
     return Container(
-      margin: const EdgeInsets.only(bottom: 14),
+      padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
-        border: Border.all(color: AppColors.outline),
-        borderRadius: BorderRadius.circular(20),
+        gradient: AppGradients.primary,
+        borderRadius: BorderRadius.circular(24),
       ),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
+      child: DefaultTextStyle.merge(
+        style: const TextStyle(color: Colors.white),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
+            Text(
+              free < 0 ? 'Over budget this month' : 'Free to spend this month',
+              style: TextStyle(
+                  fontSize: 13, color: Colors.white.withValues(alpha: 0.9)),
+            ),
+            const SizedBox(height: 4),
+            Wrap(
+              crossAxisAlignment: WrapCrossAlignment.end,
+              spacing: 10,
               children: [
-                Expanded(
-                  child: Text(category,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                          fontSize: 15, fontWeight: FontWeight.w800)),
-                ),
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-                  decoration: BoxDecoration(
-                    color: color.withValues(alpha: 0.11),
-                    borderRadius: BorderRadius.circular(99),
-                  ),
-                  child: Text(
-                    status,
-                    style: TextStyle(
-                      color: color,
-                      fontSize: 11,
+                Text(
+                  _money(free.abs()),
+                  style: const TextStyle(
+                      fontSize: 32,
                       fontWeight: FontWeight.w800,
+                      letterSpacing: -0.5),
+                ),
+                if (_isCurrentMonth && daysLeft > 0 && free > 0)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: Text(
+                      '$daysLeft ${daysLeft == 1 ? 'day' : 'days'} left · '
+                      '${_money(free ~/ daysLeft)} a day',
+                      style: TextStyle(
+                          fontSize: 13,
+                          color: Colors.white.withValues(alpha: 0.9)),
+                    ),
+                  ),
+              ],
+            ),
+            if (_freeAvailable > 0) ...[
+              const SizedBox(height: 10),
+              SizedBox(
+                height: 64,
+                width: double.infinity,
+                child: Semantics(
+                  label: 'Spending so far against an even pace',
+                  child: CustomPaint(
+                    painter: _PacePainter(
+                      series: _paceSeries,
+                      daysInMonth: daysInMonth,
+                      limit: _freeAvailable,
                     ),
                   ),
                 ),
-                if (_canEdit) ...[
-                  const SizedBox(width: 4),
-                  IconButton(
-                    tooltip: 'Edit budget',
-                    visualDensity: VisualDensity.compact,
-                    onPressed: () => _showBudgetDialog(existing: row),
-                    icon: const Icon(Icons.edit_outlined, size: 18),
-                  ),
-                ],
-                if (_canDeleteBudget(row))
-                  IconButton(
-                    tooltip: 'Delete budget',
-                    visualDensity: VisualDensity.compact,
-                    onPressed: () => _deleteBudget(row),
-                    icon: const Icon(Icons.delete_outline, size: 18),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 14),
-            Container(
-              width: double.infinity,
-              padding:
-                  const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-              decoration: BoxDecoration(
-                color: AppColors.background,
-                borderRadius: BorderRadius.circular(14),
               ),
-              child: Wrap(
-              spacing: 28,
-              runSpacing: 10,
-              children: [
-                _amountLabel('Spent', _money(spent)),
-                _amountLabel('Budget', _money(limit)),
-                if (carry != 0)
-                  _amountLabel(
-                    carry > 0 ? 'Carried over' : 'Overspent last month',
-                    _money(carry.abs()),
-                    valueColor: carry > 0 ? _incomeColor : _expenseColor,
-                  ),
-                _amountLabel(
-                  remaining >= 0 ? 'Remaining' : 'Over by',
-                  _money(remaining.abs()),
-                  valueColor: remaining < 0 ? _expenseColor : _incomeColor,
+              const SizedBox(height: 10),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.16),
+                  borderRadius: BorderRadius.circular(12),
                 ),
-              ],
-              ),
-            ),
-            const SizedBox(height: 14),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(20),
-              child: LinearProgressIndicator(
-                value: ratio.clamp(0.0, 1.0).toDouble(),
-                minHeight: 10,
-                color: color,
-                backgroundColor: AppColors.outline,
-              ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              available <= 0
-                  ? 'No budget left after last month\'s overspend'
-                  : '${percentage.toStringAsFixed(1)}% used',
-              style: const TextStyle(
-                  color: AppColors.inkSoft,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600),
-            ),
-            if (pace != null && !isOver) ...[
-              const SizedBox(height: 6),
-              Text(
-                '${pace.daysLeft} ${pace.daysLeft == 1 ? 'day' : 'days'} left · '
-                'you can spend ${_money(pace.dailyAllowance)} a day',
-                style: TextStyle(color: AppColors.inkSoft, fontSize: 11),
-              ),
-              if (pace.willOverspend)
-                Padding(
-                  padding: const EdgeInsets.only(top: 4),
-                  child: Text(
-                    'At this pace you will spend about ${_money(pace.projected)} '
-                    'this month, ${_money(pace.projected - available)} over the limit.',
-                    style: TextStyle(
-                        color: _warningColor,
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700),
-                  ),
+                child: Row(
+                  children: [
+                    Icon(
+                      state == PaceState.onTrack && free >= 0
+                          ? Icons.check_circle_outline
+                          : Icons.trending_up_rounded,
+                      size: 16,
+                      color: const Color(0xFFFDE68A),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                        child: Text(status,
+                            style: const TextStyle(fontSize: 13))),
+                  ],
                 ),
+              ),
             ],
-            if (row['rollover_enabled'] == true) ...[
-              const SizedBox(height: 4),
+            if (_incomeAvailable) ...[
+              const SizedBox(height: 10),
               Row(
                 children: [
-                  Icon(Icons.autorenew, size: 13, color: AppColors.inkSoft),
-                  const SizedBox(width: 4),
-                  Text(
-                    'What is left (or overspent) carries into next month',
-                    style: TextStyle(color: AppColors.inkSoft, fontSize: 11),
+                  Expanded(
+                    child: Text.rich(
+                      planned == null
+                          ? const TextSpan(text: 'No income plan for this month')
+                          : TextSpan(children: [
+                              const TextSpan(text: 'Income in '),
+                              TextSpan(
+                                  text: _money(_incomeReceived),
+                                  style: const TextStyle(
+                                      fontWeight: FontWeight.w700)),
+                              TextSpan(
+                                  text: ' of ${_money(planned)} expected'),
+                            ]),
+                      style: const TextStyle(fontSize: 12.5),
+                    ),
                   ),
+                  if (_canEdit)
+                    TextButton(
+                      style: TextButton.styleFrom(
+                        foregroundColor: Colors.white,
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      onPressed: _editIncomePlan,
+                      child: Text(planned == null ? 'Set plan' : 'Edit plan'),
+                    ),
                 ],
-              ),
-            ],
-            if (average != null && average > 0) ...[
-              const SizedBox(height: 4),
-              Text(
-                'Last 3 months average: ${_money(average)}'
-                '${limit < average ? ' (your limit is lower)' : ''}',
-                style: TextStyle(color: AppColors.inkSoft, fontSize: 11),
               ),
             ],
           ],
@@ -941,43 +984,967 @@ class _BudgetScreenState extends State<BudgetScreen> {
     );
   }
 
-  Widget _amountLabel(String label, String value, {Color? valueColor}) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(label,
-            style: TextStyle(color: AppColors.inkSoft, fontSize: 11)),
-        const SizedBox(height: 3),
-        Text(value,
-            style: TextStyle(
-                color: valueColor, fontWeight: FontWeight.w700, fontSize: 13)),
-      ],
+  // ---------------------------------------------------------------------
+  // Groups and rows
+  // ---------------------------------------------------------------------
+
+  Widget _groupCard(BudgetGroup group) {
+    final rows = _budgetsIn(group);
+    if (rows.isEmpty) return const SizedBox.shrink();
+    final available = rows.fold<int>(0, (sum, r) => sum + _availableFor(r));
+    final spent = rows.fold<int>(
+        0, (sum, r) => sum + _spentFor(r['category_name'].toString()));
+    final monthly = rows.fold<int>(
+        0, (sum, r) => sum + ((r['limit_minor'] as num?)?.toInt() ?? 0));
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 14),
+      child: SoftCard(
+        padding: const EdgeInsets.fromLTRB(16, 6, 16, 10),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 10),
+              child: Row(
+                children: [
+                  Text(budgetGroupLabel(group),
+                      style: const TextStyle(
+                          fontWeight: FontWeight.w800, fontSize: 16)),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(budgetGroupNote(group),
+                        style:
+                            TextStyle(fontSize: 12, color: AppColors.inkSoft)),
+                  ),
+                  Text.rich(
+                    group == BudgetGroup.occasional
+                        ? TextSpan(children: [
+                            TextSpan(
+                                text: _money(monthly),
+                                style: const TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    color: AppColors.ink)),
+                            const TextSpan(text: ' a month'),
+                          ])
+                        : TextSpan(children: [
+                            TextSpan(
+                                text: _money(spent),
+                                style: const TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    color: AppColors.ink)),
+                            TextSpan(text: ' of ${_money(available)}'),
+                          ]),
+                    style: TextStyle(fontSize: 13, color: AppColors.inkSoft),
+                  ),
+                ],
+              ),
+            ),
+            for (final row in rows) ...[
+              const Divider(height: 1, color: Color(0xFFF0EFFA)),
+              switch (group) {
+                BudgetGroup.fixed => _fixedRow(row),
+                BudgetGroup.flexible => _flexibleRow(row),
+                BudgetGroup.occasional => _occasionalRow(row),
+              },
+            ],
+            if (group == BudgetGroup.flexible && _isCurrentMonth)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(
+                  'The small mark on each bar is where an even pace would be today.',
+                  style: TextStyle(fontSize: 11.5, color: AppColors.inkSoft),
+                ),
+              ),
+          ],
+        ),
+      ),
     );
   }
 
-  Widget _unbudgetedSection() {
-    final items = _unbudgetedSpending;
-    if (items.isEmpty) return const SizedBox.shrink();
+  Widget _fixedRow(Map<String, dynamic> row) {
+    final category = row['category_name'].toString();
+    final available = _availableFor(row);
+    final spent = _spentFor(category);
+    final paid = available > 0 && spent >= available * 0.95;
+    final over = spent > available;
+    return InkWell(
+      onTap: () => _showCategorySheet(row),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        child: Row(
+          children: [
+            Container(
+              width: 36,
+              height: 36,
+              decoration: BoxDecoration(
+                color: paid ? const Color(0xFFECFDF3) : AppColors.background,
+                borderRadius: BorderRadius.circular(11),
+              ),
+              child: Icon(
+                paid ? Icons.check_rounded : Icons.event_outlined,
+                size: 19,
+                color: paid ? _incomeColor : AppColors.violet,
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(category,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontWeight: FontWeight.w600)),
+                  Text(
+                    over
+                        ? 'Paid ${_money(spent)} · ${_money(spent - available)} more than planned'
+                        : paid
+                            ? 'Paid ${_money(spent)}'
+                            : spent > 0
+                                ? 'Paid ${_money(spent)} · ${_money(available - spent)} to go'
+                                : 'Not paid yet',
+                    style: TextStyle(
+                        fontSize: 12,
+                        color: over ? AppColors.negative : AppColors.inkSoft),
+                  ),
+                ],
+              ),
+            ),
+            Text(_money(available),
+                style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    color: paid ? AppColors.ink : AppColors.inkSoft)),
+          ],
+        ),
+      ),
+    );
+  }
 
-    return _sectionCard(
-      title: 'Spending without a budget',
-      icon: Icons.info_outline_rounded,
-      child: Column(
-        children: items.map((item) {
-          return Padding(
-            padding: const EdgeInsets.only(bottom: 10),
-            child: Row(
+  Widget _bar(double value, Color color, {double? marker}) {
+    return SizedBox(
+      height: 12,
+      child: LayoutBuilder(
+        builder: (context, box) => Stack(
+          clipBehavior: Clip.none,
+          children: [
+            Positioned(
+              left: 0,
+              right: 0,
+              top: 2,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(4),
+                child: LinearProgressIndicator(
+                  value: value.clamp(0.0, 1.0).toDouble(),
+                  minHeight: 8,
+                  color: color,
+                  backgroundColor: const Color(0xFFF0EFFA),
+                ),
+              ),
+            ),
+            if (marker != null && marker > 0 && marker < 1)
+              Positioned(
+                left: box.maxWidth * marker - 1,
+                top: 0,
+                child: Container(width: 2, height: 12, color: AppColors.ink),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _flexibleRow(Map<String, dynamic> row) {
+    final category = row['category_name'].toString();
+    final available = _availableFor(row);
+    final spent = _spentFor(category);
+    final carry = _carryFor(category);
+    final state = paceState(
+        spent: spent, available: available, month: _month, today: DateTime.now());
+    final color = _paceColor(state);
+    final left = available - spent;
+    final daysLeft = daysLeftIn(_month, DateTime.now());
+    final String note;
+    switch (state) {
+      case PaceState.over:
+        note = '${_money(-left)} over';
+      case PaceState.headingOver:
+        note = 'Heading over · ${_money(left)} left for $daysLeft '
+            '${daysLeft == 1 ? 'day' : 'days'}';
+      case PaceState.onTrack:
+        note = carry > 0
+            ? 'On track · incl. ${_money(carry)} carried over'
+            : carry < 0
+                ? 'On track · ${_money(-carry)} overspent last month taken off'
+                : 'On track';
+    }
+    return InkWell(
+      onTap: () => _showCategorySheet(row),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
               children: [
                 Expanded(
-                  child: Text(item.category,
-                      maxLines: 1, overflow: TextOverflow.ellipsis),
+                  child: Text(category,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontWeight: FontWeight.w600)),
                 ),
-                Text(_money(item.amount),
-                    style: const TextStyle(fontWeight: FontWeight.w700)),
+                Text.rich(
+                  TextSpan(children: [
+                    TextSpan(
+                        text: _money(spent),
+                        style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            color: state == PaceState.over
+                                ? AppColors.negative
+                                : AppColors.ink)),
+                    TextSpan(
+                        text: ' of ${_money(available)}',
+                        style: TextStyle(color: AppColors.inkSoft)),
+                  ]),
+                  style: const TextStyle(fontSize: 13),
+                ),
               ],
             ),
+            const SizedBox(height: 6),
+            _bar(
+              available <= 0 ? 1 : spent / available,
+              color,
+              marker: _isCurrentMonth
+                  ? monthProgress(_month, DateTime.now())
+                  : null,
+            ),
+            const SizedBox(height: 4),
+            Text(note,
+                style: TextStyle(
+                    fontSize: 12, color: color, fontWeight: FontWeight.w600)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _occasionalRow(Map<String, dynamic> row) {
+    final category = row['category_name'].toString();
+    final monthly = (row['limit_minor'] as num?)?.toInt() ?? 0;
+    final saved = _availableFor(row) - _spentFor(category);
+    final target = (row['target_minor'] as num?)?.toInt();
+    final due = DateTime.tryParse(row['target_date']?.toString() ?? '');
+    return InkWell(
+      onTap: () => _showCategorySheet(row),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(category,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontWeight: FontWeight.w600)),
+                ),
+                Text.rich(
+                  TextSpan(children: [
+                    TextSpan(
+                        text: _money(saved),
+                        style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            color: saved < 0
+                                ? AppColors.negative
+                                : AppColors.ink)),
+                    TextSpan(
+                        text: target == null
+                            ? ' saved'
+                            : ' of ${_money(target)}',
+                        style: TextStyle(color: AppColors.inkSoft)),
+                  ]),
+                  style: const TextStyle(fontSize: 13),
+                ),
+              ],
+            ),
+            if (target != null) ...[
+              const SizedBox(height: 6),
+              _bar(saved / target, AppColors.violet),
+            ],
+            const SizedBox(height: 4),
+            Text(
+              [
+                if (due != null) 'Due ${DateFormat('MMM yyyy').format(due)}',
+                '${_money(monthly)} a month',
+              ].join(' · '),
+              style: TextStyle(fontSize: 12, color: AppColors.inkSoft),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ---------------------------------------------------------------------
+  // Rebalance, unplanned income, not budgeted
+  // ---------------------------------------------------------------------
+
+  RebalanceMove? get _rebalance {
+    if (!_canEdit || _rebalanceDismissed) return null;
+    return suggestRebalance([
+      for (final row in _budgetsIn(BudgetGroup.flexible))
+        BudgetLine(row['category_name'].toString(), _availableFor(row),
+            _spentFor(row['category_name'].toString())),
+    ]);
+  }
+
+  Future<void> _applyRebalance(RebalanceMove move) async {
+    Map<String, dynamic>? find(String category) => _currencyBudgets
+        .where((r) =>
+            _normaliseCategory(r['category_name'].toString()) ==
+            _normaliseCategory(category))
+        .firstOrNull;
+    final from = find(move.from);
+    final to = find(move.to);
+    if (from == null || to == null) return;
+    final fromLimit = (from['limit_minor'] as num).toInt();
+    if (fromLimit - move.amount <= 0) {
+      _showMessage('${move.from} has no budget of its own left to move.');
+      return;
+    }
+    try {
+      await _client
+          .from('budgets')
+          .update({'limit_minor': fromLimit - move.amount}).eq('id', from['id']);
+      await _client.from('budgets').update({
+        'limit_minor': (to['limit_minor'] as num).toInt() + move.amount,
+      }).eq('id', to['id']);
+      await _loadBudgetData();
+      _showMessage('Moved ${_money(move.amount)} from ${move.from} to ${move.to}.');
+    } catch (error) {
+      _showMessage('Could not rebalance: $error');
+      await _loadBudgetData();
+    }
+  }
+
+  Widget _rebalanceCard(RebalanceMove move) {
+    final total = _budgetsIn(BudgetGroup.flexible)
+        .fold<int>(0, (sum, r) => sum + _availableFor(r));
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 14),
+      child: SoftCard(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Container(
+                  width: 36,
+                  height: 36,
+                  decoration: BoxDecoration(
+                    color: AppColors.background,
+                    borderRadius: BorderRadius.circular(11),
+                  ),
+                  child: const Icon(Icons.swap_horiz_rounded,
+                      size: 20, color: AppColors.violet),
+                ),
+                const SizedBox(width: 10),
+                const Expanded(
+                  child: Text('Rebalance budgets',
+                      style: TextStyle(fontWeight: FontWeight.w700)),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF6F5FF),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text.rich(TextSpan(children: [
+                    const TextSpan(text: 'Move '),
+                    TextSpan(
+                        text: _money(move.amount),
+                        style: const TextStyle(fontWeight: FontWeight.w700)),
+                    TextSpan(text: ' from ${move.from} to ${move.to}'),
+                  ])),
+                  const SizedBox(height: 2),
+                  Text('Your total budget stays ${_money(total)}',
+                      style:
+                          TextStyle(fontSize: 12, color: AppColors.inkSoft)),
+                ],
+              ),
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: () =>
+                        setState(() => _rebalanceDismissed = true),
+                    child: const Text('Not now'),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: FilledButton(
+                    onPressed: () => _applyRebalance(move),
+                    child: const Text('Rebalance'),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _unplannedNudge() {
+    final planned = _incomePlanned;
+    if (!_incomeAvailable || planned == null) return const SizedBox.shrink();
+    final unplanned = planned - _totalLimits;
+    if (unplanned <= 0) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 14),
+      child: Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: const Color(0xFFFFF7ED),
+          border: Border.all(color: const Color(0xFFFED7AA)),
+          borderRadius: BorderRadius.circular(16),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Icon(Icons.info_outline, size: 20, color: _headingOverColor),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text.rich(
+                TextSpan(children: [
+                  TextSpan(
+                      text:
+                          '${_money(unplanned)} of this month\'s expected income has no job yet. ',
+                      style: const TextStyle(fontWeight: FontWeight.w700)),
+                  const TextSpan(
+                      text: 'Give it a budget, or send it to savings or a goal.'),
+                ]),
+                style: const TextStyle(fontSize: 13, color: Color(0xFF7C2D12)),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _notBudgetedCard() {
+    final items = _unbudgetedSpending;
+    if (items.isEmpty) return const SizedBox.shrink();
+    final total = items.fold<int>(0, (sum, item) => sum + item.amount);
+    final averages = _averages;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 14),
+      child: SoftCard(
+        padding: const EdgeInsets.fromLTRB(16, 6, 16, 10),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 10),
+              child: Row(
+                children: [
+                  const Expanded(
+                    child: Text('Not budgeted',
+                        style: TextStyle(
+                            fontWeight: FontWeight.w800, fontSize: 16)),
+                  ),
+                  Text.rich(
+                    TextSpan(children: [
+                      TextSpan(
+                          text: _money(total),
+                          style: const TextStyle(
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.ink)),
+                      const TextSpan(text: ' this month'),
+                    ]),
+                    style: TextStyle(fontSize: 13, color: AppColors.inkSoft),
+                  ),
+                ],
+              ),
+            ),
+            for (final item in items) ...[
+              const Divider(height: 1, color: Color(0xFFF0EFFA)),
+              _notBudgetedRow(item, total,
+                  averages[_normaliseCategory(item.category)] ?? 0),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _notBudgetedRow(_CategorySpend item, int total, int usual) {
+    final transfer = looksLikeTransfer(item.category);
+    final vague = !transfer &&
+        isVagueCategory(item.category) &&
+        total > 0 &&
+        item.amount * 3 > total;
+    final suggestion = suggestedBudgetMinor(usual > 0 ? usual : item.amount);
+    Widget? hint;
+    if (transfer) {
+      hint = Container(
+        margin: const EdgeInsets.only(top: 3),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+        decoration: BoxDecoration(
+          color: const Color(0xFFE0F2FE),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: const Text('Looks like a transfer, not spending',
+            style: TextStyle(fontSize: 11.5, color: AppColors.skyText)),
+      );
+    } else if (vague) {
+      hint = Text(
+          'Large and vague: ${item.count} ${item.count == 1 ? 'entry' : 'entries'} to sort',
+          style: const TextStyle(fontSize: 12, color: _headingOverColor));
+    } else if (usual > 0) {
+      hint = Text('Usually ${_money(usual)} a month',
+          style: TextStyle(fontSize: 12, color: AppColors.inkSoft));
+    }
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(item.category,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontWeight: FontWeight.w600)),
+                if (hint != null) hint,
+              ],
+            ),
+          ),
+          const SizedBox(width: 10),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Text(_money(item.amount),
+                  style: const TextStyle(fontWeight: FontWeight.w700)),
+              if (_canEdit && !transfer && suggestion > 0)
+                Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: OutlinedButton(
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size(0, 32),
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      visualDensity: VisualDensity.compact,
+                      textStyle: const TextStyle(
+                          fontSize: 12.5, fontWeight: FontWeight.w600),
+                    ),
+                    onPressed: () => _showBudgetDialog(
+                      category: item.category,
+                      amountMinor: suggestion,
+                      group: guessBudgetGroup(item.category),
+                    ),
+                    child: Text('+ Budget ${_money(suggestion)}'),
+                  ),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ---------------------------------------------------------------------
+  // Tapping a budget: its details and actions
+  // ---------------------------------------------------------------------
+
+  /// What [category] spent in each of the five months before this one, then
+  /// this month: for the sheet's small chart.
+  List<(String, int)> _sixMonths(String category) {
+    final key = _normaliseCategory(category);
+    final totals = <String, int>{};
+    for (final row in _historyTransactions) {
+      if (row['currency_code']?.toString() != _currency ||
+          row['reversal_of_id'] != null ||
+          _reversedTransactionIds.contains(row['id']?.toString())) {
+        continue;
+      }
+      final raw = row['category_name']?.toString().trim() ?? '';
+      if (_normaliseCategory(raw.isEmpty ? 'Uncategorised' : raw) != key) {
+        continue;
+      }
+      final date = row['transaction_date']?.toString() ?? '';
+      if (date.length < 7) continue;
+      totals[date.substring(0, 7)] = (totals[date.substring(0, 7)] ?? 0) +
+          ((row['amount_minor'] as num?)?.toInt() ?? 0);
+    }
+    return [
+      for (var back = 5; back >= 1; back--)
+        () {
+          final month = DateTime(_month.year, _month.month - back);
+          return (
+            DateFormat('MMM').format(month),
+            totals[DateFormat('yyyy-MM').format(month)] ?? 0,
           );
-        }).toList(),
+        }(),
+      (DateFormat('MMM').format(_month), _spentFor(category)),
+    ];
+  }
+
+  List<Map<String, dynamic>> _entriesFor(String category) {
+    final key = _normaliseCategory(category);
+    return [
+      for (final row in _expenseTransactions)
+        if (row['currency_code']?.toString() == _currency &&
+            row['reversal_of_id'] == null &&
+            !_reversedTransactionIds.contains(row['id']?.toString()) &&
+            _normaliseCategory(
+                    (row['category_name']?.toString().trim() ?? '').isEmpty
+                        ? 'Uncategorised'
+                        : row['category_name'].toString().trim()) ==
+                key)
+          row,
+    ];
+  }
+
+  Future<void> _updateBudget(
+      Map<String, dynamic> row, Map<String, dynamic> changes, String done) async {
+    try {
+      await _client.from('budgets').update(changes).eq('id', row['id']);
+      await _loadBudgetData();
+      _showMessage(done);
+    } on PostgrestException catch (error) {
+      _showMessage('Could not save: ${error.message}');
+    }
+  }
+
+  Future<void> _showCategorySheet(Map<String, dynamic> row) async {
+    final category = row['category_name'].toString();
+    final group = _groupOf(row);
+    final available = _availableFor(row);
+    final limit = (row['limit_minor'] as num?)?.toInt() ?? 0;
+    final spent = _spentFor(category);
+    final usual = _averages[_normaliseCategory(category)] ?? 0;
+    final state = paceState(
+        spent: spent, available: available, month: _month, today: DateTime.now());
+    final months = _sixMonths(category);
+    final peak = months.fold<int>(available, (m, e) => e.$2 > m ? e.$2 : m);
+    final entries = _entriesFor(category);
+    final left = available - spent;
+    final rollover = row['rollover_enabled'] == true;
+
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (sheet) => SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(category,
+                            style: const TextStyle(
+                                fontSize: 20, fontWeight: FontWeight.w800)),
+                        Text(
+                            '${budgetGroupLabel(group)} · ${DateFormat('MMMM yyyy').format(_month)}',
+                            style: TextStyle(
+                                fontSize: 12.5, color: AppColors.inkSoft)),
+                      ],
+                    ),
+                  ),
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: _paceColor(state).withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      left < 0 ? '${_money(-left)} over' : '${_money(left)} left',
+                      style: TextStyle(
+                          color: _paceColor(state),
+                          fontWeight: FontWeight.w700,
+                          fontSize: 12),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  for (final (label, value, colour) in [
+                    ('Spent', spent, left < 0 ? AppColors.negative : AppColors.ink),
+                    ('Budget', limit, AppColors.ink),
+                    ('Usually', usual, AppColors.ink),
+                  ]) ...[
+                    Expanded(
+                      child: Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF6F5FF),
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(label,
+                                style: TextStyle(
+                                    fontSize: 11.5, color: AppColors.inkSoft)),
+                            FittedBox(
+                              fit: BoxFit.scaleDown,
+                              alignment: Alignment.centerLeft,
+                              child: Text(_money(value),
+                                  style: TextStyle(
+                                      fontWeight: FontWeight.w800,
+                                      color: colour)),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    if (label != 'Usually') const SizedBox(width: 8),
+                  ],
+                ],
+              ),
+              const SizedBox(height: 14),
+              Text('Last 6 months',
+                  style: TextStyle(fontSize: 12.5, color: AppColors.inkSoft)),
+              const SizedBox(height: 6),
+              SizedBox(
+                height: 84,
+                child: LayoutBuilder(
+                  builder: (context, box) => Stack(
+                    children: [
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          for (var i = 0; i < months.length; i++) ...[
+                            if (i > 0) const SizedBox(width: 10),
+                            Expanded(
+                              child: Container(
+                                height: peak <= 0
+                                    ? 2
+                                    : (box.maxHeight * months[i].$2 / peak)
+                                        .clamp(2.0, box.maxHeight),
+                                decoration: BoxDecoration(
+                                  color: i == months.length - 1
+                                      ? _paceColor(state)
+                                      : const Color(0xFFC4B5FD),
+                                  borderRadius: const BorderRadius.vertical(
+                                      top: Radius.circular(6)),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                      if (peak > 0 && available > 0)
+                        Positioned(
+                          left: 0,
+                          right: 0,
+                          bottom: box.maxHeight * available / peak,
+                          child: Container(
+                              height: 1.5,
+                              color: AppColors.violet.withValues(alpha: 0.7)),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 4),
+              Row(
+                children: [
+                  for (var i = 0; i < months.length; i++) ...[
+                    if (i > 0) const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(months[i].$1,
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                              fontSize: 11,
+                              color: AppColors.inkSoft,
+                              fontWeight: i == months.length - 1
+                                  ? FontWeight.w700
+                                  : FontWeight.w400)),
+                    ),
+                  ],
+                ],
+              ),
+              const SizedBox(height: 4),
+              Text('The line is this month\'s budget.',
+                  style: TextStyle(fontSize: 11.5, color: AppColors.inkSoft)),
+              const SizedBox(height: 8),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.list_alt_rounded,
+                    color: AppColors.violet),
+                title: Text(entries.isEmpty
+                    ? 'No entries this month'
+                    : 'See the ${entries.length} ${entries.length == 1 ? 'entry' : 'entries'}'),
+                trailing: entries.isEmpty ? null : const Icon(Icons.chevron_right),
+                onTap: entries.isEmpty
+                    ? null
+                    : () => Navigator.of(sheet).pop('entries'),
+              ),
+              if (_canEdit) ...[
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading:
+                      const Icon(Icons.edit_outlined, color: AppColors.violet),
+                  title: Text(usual > 0 && usual != limit
+                      ? 'Change budget · usually ${_money(usual)}'
+                      : 'Change budget'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.of(sheet).pop('edit'),
+                ),
+                if (_rolloverAvailable)
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    secondary:
+                        const Icon(Icons.autorenew, color: AppColors.violet),
+                    title: const Text('Carry left-over into next month'),
+                    value: rollover,
+                    onChanged: (_) => Navigator.of(sheet)
+                        .pop(rollover ? 'rollover-off' : 'rollover-on'),
+                  ),
+                if (_groupsAvailable)
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.grid_view_rounded,
+                        color: AppColors.violet),
+                    title: Text('Group: ${budgetGroupLabel(group)}'),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => Navigator.of(sheet).pop('group'),
+                  ),
+              ],
+              if (_canDeleteBudget(row))
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.delete_outline,
+                      color: AppColors.negative),
+                  title: const Text('Remove this budget',
+                      style: TextStyle(color: AppColors.negative)),
+                  onTap: () => Navigator.of(sheet).pop('delete'),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (!mounted || action == null) return;
+    switch (action) {
+      case 'entries':
+        await _showEntries(category, entries);
+      case 'edit':
+        await _showBudgetDialog(existing: row);
+      case 'rollover-on':
+      case 'rollover-off':
+        await _updateBudget(row, {'rollover_enabled': action == 'rollover-on'},
+            action == 'rollover-on'
+                ? 'What is left now carries into next month.'
+                : 'Carry-over turned off.');
+      case 'group':
+        final picked = await showDialog<BudgetGroup>(
+          context: context,
+          builder: (dialog) => SimpleDialog(
+            title: const Text('Move to group'),
+            children: [
+              for (final option in BudgetGroup.values)
+                SimpleDialogOption(
+                  onPressed: () => Navigator.of(dialog).pop(option),
+                  child: ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(budgetGroupLabel(option)),
+                    subtitle: Text(budgetGroupNote(option)),
+                    trailing: option == group
+                        ? const Icon(Icons.check, color: AppColors.violet)
+                        : null,
+                  ),
+                ),
+            ],
+          ),
+        );
+        if (picked != null && picked != group) {
+          await _updateBudget(row, {
+            'budget_group': picked.name,
+            // Money set aside for an occasional cost builds up month to month.
+            if (picked == BudgetGroup.occasional && _rolloverAvailable)
+              'rollover_enabled': true,
+          }, 'Moved to ${budgetGroupLabel(picked)}.');
+        }
+      case 'delete':
+        await _deleteBudget(row);
+    }
+  }
+
+  Future<void> _showEntries(
+      String category, List<Map<String, dynamic>> entries) async {
+    final sorted = [...entries]..sort((a, b) =>
+        (b['transaction_date']?.toString() ?? '')
+            .compareTo(a['transaction_date']?.toString() ?? ''));
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (sheet) => SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+              maxHeight: MediaQuery.sizeOf(sheet).height * 0.8),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+                child: Text('$category · ${DateFormat('MMMM').format(_month)}',
+                    style: const TextStyle(
+                        fontSize: 18, fontWeight: FontWeight.w700)),
+              ),
+              Flexible(
+                child: ListView.separated(
+                  shrinkWrap: true,
+                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 16),
+                  itemCount: sorted.length,
+                  separatorBuilder: (_, __) => const Divider(height: 1),
+                  itemBuilder: (context, i) {
+                    final row = sorted[i];
+                    final date = DateTime.tryParse(
+                        row['transaction_date']?.toString() ?? '');
+                    final note = row['description']?.toString().trim() ?? '';
+                    return ListTile(
+                      dense: true,
+                      title: Text(note.isEmpty ? category : note,
+                          maxLines: 1, overflow: TextOverflow.ellipsis),
+                      subtitle: Text(date == null
+                          ? ''
+                          : DateFormat('d MMM yyyy').format(date)),
+                      trailing: Text(
+                          _money((row['amount_minor'] as num?)?.toInt() ?? 0),
+                          style: const TextStyle(fontWeight: FontWeight.w700)),
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -1025,170 +1992,6 @@ class _BudgetScreenState extends State<BudgetScreen> {
     }
   }
 
-  Widget _incomePlanCard() {
-    final planned = _incomePlanned;
-    final allocated = _totalLimits;
-    final unplanned = (planned ?? 0) - allocated;
-
-    return _sectionCard(
-      title: 'Income plan',
-      icon: Icons.account_balance_wallet_outlined,
-      trailing: _canEdit
-          ? TextButton.icon(
-              onPressed: _editIncomePlan,
-              icon: Icon(planned == null ? Icons.add : Icons.edit_outlined,
-                  size: 16),
-              label: Text(planned == null ? 'Set expected income' : 'Edit'),
-            )
-          : null,
-      child: planned == null
-          ? Text(
-              'Enter the income you expect this month to see how much of it is still unplanned.',
-              style: TextStyle(color: AppColors.inkSoft, fontSize: 13),
-            )
-          : Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                // What came in against what was expected.
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        _incomeReceived > planned
-                            ? '${_money(_incomeReceived - planned)} more than expected'
-                            : 'Received ${_money(_incomeReceived)} of ${_money(planned)}',
-                        style: TextStyle(
-                            color: _incomeReceived > planned
-                                ? _incomeColor
-                                : AppColors.ink,
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600),
-                      ),
-                    ),
-                    if (planned > 0 && _incomeReceived <= planned)
-                      Text(
-                        '${(_incomeReceived * 100 / planned).round()}%',
-                        style: const TextStyle(
-                            color: AppColors.inkSoft, fontSize: 12.5),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(99),
-                  child: LinearProgressIndicator(
-                    minHeight: 8,
-                    value: planned <= 0
-                        ? 0
-                        : (_incomeReceived / planned).clamp(0.0, 1.0).toDouble(),
-                    color: _incomeColor,
-                    backgroundColor: _incomeColor.withValues(alpha: 0.12),
-                  ),
-                ),
-                const SizedBox(height: 16),
-                // Two by two, so each figure has its own place.
-                Row(
-                  children: [
-                    Expanded(
-                        child: _amountLabel(
-                            'Expected income', _money(planned))),
-                    Expanded(
-                        child: _amountLabel(
-                            'Received so far', _money(_incomeReceived))),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Expanded(
-                        child: _amountLabel('Budgeted', _money(allocated))),
-                    Expanded(
-                      child: _amountLabel(
-                        unplanned >= 0 ? 'Still unplanned' : 'Over-planned by',
-                        _money(unplanned.abs()),
-                        valueColor:
-                            unplanned >= 0 ? _incomeColor : _expenseColor,
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-    );
-  }
-
-  Widget _alertSummary() {
-    final over = <String>[];
-    final near = <String>[];
-    final pacing = <String>[];
-    final today = DateTime.now();
-
-    for (final row in _currencyBudgets) {
-      final category = row['category_name'].toString();
-      final limit = _availableFor(row);
-      final spent = _spentFor(category);
-      final level = limit <= 0
-          ? BudgetAlertLevel.over
-          : budgetAlertLevel(spent: spent, limit: limit);
-      switch (level) {
-        case BudgetAlertLevel.over:
-          over.add(category);
-        case BudgetAlertLevel.near:
-          near.add(category);
-        case BudgetAlertLevel.onTrack:
-          final pace = budgetPace(
-              month: _month, today: today, spent: spent, limit: limit);
-          if (pace != null && pace.willOverspend) pacing.add(category);
-      }
-    }
-
-    if (over.isEmpty && near.isEmpty && pacing.isEmpty) {
-      return const SizedBox.shrink();
-    }
-
-    final color = over.isNotEmpty ? _expenseColor : _warningColor;
-    final lines = <String>[
-      if (over.isNotEmpty) 'Over budget: ${over.join(', ')}',
-      if (near.isNotEmpty) 'Above 80% of the limit: ${near.join(', ')}',
-      if (pacing.isNotEmpty) 'On pace to go over: ${pacing.join(', ')}',
-    ];
-
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 14),
-      child: Container(
-        decoration: BoxDecoration(
-          color: color.withValues(alpha: 0.08),
-          borderRadius: BorderRadius.circular(20),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Icon(Icons.notifications_active_outlined, color: color),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: lines
-                      .map((line) => Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 1),
-                            child: Text(
-                              line,
-                              style: TextStyle(
-                                  color: color, fontWeight: FontWeight.w700),
-                            ),
-                          ))
-                      .toList(),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final monthLabel = DateFormat('MMMM yyyy').format(_month);
@@ -1214,8 +2017,8 @@ class _BudgetScreenState extends State<BudgetScreen> {
               // The heading sits on its own line: beside the buttons it was
               // squeezed down to one word a line on a phone.
               const ScreenTitle(
-                title: 'Monthly Budget',
-                subtitle: 'Category limits, and how the month is going.',
+                title: 'Budget',
+                subtitle: 'What is free to spend, and how the month is going.',
               ),
               if (widget.workspaceType == 'family') ...[
                 const SizedBox(height: 14),
@@ -1338,74 +2141,44 @@ class _BudgetScreenState extends State<BudgetScreen> {
                       : null,
                 ),
                 const SizedBox(height: 10),
-                // One row of three, all the same height.
-                StatTiles([
-                  StatTile(
-                    label: 'Budgeted',
-                    value: _money(_totalBudgeted),
-                    icon: Icons.account_balance_wallet_outlined,
-                    color: _primaryColor,
-                  ),
-                  StatTile(
-                    label: 'Spent',
-                    value: _money(_totalSpent),
-                    icon: Icons.trending_down,
-                    color: _expenseColor,
-                  ),
-                  StatTile(
-                    label: _remaining >= 0 ? 'Remaining' : 'Over budget',
-                    value: _money(_remaining.abs()),
-                    icon: _remaining >= 0
-                        ? Icons.savings_outlined
-                        : Icons.warning_amber_rounded,
-                    color: _remaining >= 0 ? _incomeColor : _expenseColor,
-                  ),
-                ]),
-                const SizedBox(height: 14),
-                _alertSummary(),
-                if (_incomeAvailable) ...[
-                  _incomePlanCard(),
-                  const SizedBox(height: 14),
-                ],
-                _sectionCard(
-                  title: 'Category budgets',
-                  icon: Icons.pie_chart_outline_rounded,
-                  trailing: Text(
-                    '${_currencyBudgets.length} ${_currencyBudgets.length == 1 ? 'category' : 'categories'}',
-                    style: TextStyle(color: AppColors.inkSoft, fontSize: 12),
-                  ),
-                  child: _currencyBudgets.isEmpty
-                      ? Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 22),
-                          child: Center(
-                            child: Column(
-                              children: [
-                                Icon(Icons.savings_outlined,
-                                    size: 34, color: AppColors.inkSoft),
-                                const SizedBox(height: 8),
-                                const Text('No budgets for this month yet.'),
-                                if (_canEdit) ...[
-                                  const SizedBox(height: 10),
-                                  OutlinedButton.icon(
-                                    onPressed: () => _showBudgetDialog(),
-                                    icon: const Icon(Icons.add, size: 18),
-                                    label: const Text('Create first budget'),
-                                  ),
-                                ],
-                              ],
-                            ),
-                          ),
-                        )
-                      : Column(
-                          children: _currencyBudgets.map(_budgetCard).toList(),
+                if (_currencyBudgets.isEmpty)
+                  SoftCard(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 20, vertical: 26),
+                    child: Column(
+                      children: [
+                        Icon(Icons.savings_outlined,
+                            size: 34, color: AppColors.inkSoft),
+                        const SizedBox(height: 8),
+                        const Text('No budgets for this month yet.',
+                            style: TextStyle(fontWeight: FontWeight.w600)),
+                        const SizedBox(height: 4),
+                        Text(
+                          'Add one with +, or from the suggestions under '
+                          'Not budgeted.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                              color: AppColors.inkSoft, fontSize: 12.5),
                         ),
-                ),
+                      ],
+                    ),
+                  )
+                else ...[
+                  _headlineCard(),
+                  const SizedBox(height: 14),
+                  _groupCard(BudgetGroup.fixed),
+                  _groupCard(BudgetGroup.flexible),
+                  _groupCard(BudgetGroup.occasional),
+                ],
                 const SizedBox(height: 14),
-                _unbudgetedSection(),
-                const SizedBox(height: 12),
+                if (_rebalance case final move?) _rebalanceCard(move),
+                _unplannedNudge(),
+                _notBudgetedCard(),
                 Text(
-                  'Reporting note: actual spending uses expense transactions visible to your household role. Transfers, reversal entries and the original transactions they reverse are excluded. Amounts are not converted between currencies.',
-                  style: TextStyle(color: AppColors.inkSoft, fontSize: 11),
+                  'Spending counts expenses only. Transfers, card payments '
+                  'and the principal part of EMIs move money between your '
+                  'accounts, so they are not spending.',
+                  style: TextStyle(color: AppColors.inkSoft, fontSize: 11.5),
                 ),
               ],
             ],
@@ -1422,21 +2195,32 @@ class _CategorySpend {
 
   final String category;
   int amount;
+  int count = 1;
 }
 
 class _BudgetInput {
-  const _BudgetInput(
-      {required this.category,
-      required this.limitMinor,
-      required this.planScope,
-      this.rollover = false});
+  const _BudgetInput({
+    required this.category,
+    required this.limitMinor,
+    required this.planScope,
+    this.rollover = false,
+    this.group = BudgetGroup.flexible,
+    this.targetMinor,
+    this.targetDate,
+  });
 
   final String category;
   final int limitMinor;
   final String planScope;
   final bool rollover;
+  final BudgetGroup group;
+  final int? targetMinor;
+  final DateTime? targetDate;
 }
 
+/// Adding or changing a budget, as a sheet: the amount with suggestions
+/// (usual, last month, 20% less), its group, carry-over, and for an
+/// occasional cost the target and when it is due.
 class _BudgetDialog extends StatefulWidget {
   const _BudgetDialog({
     required this.initialCategory,
@@ -1448,6 +2232,17 @@ class _BudgetDialog extends StatefulWidget {
     required this.categories,
     required this.canChoosePlanScope,
     required this.initialPlanScope,
+    required this.groupsAvailable,
+    required this.initialGroup,
+    required this.initialTargetMinor,
+    required this.initialTargetDate,
+    required this.usualMinor,
+    required this.lastMonthMinor,
+    required this.monthLabel,
+    required this.freeToSpend,
+    required this.existingLimitMinor,
+    required this.existingGroup,
+    required this.money,
   });
 
   final String initialCategory;
@@ -1459,6 +2254,17 @@ class _BudgetDialog extends StatefulWidget {
   final List<FinanceCategory> categories;
   final bool canChoosePlanScope;
   final String initialPlanScope;
+  final bool groupsAvailable;
+  final BudgetGroup initialGroup;
+  final int? initialTargetMinor;
+  final DateTime? initialTargetDate;
+  final int usualMinor;
+  final int lastMonthMinor;
+  final String monthLabel;
+  final int freeToSpend;
+  final int? existingLimitMinor;
+  final BudgetGroup? existingGroup;
+  final String Function(int minor) money;
 
   @override
   State<_BudgetDialog> createState() => _BudgetDialogState();
@@ -1467,143 +2273,279 @@ class _BudgetDialog extends StatefulWidget {
 class _BudgetDialogState extends State<_BudgetDialog> {
   late final TextEditingController _categoryController;
   late final TextEditingController _amountController;
+  late final TextEditingController _targetController;
   String? _validationError;
   late String _planScope;
   late bool _rollover;
+  late BudgetGroup _group;
+  DateTime? _targetDate;
 
   @override
   void initState() {
     super.initState();
     _planScope = widget.initialPlanScope;
     _rollover = widget.initialRollover;
+    _group = widget.initialGroup;
+    _targetDate = widget.initialTargetDate;
     _categoryController = TextEditingController(text: widget.initialCategory);
     _amountController = TextEditingController(
       text: widget.initialAmountMinor == null
           ? ''
-          : (widget.initialAmountMinor! / 100).toStringAsFixed(2),
+          : _plain(widget.initialAmountMinor!),
+    );
+    _targetController = TextEditingController(
+      text: widget.initialTargetMinor == null
+          ? ''
+          : _plain(widget.initialTargetMinor!),
     );
   }
+
+  static String _plain(int minor) => minor % 100 == 0
+      ? (minor ~/ 100).toString()
+      : (minor / 100).toStringAsFixed(2);
 
   @override
   void dispose() {
     _categoryController.dispose();
     _amountController.dispose();
+    _targetController.dispose();
     super.dispose();
   }
 
-  void _selectSuggestedCategory(String value) {
-    setState(() {
-      _categoryController.text = value;
-      _validationError = null;
-    });
+  int? get _amountMinor {
+    final value = double.tryParse(_amountController.text.trim().replaceAll(',', ''));
+    if (value == null || !value.isFinite || value <= 0) return null;
+    return (value * 100).round();
   }
+
+  void _use(int minor) => setState(() {
+        _amountController.text = _plain(minor);
+        _validationError = null;
+      });
 
   void _submit() {
     final category = _categoryController.text.trim();
-    final amount = double.tryParse(_amountController.text.trim());
-
+    final minor = _amountMinor;
+    int? target;
     if (category.isEmpty || category.length > 80) {
       setState(() =>
           _validationError = 'Enter a category name (up to 80 characters).');
       return;
     }
-    if (amount == null || !amount.isFinite || amount <= 0) {
+    if (minor == null || minor <= 0) {
       setState(
           () => _validationError = 'Enter a budget amount greater than zero.');
       return;
     }
-    final minor = (amount * 100).round();
-    if (minor <= 0) {
-      setState(() => _validationError = 'The amount is too small.');
-      return;
+    if (_group == BudgetGroup.occasional &&
+        _targetController.text.trim().isNotEmpty) {
+      final value =
+          double.tryParse(_targetController.text.trim().replaceAll(',', ''));
+      if (value == null || value <= 0) {
+        setState(() => _validationError = 'The target must be an amount.');
+        return;
+      }
+      target = (value * 100).round();
     }
-
     Navigator.pop(
       context,
       _BudgetInput(
-          category: category,
-          limitMinor: minor,
-          planScope: _planScope,
-          rollover: _rollover),
+        category: category,
+        limitMinor: minor,
+        planScope: _planScope,
+        // What is set aside for an occasional cost builds up month to month.
+        rollover: _group == BudgetGroup.occasional ? true : _rollover,
+        group: _group,
+        targetMinor: target,
+        targetDate: _group == BudgetGroup.occasional ? _targetDate : null,
+      ),
     );
+  }
+
+  Widget _chip(String label, int minor) {
+    final selected = _amountMinor == minor;
+    return ChoiceChip(
+      label: Text('$label ${widget.money(minor)}'),
+      selected: selected,
+      onSelected: (_) => _use(minor),
+    );
+  }
+
+  /// How "free to spend" changes once this is saved. Only flexible budgets
+  /// count there.
+  String? get _effect {
+    final minor = _amountMinor;
+    if (minor == null) return null;
+    final before = widget.existingGroup == BudgetGroup.flexible
+        ? widget.existingLimitMinor ?? 0
+        : 0;
+    final after = _group == BudgetGroup.flexible ? minor : 0;
+    final change = after - before;
+    if (change == 0) return null;
+    return 'Free to spend this month becomes '
+        '${widget.money(widget.freeToSpend + change)} '
+        '(${change > 0 ? '+' : '−'}${widget.money(change.abs())}).';
   }
 
   @override
   Widget build(BuildContext context) {
-    final suggestions = widget.suggestedCategories
-        .where((value) =>
-            value.toLowerCase() !=
-            _categoryController.text.trim().toLowerCase())
-        .take(8)
-        .toList();
-
-    return AlertDialog(
-      title: Text(
-          widget.initialCategory.isEmpty ? 'Create budget' : 'Edit budget'),
-      content: SingleChildScrollView(
-        child: SizedBox(
-          width: 420,
+    final editing = widget.existingLimitMinor != null;
+    final name = _categoryController.text.trim();
+    final cut = (widget.usualMinor * 0.8).round();
+    final effect = _effect;
+    return Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      child: SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
           child: Column(
             mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              if (widget.categories.isNotEmpty)
-                CategoryField(
-                  controller: _categoryController,
-                  householdId: widget.householdId,
-                  categories: widget.categories,
-                  kind: 'expense',
-                  onChanged: () => setState(() => _validationError = null),
-                )
-              else
-                TextField(
-                  controller: _categoryController,
-                  maxLength: 80,
-                  textCapitalization: TextCapitalization.words,
-                  decoration: const InputDecoration(
-                    labelText: 'Category',
-                    hintText: 'e.g. Groceries, Rent, Transport',
+              Text(
+                editing
+                    ? 'Budget for ${widget.initialCategory}'
+                    : name.isEmpty
+                        ? 'New budget'
+                        : 'Budget for $name',
+                style:
+                    const TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
+              ),
+              Text('From ${widget.monthLabel}',
+                  style: TextStyle(fontSize: 12.5, color: AppColors.inkSoft)),
+              const SizedBox(height: 16),
+              if (!editing && widget.initialCategory.isEmpty) ...[
+                if (widget.categories.isNotEmpty)
+                  CategoryField(
+                    controller: _categoryController,
+                    householdId: widget.householdId,
+                    categories: widget.categories,
+                    kind: 'expense',
+                    onChanged: () => setState(() {
+                      _validationError = null;
+                      if (widget.groupsAvailable) {
+                        _group = guessBudgetGroup(_categoryController.text);
+                      }
+                    }),
+                  )
+                else
+                  TextField(
+                    controller: _categoryController,
+                    maxLength: 80,
+                    textCapitalization: TextCapitalization.words,
+                    decoration: const InputDecoration(
+                      labelText: 'Category',
+                      hintText: 'e.g. Groceries, Rent, Transport',
+                    ),
+                    onChanged: (_) => setState(() => _validationError = null),
                   ),
-                  onChanged: (_) => setState(() => _validationError = null),
-                ),
-              if (widget.categories.isEmpty && suggestions.isNotEmpty) ...[
-                const SizedBox(height: 4),
-                Text('Use an existing expense category',
-                    style:
-                        TextStyle(color: AppColors.inkSoft, fontSize: 11)),
-                const SizedBox(height: 7),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: suggestions
-                      .map((value) => ActionChip(
-                            label: Text(value),
-                            onPressed: () => _selectSuggestedCategory(value),
-                          ))
-                      .toList(),
-                ),
+                const SizedBox(height: 12),
               ],
-              const SizedBox(height: 12),
               TextField(
                 controller: _amountController,
                 keyboardType:
                     const TextInputType.numberWithOptions(decimal: true),
+                style:
+                    const TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
                 decoration: const InputDecoration(
-                  labelText: 'Monthly limit',
-                  hintText: 'e.g. 10000',
+                  labelText: 'Amount a month',
+                  prefixText: '₹ ',
                 ),
                 onChanged: (_) => setState(() => _validationError = null),
                 onSubmitted: (_) => _submit(),
               ),
-              if (widget.rolloverAvailable)
+              if (widget.usualMinor > 0 || widget.lastMonthMinor > 0) ...[
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    if (widget.usualMinor > 0)
+                      _chip('Usual', suggestedBudgetMinor(widget.usualMinor)),
+                    if (widget.lastMonthMinor > 0)
+                      _chip('Last month', widget.lastMonthMinor),
+                    if (cut > 0) _chip('Cut 20%', suggestedBudgetMinor(cut)),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Text('"Usual" is your average over the last 3 months.',
+                    style: TextStyle(fontSize: 11.5, color: AppColors.inkSoft)),
+              ],
+              if (widget.groupsAvailable) ...[
+                const SizedBox(height: 16),
+                Text('Group',
+                    style: TextStyle(fontSize: 12.5, color: AppColors.inkSoft)),
+                const SizedBox(height: 6),
+                SegmentedButton<BudgetGroup>(
+                  showSelectedIcon: false,
+                  segments: [
+                    for (final group in BudgetGroup.values)
+                      ButtonSegment(
+                        value: group,
+                        label: Text(budgetGroupLabel(group)),
+                      ),
+                  ],
+                  selected: {_group},
+                  onSelectionChanged: (value) =>
+                      setState(() => _group = value.first),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  switch (_group) {
+                    BudgetGroup.fixed =>
+                      'Bills and EMIs that are the same every month.',
+                    BudgetGroup.flexible =>
+                      'Day-to-day spending. Counts towards free to spend.',
+                    BudgetGroup.occasional =>
+                      'Set aside each month for a yearly or festival cost. What is saved builds up.',
+                  },
+                  style: TextStyle(fontSize: 11.5, color: AppColors.inkSoft),
+                ),
+              ],
+              if (_group == BudgetGroup.occasional) ...[
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _targetController,
+                        keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true),
+                        decoration: const InputDecoration(
+                          labelText: 'Target (optional)',
+                          prefixText: '₹ ',
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    OutlinedButton.icon(
+                      onPressed: () async {
+                        final now = DateTime.now();
+                        final picked = await showDatePicker(
+                          context: context,
+                          initialDate: _targetDate ??
+                              DateTime(now.year + 1, now.month, 1),
+                          firstDate: DateTime(now.year, now.month, 1),
+                          lastDate: DateTime(now.year + 10, 12, 31),
+                        );
+                        if (picked != null) setState(() => _targetDate = picked);
+                      },
+                      icon: const Icon(Icons.event_outlined, size: 18),
+                      label: Text(_targetDate == null
+                          ? 'Due date'
+                          : DateFormat('MMM yyyy').format(_targetDate!)),
+                    ),
+                  ],
+                ),
+              ] else if (widget.rolloverAvailable) ...[
+                const SizedBox(height: 8),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: const Text('Carry over to next month'),
-                  subtitle: const Text(
-                      'What is left, or the overspend, is added to next month\'s budget.'),
+                  title: const Text('Carry what is left into next month'),
                   value: _rollover,
                   onChanged: (value) => setState(() => _rollover = value),
                 ),
+              ],
               if (widget.canChoosePlanScope) ...[
                 const SizedBox(height: 12),
                 DropdownButtonFormField<String>(
@@ -1623,28 +2565,49 @@ class _BudgetDialogState extends State<_BudgetDialog> {
                       setState(() => _planScope = value ?? _planScope),
                 ),
               ],
+              if (effect != null) ...[
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFECFDF3),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Text(effect,
+                      style: TextStyle(fontSize: 12.5, color: AppColors.ink)),
+                ),
+              ],
               if (_validationError != null) ...[
                 const SizedBox(height: 10),
                 Text(
                   _validationError!,
                   style: TextStyle(
-                      color: Theme.of(context).colorScheme.error, fontSize: 12),
+                      color: Theme.of(context).colorScheme.error, fontSize: 12.5),
                 ),
               ],
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () => Navigator.pop(context),
+                      child: const Text('Cancel'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    flex: 2,
+                    child: FilledButton(
+                      onPressed: _submit,
+                      child: const Text('Save budget'),
+                    ),
+                  ),
+                ],
+              ),
             ],
           ),
         ),
       ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          onPressed: _submit,
-          child: const Text('Save budget'),
-        ),
-      ],
     );
   }
 }
@@ -1725,4 +2688,55 @@ class _IncomePlanDialogState extends State<_IncomePlanDialog> {
       ],
     );
   }
+}
+
+/// The headline's pace line: the dashed line is an even pace to the budget
+/// by the month's end; the solid line is what has been spent so far.
+class _PacePainter extends CustomPainter {
+  _PacePainter({
+    required this.series,
+    required this.daysInMonth,
+    required this.limit,
+  });
+
+  final List<int> series;
+  final int daysInMonth;
+  final int limit;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final top = [limit, ...series].reduce((a, b) => a > b ? a : b);
+    if (top <= 0) return;
+    double x(int dayIndex) => size.width * dayIndex / daysInMonth;
+    double y(int value) => size.height - 4 - (size.height - 8) * value / top;
+
+    final dash = Paint()
+      ..color = Colors.white.withValues(alpha: 0.55)
+      ..strokeWidth = 2;
+    final start = Offset(0, y(0));
+    final end = Offset(size.width, y(limit));
+    const segments = 36;
+    for (var i = 0; i < segments; i += 2) {
+      canvas.drawLine(Offset.lerp(start, end, i / segments)!,
+          Offset.lerp(start, end, (i + 1) / segments)!, dash);
+    }
+
+    if (series.isEmpty) return;
+    final line = Paint()
+      ..color = Colors.white
+      ..strokeWidth = 3
+      ..style = PaintingStyle.stroke
+      ..strokeJoin = StrokeJoin.round;
+    final path = Path()..moveTo(0, y(0));
+    for (var i = 0; i < series.length; i++) {
+      path.lineTo(x(i + 1), y(series[i]));
+    }
+    canvas.drawPath(path, line);
+    canvas.drawCircle(Offset(x(series.length), y(series.last)), 5,
+        Paint()..color = const Color(0xFFFDE68A));
+  }
+
+  @override
+  bool shouldRepaint(_PacePainter old) =>
+      old.series != series || old.limit != limit || old.daysInMonth != daysInMonth;
 }
