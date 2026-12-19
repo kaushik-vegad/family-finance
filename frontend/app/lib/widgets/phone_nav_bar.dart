@@ -142,38 +142,71 @@ class _MoreSheet extends StatelessWidget {
 
   final FinanceSection selected;
 
+  /// The sections, grouped the way people look for them.
+  static const _groups = <(String, List<(FinanceSection, String)>)>[
+    ('MONEY', [
+      (FinanceSection.recurring, 'Rent, EMIs, SIPs, bills'),
+      (FinanceSection.loans, 'What you owe and are owed'),
+      (FinanceSection.investments, 'Funds, FDs, stocks, gold'),
+      (FinanceSection.importStatement, 'PDF or CSV'),
+      (FinanceSection.categories, 'How money is grouped'),
+    ]),
+    ('SEE', [
+      (FinanceSection.cashFlow, 'In, out, where it went'),
+      (FinanceSection.netWorth, 'Own minus owe'),
+      (FinanceSection.yearlyTrends, 'The year by month'),
+      (FinanceSection.forecast, 'Without running short'),
+      (FinanceSection.balanceSheet, 'Assets and liabilities'),
+    ]),
+    ('PLAN', [
+      (FinanceSection.goals, 'Save towards things'),
+      (FinanceSection.firePlanning, 'When work is optional'),
+    ]),
+    ('WORKSPACE', [
+      (FinanceSection.reminders, 'Bills and EMIs due'),
+      (FinanceSection.settings, 'PIN, password, members'),
+    ]),
+  ];
+
   @override
   Widget build(BuildContext context) {
-    final sections = FinanceSidebar.allSections
-        .where((s) => !PhoneNavBar.mainSections.contains(s) && s.isAvailable)
-        .toList();
+    final width = (MediaQuery.sizeOf(context).width - 32 - 8) / 2;
     return SafeArea(
       child: ConstrainedBox(
         constraints: BoxConstraints(
-          maxHeight: MediaQuery.sizeOf(context).height * 0.75,
+          maxHeight: MediaQuery.sizeOf(context).height * 0.85,
         ),
         child: ListView(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
           shrinkWrap: true,
           children: [
-            const Padding(
-              padding: EdgeInsets.only(left: 4, bottom: 12),
-              child: CardTitle('All sections'),
-            ),
-            Wrap(
-              spacing: 10,
-              runSpacing: 10,
-              children: [
-                for (final section in sections)
-                  SizedBox(
-                    width: (MediaQuery.sizeOf(context).width - 32 - 20) / 3,
-                    child: _SheetTile(
-                      section: section,
-                      selected: section == selected,
-                    ),
-                  ),
-              ],
-            ),
+            for (final (title, items) in _groups) ...[
+              Padding(
+                padding: const EdgeInsets.fromLTRB(4, 8, 4, 8),
+                child: Text(title,
+                    style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.6,
+                        color: AppColors.inkSoft)),
+              ),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final (section, note) in items)
+                    if (section.isAvailable)
+                      SizedBox(
+                        width: width,
+                        child: _SheetTile(
+                          section: section,
+                          note: note,
+                          selected: section == selected,
+                        ),
+                      ),
+                ],
+              ),
+            ],
           ],
         ),
       ),
@@ -182,38 +215,56 @@ class _MoreSheet extends StatelessWidget {
 }
 
 class _SheetTile extends StatelessWidget {
-  const _SheetTile({required this.section, required this.selected});
+  const _SheetTile(
+      {required this.section, required this.note, required this.selected});
 
   final FinanceSection section;
+  final String note;
   final bool selected;
 
   @override
   Widget build(BuildContext context) {
     return InkWell(
-      borderRadius: BorderRadius.circular(18),
+      borderRadius: BorderRadius.circular(16),
       onTap: () => Navigator.of(context).pop(section),
       child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 6),
+        padding: const EdgeInsets.all(10),
         decoration: BoxDecoration(
           color: selected ? const Color(0xFFF5F0FF) : Colors.white,
           border: Border.all(
             color: selected ? const Color(0xFFA78BFA) : AppColors.outline,
           ),
-          borderRadius: BorderRadius.circular(18),
+          borderRadius: BorderRadius.circular(16),
         ),
-        child: Column(
+        child: Row(
           children: [
-            Icon(section.icon, size: 24, color: AppColors.violet),
-            const SizedBox(height: 6),
-            Text(
-              section.title,
-              textAlign: TextAlign.center,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-                color: AppColors.ink,
+            Container(
+              width: 34,
+              height: 34,
+              decoration: BoxDecoration(
+                color: AppColors.violet.withValues(alpha: 0.10),
+                borderRadius: BorderRadius.circular(11),
+              ),
+              child: Icon(section.icon, size: 19, color: AppColors.violet),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(section.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.ink)),
+                  Text(note,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          fontSize: 11, color: AppColors.inkSoft)),
+                ],
               ),
             ),
           ],

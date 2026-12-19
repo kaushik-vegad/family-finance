@@ -9,6 +9,7 @@ import '../models/credit_card_statement.dart'
     show minorToInputText, parseMinorUnits;
 import '../models/loan.dart';
 import '../models/loan_math.dart';
+import '../models/loan_prepayment.dart';
 import '../models/loan_rate_change.dart';
 import 'transaction_details_screen.dart';
 import '../models/loan_history.dart';
@@ -309,6 +310,28 @@ class _LoansScreenState extends State<LoansScreen> {
     }
   }
 
+  Future<void> _payExtra(Loan loan) async {
+    final input = await showDialog<_ExtraInput>(
+      context: context,
+      builder: (_) => _PayExtraDialog(loan: loan, accounts: widget.accounts),
+    );
+    if (input == null) return;
+    await _run(
+      () => _service.prepay(
+        loan: loan,
+        fromAccountId: input.accountId,
+        date: input.date,
+        amountMinor: input.amountMinor,
+        chargesMinor: input.chargesMinor,
+        newEmiMinor: input.newEmiMinor,
+      ),
+      success: input.newEmiMinor == null
+          ? 'Extra payment saved. The EMI stays; the loan ends sooner.'
+          : 'Extra payment saved. The EMI is now '
+              '${_money(input.newEmiMinor!, loan.currencyCode)}.',
+    );
+  }
+
   Future<void> _changeRate(Loan loan) async {
     final result = await showDialog<_RateInput>(
       context: context,
@@ -367,6 +390,8 @@ class _LoansScreenState extends State<LoansScreen> {
         await _pay(loan);
       case _DetailAction.edit:
         await _edit(loan);
+      case _DetailAction.extra:
+        await _payExtra(loan);
       case _DetailAction.rate:
         await _changeRate(loan);
       case _DetailAction.close:
@@ -1556,7 +1581,7 @@ class _EditLoanDialogState extends State<_EditLoanDialog> {
 // Details, schedule and what-if
 // ===========================================================================
 
-enum _DetailAction { pay, edit, rate, close, reopen }
+enum _DetailAction { pay, extra, edit, rate, close, reopen }
 
 class _LoanDetailsDialog extends StatefulWidget {
   const _LoanDetailsDialog({
@@ -1863,6 +1888,15 @@ class _LoanDetailsDialogState extends State<_LoanDetailsDialog> {
             contentPadding: EdgeInsets.zero,
           ),
         ),
+        if (!done && loan.isLiability && loan.hasInstalments)
+          const PopupMenuItem(
+            value: _DetailAction.extra,
+            child: ListTile(
+              leading: Icon(Icons.savings_outlined),
+              title: Text('Pay extra'),
+              contentPadding: EdgeInsets.zero,
+            ),
+          ),
         if (!done && loan.isLiability && loan.hasInstalments)
           const PopupMenuItem(
             value: _DetailAction.rate,
@@ -2901,3 +2935,284 @@ class _SettleDialogState extends State<_SettleDialog> {
   }
 }
 
+
+class _ExtraInput {
+  const _ExtraInput({
+    required this.accountId,
+    required this.date,
+    required this.amountMinor,
+    required this.chargesMinor,
+    required this.newEmiMinor,
+  });
+  final String accountId;
+  final DateTime date;
+  final int amountMinor;
+  final int chargesMinor;
+
+  /// Null keeps the EMI (the loan ends sooner).
+  final int? newEmiMinor;
+}
+
+/// Paying extra off a loan: how much, from where, and whether to keep the
+/// EMI (end sooner) or keep the end date (lower EMI).
+class _PayExtraDialog extends StatefulWidget {
+  const _PayExtraDialog({required this.loan, required this.accounts});
+
+  final Loan loan;
+  final List<Map<String, dynamic>> accounts;
+
+  @override
+  State<_PayExtraDialog> createState() => _PayExtraDialogState();
+}
+
+class _PayExtraDialogState extends State<_PayExtraDialog> {
+  final _amount = TextEditingController();
+  final _charges = TextEditingController();
+  String? _accountId;
+  late DateTime _when;
+  bool _keepEmi = true;
+  String? _error;
+
+  Loan get _loan => widget.loan;
+
+  List<Map<String, dynamic>> get _eligible => [
+        for (final account in widget.accounts)
+          if (_assetTypes.contains(account['account_type'])) account,
+      ];
+
+  @override
+  void initState() {
+    super.initState();
+    _when = forecastDate(DateTime.now());
+    final ids = [for (final a in _eligible) a['id'].toString()];
+    final preferred = _loan.payFromAccountId;
+    _accountId = preferred != null && ids.contains(preferred)
+        ? preferred
+        : (ids.isEmpty ? null : ids.first);
+  }
+
+  @override
+  void dispose() {
+    _amount.dispose();
+    _charges.dispose();
+    super.dispose();
+  }
+
+  int? get _extra {
+    final value = parseMinorUnits(_amount.text.trim());
+    return value == null || value <= 0 ? null : value;
+  }
+
+  int? get _chargesValue {
+    final text = _charges.text.trim();
+    if (text.isEmpty) return 0;
+    final value = parseMinorUnits(text);
+    return value == null || value < 0 ? null : value;
+  }
+
+  String _monthsText(int months) {
+    final years = months ~/ 12;
+    final rest = months % 12;
+    if (years == 0) return '$months months';
+    if (rest == 0) return '$years ${years == 1 ? 'year' : 'years'}';
+    return '$years y $rest m';
+  }
+
+  void _save() {
+    final extra = _extra;
+    final charges = _chargesValue;
+    String? fail;
+    PrepaymentPreview? preview;
+    if (extra == null) {
+      fail = 'Enter the extra amount.';
+    } else if (extra >= _loan.outstandingMinor) {
+      fail = 'That clears the loan: use Mark as paid off instead.';
+    } else if (charges == null) {
+      fail = 'Charges must be an amount, or empty.';
+    } else if (_accountId == null) {
+      fail = 'Choose the account the money is paid from.';
+    } else {
+      preview = previewPrepayment(_loan, extra, _when);
+      final from =
+          _eligible.where((a) => a['id'].toString() == _accountId).firstOrNull;
+      if (from != null) fail = overspendProblem(from, extra + charges);
+    }
+    if (fail != null) {
+      setState(() => _error = fail);
+      return;
+    }
+    Navigator.of(context).pop(_ExtraInput(
+      accountId: _accountId!,
+      date: _when,
+      amountMinor: extra!,
+      chargesMinor: charges!,
+      newEmiMinor: _keepEmi || preview == null ? null : preview.lowerEmi.emiMinor,
+    ));
+  }
+
+  Widget _option({
+    required bool keepEmi,
+    required String title,
+    required String detail,
+  }) {
+    final selected = _keepEmi == keepEmi;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Material(
+        color: selected ? const Color(0xFFF7F3FF) : Colors.white,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: BorderSide(
+              color: selected ? AppColors.violet : AppColors.outline,
+              width: selected ? 2 : 1),
+        ),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: () => setState(() => _keepEmi = keepEmi),
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Row(
+              children: [
+                Icon(
+                    selected
+                        ? Icons.radio_button_checked
+                        : Icons.radio_button_unchecked,
+                    color: AppColors.violet,
+                    size: 20),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(title,
+                          style: const TextStyle(fontWeight: FontWeight.w700)),
+                      Text(detail,
+                          style: const TextStyle(
+                              color: AppColors.inkSoft, fontSize: 12.5)),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final currency = _loan.currencyCode;
+    final eligible = _eligible;
+    final extra = _extra;
+    final preview = extra == null || extra >= _loan.outstandingMinor
+        ? null
+        : previewPrepayment(_loan, extra, _when);
+    String when(DateTime? d) => d == null ? '' : DateFormat('MMM yyyy').format(d);
+    return AlertDialog(
+      title: Text('Pay extra · ${_loan.name}'),
+      content: SizedBox(
+        width: 440,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.only(top: 8),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'Left to pay ${_money(_loan.outstandingMinor, currency)}'
+                '${_loan.emiMinor == null ? '' : ' · EMI ${_money(_loan.emiMinor!, currency)}'}',
+                style: const TextStyle(color: AppColors.inkSoft),
+              ),
+              const SizedBox(height: 12),
+              _textField(
+                _amount,
+                'Extra amount',
+                number: true,
+                onChanged: (_) => setState(() => _error = null),
+              ),
+              const SizedBox(height: 12),
+              if (eligible.isEmpty)
+                const Text('Add a bank, cash or wallet account to pay from.',
+                    style: TextStyle(color: _badColor, fontSize: 13))
+              else
+                _dropdown<String>(
+                  label: 'Paid from',
+                  value: _accountId ?? eligible.first['id'].toString(),
+                  items: [
+                    for (final a in eligible)
+                      DropdownMenuItem(
+                        value: a['id'].toString(),
+                        child: Text(a['name']?.toString() ?? 'Account',
+                            overflow: TextOverflow.ellipsis),
+                      ),
+                  ],
+                  onChanged: (value) => setState(() {
+                    _accountId = value;
+                    _error = null;
+                  }),
+                ),
+              const SizedBox(height: 14),
+              const Text('After this payment',
+                  style: TextStyle(
+                      fontWeight: FontWeight.w700, color: AppColors.inkSoft)),
+              const SizedBox(height: 8),
+              _option(
+                keepEmi: true,
+                title: 'Same EMI, finish sooner',
+                detail: preview == null
+                    ? 'The loan ends earlier.'
+                    : '${_monthsText(preview.sameEmi.monthsLeft)} left · ends '
+                        '${when(preview.sameEmi.payoffDate)} · saves '
+                        '${_money(preview.interestSavedSameEmi, currency)} interest',
+              ),
+              _option(
+                keepEmi: false,
+                title: 'Lower EMI, same end date',
+                detail: preview == null
+                    ? 'The EMI drops.'
+                    : 'EMI ${_money(preview.lowerEmi.emiMinor, currency)} · ends '
+                        '${when(preview.lowerEmi.payoffDate)} · saves '
+                        '${_money(preview.interestSavedLowerEmi, currency)} interest',
+              ),
+              const SizedBox(height: 4),
+              _textField(
+                _charges,
+                'Prepayment charges (optional)',
+                number: true,
+                onChanged: (_) => setState(() => _error = null),
+              ),
+              const SizedBox(height: 10),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: _dateButton(
+                    context, _when, (d) => setState(() => _when = d)),
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                'The extra is moved into the loan (a transfer, not '
+                'spending); charges are saved as an expense.',
+                style: TextStyle(color: AppColors.inkSoft, fontSize: 11.5),
+              ),
+              if (_error != null) ...[
+                const SizedBox(height: 10),
+                Text(_error!,
+                    style: const TextStyle(color: _badColor, fontSize: 13)),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: eligible.isEmpty ? null : _save,
+          child: Text(extra == null ? 'Pay extra' : 'Pay ${_money(extra, currency)}'),
+        ),
+      ],
+    );
+  }
+}
