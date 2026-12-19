@@ -16,7 +16,6 @@ import '../models/loan_history.dart';
 import '../services/loan_service.dart';
 import '../widgets/skeleton.dart';
 import '../widgets/load_on_scroll.dart';
-import '../widgets/stat_tiles.dart';
 
 String _money(int minor, String currency) {
   final value = minor / 100;
@@ -520,12 +519,9 @@ class _LoansScreenState extends State<LoansScreen> {
           child: ListView(
             padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
             children: [
-              ScreenTitle(
+              const ScreenTitle(
                 title: 'Loans & EMIs',
-                subtitle: 'Home and car loans, personal loans, credit-card EMIs, and '
-                'money you borrowed from or lent to friends and family. Each '
-                'one is kept as its own account, so your balances and net '
-                'worth stay correct.',
+                subtitle: 'What you owe and what is owed to you.',
               ),
               const SizedBox(height: 14),
               if (currencies.length > 1)
@@ -547,7 +543,34 @@ class _LoansScreenState extends State<LoansScreen> {
                 _emptyCard()
               else ...[
                 _totalsRow(totals, currency),
-                const SizedBox(height: 8),
+                const SizedBox(height: 12),
+                SizedBox(
+                  width: double.infinity,
+                  child: SegmentedButton<bool>(
+                    showSelectedIcon: false,
+                    segments: [
+                      ButtonSegment(
+                          value: false,
+                          label: Text('Running ${active.length}')),
+                      ButtonSegment(
+                          value: true,
+                          label: Text('Closed ${finished.length}')),
+                    ],
+                    selected: {_showRepaid},
+                    onSelectionChanged: (v) =>
+                        setState(() => _showRepaid = v.first),
+                  ),
+                ),
+                if (_showRepaid) ...[
+                  const SizedBox(height: 12),
+                  if (finished.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 16),
+                      child: Text('Nothing closed yet.',
+                          style: TextStyle(color: AppColors.inkSoft)),
+                    ),
+                  for (final l in finished) _loanCard(l, today),
+                ] else ...[
                 if (owing.isNotEmpty) ...[
                   _sectionTitle('Loans and EMIs'),
                   for (final l in owing) _loanCard(l, today),
@@ -568,20 +591,6 @@ class _LoansScreenState extends State<LoansScreen> {
                       style: TextStyle(color: AppColors.inkSoft),
                     ),
                   ),
-                if (finished.isNotEmpty) ...[
-                  const SizedBox(height: 8),
-                  TextButton.icon(
-                    onPressed: () =>
-                        setState(() => _showRepaid = !_showRepaid),
-                    icon: Icon(_showRepaid
-                        ? Icons.expand_less
-                        : Icons.expand_more),
-                    label: Text(_showRepaid
-                        ? 'Hide repaid and closed'
-                        : 'Show repaid and closed (${finished.length})'),
-                  ),
-                  if (_showRepaid)
-                    for (final l in finished) _loanCard(l, today),
                 ],
               ],
             ],
@@ -617,26 +626,41 @@ class _LoansScreenState extends State<LoansScreen> {
   }
 
   Widget _totalsRow(LoanTotals totals, String currency) {
-    return StatTiles([
-      StatTile(
-        label: 'You owe',
-        value: _money(totals.owedMinor, currency),
-        icon: Icons.account_balance_outlined,
-        color: totals.owedMinor > 0 ? _badColor : AppColors.ink,
+    Widget figure(String label, int minor, Color color) => Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(label,
+                  style: const TextStyle(
+                      color: AppColors.inkSoft, fontSize: 12.5)),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(_money(minor, currency),
+                    style: TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 17,
+                        color: color)),
+              ),
+            ],
+          ),
+        );
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        gradient: AppGradients.heroSoft,
+        borderRadius: BorderRadius.circular(22),
       ),
-      StatTile(
-        label: 'Owed to you',
-        value: _money(totals.lentMinor, currency),
-        icon: Icons.handshake_outlined,
-        color: totals.lentMinor > 0 ? _goodColor : AppColors.ink,
+      child: Row(
+        children: [
+          figure('You owe', totals.owedMinor,
+              totals.owedMinor > 0 ? _badColor : AppColors.ink),
+          figure('Owed to you', totals.lentMinor,
+              totals.lentMinor > 0 ? _goodColor : AppColors.ink),
+          figure('EMIs a month', totals.monthlyEmiMinor, AppColors.ink),
+        ],
       ),
-      StatTile(
-        label: 'Monthly EMIs',
-        value: _money(totals.monthlyEmiMinor, currency),
-        icon: Icons.event_repeat_outlined,
-        color: AppColors.violet,
-      ),
-    ]);
+    );
   }
 
   Widget _sectionTitle(String text) {

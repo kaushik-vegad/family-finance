@@ -64,6 +64,11 @@ class _RecurringScreenState extends State<RecurringScreen> {
     return DateTime(now.year, now.month, now.day);
   }
 
+  Map<String, String> get _accountTypes => {
+        for (final account in widget.accounts)
+          account['id'].toString(): account['account_type']?.toString() ?? '',
+      };
+
   Map<String, String> get _accountNames => {
         for (final account in widget.accounts)
           account['id'].toString(): account['name']?.toString() ?? 'Account',
@@ -370,12 +375,17 @@ class _RecurringScreenState extends State<RecurringScreen> {
     }
 
     final today = _today;
-    final due = _items.where((r) => r.isDue(today)).toList();
-    final upcoming = _items
+    final shown = _items.where((r) => _kindOf(r) == _filter || _filter == 'all');
+    final due = shown.where((r) => r.isDue(today)).toList();
+    final upcoming = shown
         .where((r) => r.isActive && !r.isDue(today))
         .toList()
       ..sort((a, b) => a.nextDueDate.compareTo(b.nextDueDate));
-    final stopped = _items.where((r) => !r.isActive).toList();
+    final stopped = shown.where((r) => !r.isActive).toList();
+    final counts = <String, int>{};
+    for (final r in _items) {
+      counts[_kindOf(r)] = (counts[_kindOf(r)] ?? 0) + 1;
+    }
 
     return Center(
       child: ConstrainedBox(
@@ -400,6 +410,42 @@ class _RecurringScreenState extends State<RecurringScreen> {
                   style: TextStyle(color: AppColors.inkSoft, fontSize: 12),
                 ),
                 const SizedBox(height: 8),
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      for (final (key, label) in const [
+                        ('all', 'All'),
+                        ('bills', 'Bills'),
+                        ('emis', 'EMIs & SIPs'),
+                        ('income', 'Income'),
+                        ('subscriptions', 'Subscriptions'),
+                        ('other', 'Other'),
+                      ])
+                        if (key == 'all' || (counts[key] ?? 0) > 0)
+                          Padding(
+                            padding: const EdgeInsets.only(right: 6),
+                            child: ChoiceChip(
+                              label: Text(
+                                  '$label ${key == 'all' ? _items.length : counts[key]}'),
+                              selected: _filter == key,
+                              showCheckmark: false,
+                              selectedColor: AppColors.violet,
+                              labelStyle: TextStyle(
+                                color: _filter == key
+                                    ? Colors.white
+                                    : AppColors.ink,
+                                fontWeight: FontWeight.w600,
+                                fontSize: 12.5,
+                              ),
+                              onSelected: (_) =>
+                                  setState(() => _filter = key),
+                            ),
+                          ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 4),
               ],
               if (_items.isEmpty)
                 Card(
@@ -431,6 +477,34 @@ class _RecurringScreenState extends State<RecurringScreen> {
         ),
       ),
     );
+  }
+
+  String _filter = 'all';
+
+  static const _subscriptionWords = [
+    'netflix', 'prime', 'hotstar', 'spotify', 'youtube', 'subscription',
+    'zee5', 'sonyliv', 'icloud', 'google one', 'apple', 'jiocinema',
+  ];
+  static const _billWords = [
+    'electric', 'power', 'water', 'gas', 'mobile', 'phone', 'internet',
+    'broadband', 'wifi', 'dth', 'rent', 'maintenance', 'bill', 'insurance',
+  ];
+
+  /// Which chip a schedule belongs under.
+  String _kindOf(RecurringTransaction r) {
+    if (r.type == 'income') return 'income';
+    final text = '${r.category} ${r.description ?? ''}'.toLowerCase();
+    if (r.type == 'transfer') {
+      final to = _accountTypes[r.transferAccountId];
+      if (to == 'loan' || to == 'investment' || to == 'credit_card' ||
+          text.contains('sip') || text.contains('emi')) {
+        return 'emis';
+      }
+    }
+    if (text.contains('emi') || text.contains('loan')) return 'emis';
+    if (_subscriptionWords.any(text.contains)) return 'subscriptions';
+    if (_billWords.any(text.contains)) return 'bills';
+    return 'other';
   }
 
   /// Roughly what one schedule adds up to in a month.
