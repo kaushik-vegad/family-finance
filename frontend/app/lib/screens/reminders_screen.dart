@@ -17,10 +17,22 @@ class RemindersScreen extends StatefulWidget {
     super.key,
     required this.householdId,
     required this.accounts,
+    this.onPayCard,
+    this.onOpenLoans,
+    this.onOpenRecurring,
   });
 
   final String householdId;
   final List<Map<String, dynamic>> accounts;
+
+  /// Pay a card bill: a transfer into [cardId] for [amountMinor].
+  final Future<void> Function(String cardId, int amountMinor)? onPayCard;
+
+  /// Open Loans, to record an EMI.
+  final VoidCallback? onOpenLoans;
+
+  /// Open Recurring, to post or skip a payment.
+  final VoidCallback? onOpenRecurring;
 
   @override
   State<RemindersScreen> createState() => _RemindersScreenState();
@@ -138,13 +150,58 @@ class _RemindersScreenState extends State<RemindersScreen> {
     );
   }
 
+  /// The one thing to do about a reminder, as a button.
+  Widget? _action(Reminder r) {
+    String? label;
+    VoidCallback? onTap;
+    switch (r.kind) {
+      case ReminderKind.cardBill:
+        final pay = widget.onPayCard;
+        if (pay != null && r.accountIds.isNotEmpty) {
+          label = 'Pay bill';
+          onTap = () async {
+            await pay(r.accountIds.first, r.amountMinor);
+            if (mounted) await _load();
+          };
+        }
+      case ReminderKind.loanEmi:
+        if (widget.onOpenLoans != null) {
+          label = 'Record EMI';
+          onTap = widget.onOpenLoans;
+        }
+      case ReminderKind.recurring:
+        if (widget.onOpenRecurring != null) {
+          label = (r.detail ?? '').contains('need to post')
+              ? 'Enter amount'
+              : 'Open';
+          onTap = widget.onOpenRecurring;
+        }
+    }
+    if (label == null || onTap == null) return null;
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: Padding(
+        padding: const EdgeInsets.only(top: 10, left: 58),
+        child: FilledButton.tonal(
+          onPressed: onTap,
+          style: FilledButton.styleFrom(
+              visualDensity: VisualDensity.compact),
+          child: Text(label),
+        ),
+      ),
+    );
+  }
+
   Widget _reminderCard(Reminder r, DateFormat dateFormat) {
     final tone = _toneOf(r);
+    final action = _action(r);
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: SoftCard(
         padding: const EdgeInsets.all(16),
-        child: Row(
+        child: Column(
+          children: [
+            Row(
           children: [
             Container(
               width: 46,
@@ -206,6 +263,9 @@ class _RemindersScreenState extends State<RemindersScreen> {
                 ),
               ],
             ),
+          ],
+            ),
+            if (action != null) action,
           ],
         ),
       ),

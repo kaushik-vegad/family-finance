@@ -1805,6 +1805,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
       return RemindersScreen(
         householdId: household['id'] as String,
         accounts: _accounts,
+        onPayCard: _role == 'viewer'
+            ? null
+            : (cardId, amount) => _addTransaction(
+                chooser: false,
+                type: 'transfer',
+                targetId: cardId,
+                amountMinor: amount,
+                notice: 'Paying the card bill: a transfer from a bank.'),
+        onOpenLoans: () => _selectSection(FinanceSection.loans),
+        onOpenRecurring: () => _selectSection(FinanceSection.recurring),
       );
     }
 
