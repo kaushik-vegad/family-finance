@@ -103,10 +103,14 @@ class LoansScreen extends StatefulWidget {
     required this.role,
     required this.onChanged,
     this.openAddOnStart = false,
+    this.openLoanId,
   });
 
   /// Opens the add form as soon as the screen shows (from Add account).
   final bool openAddOnStart;
+
+  /// Opens this one's details once loaded (tapped on Accounts).
+  final String? openLoanId;
 
   final String householdId;
   final List<Map<String, dynamic>> accounts;
@@ -157,6 +161,7 @@ class _LoansScreenState extends State<LoansScreen> {
         _details = details;
         _loading = false;
       });
+      _openRequested();
     } catch (error) {
       if (!mounted) return;
       setState(() {
@@ -381,6 +386,20 @@ class _LoansScreenState extends State<LoansScreen> {
       ),
       success: 'Saved.',
     );
+  }
+
+  bool _openedRequested = false;
+
+  /// The loan tapped on Accounts, opened once it has loaded.
+  void _openRequested() {
+    final id = widget.openLoanId;
+    if (id == null || _openedRequested) return;
+    final loan = _loans.where((l) => l.accountId == id).firstOrNull;
+    if (loan == null) return;
+    _openedRequested = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _openDetails(loan);
+    });
   }
 
   Future<void> _openDetails(Loan loan) async {

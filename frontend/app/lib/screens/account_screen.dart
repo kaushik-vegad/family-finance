@@ -80,6 +80,9 @@ class _AccountScreenState extends State<AccountScreen> {
   int _monthOut = 0;
   int _monthCount = 0;
 
+  /// A card paid in full here: its bill reminder no longer applies.
+  bool _paidOff = false;
+
   String get _id => _account['id'].toString();
   String get _type => accountTypeOf(_account);
   String get _currency => _account['currency_code']?.toString() ?? 'INR';
@@ -227,17 +230,22 @@ class _AccountScreenState extends State<AccountScreen> {
   Future<void> _refreshAfter(Future<void> Function() action) async {
     await action();
     if (!mounted) return;
-    // The balance may have changed: read this account again.
+    // The balance may have changed: read it again (balances live in the
+    // account_balances view, not the accounts table).
     try {
       final row = await _client
-          .from('accounts')
-          .select()
+          .from('account_balances')
+          .select('current_balance_minor')
           .eq('id', _id)
           .maybeSingle();
       if (row != null && mounted) {
-        setState(() => _account = {..._account, ...row});
+        setState(() => _account = {
+              ..._account,
+              'current_balance_minor': row['current_balance_minor'],
+            });
       }
     } catch (_) {}
+    _paidOff = _type == 'credit_card' && _balance >= 0;
     await Future.wait([_load(reset: true), _loadMonth()]);
   }
 
@@ -629,7 +637,9 @@ class _AccountScreenState extends State<AccountScreen> {
   Widget _comingUp() {
     final items = [
       for (final r in widget.upcoming)
-        if (r.accountIds.contains(_id)) r,
+        if (r.accountIds.contains(_id) &&
+            !(_paidOff && r.kind == ReminderKind.cardBill))
+          r,
     ].take(4).toList();
     if (items.isEmpty) return const SizedBox.shrink();
     return Padding(

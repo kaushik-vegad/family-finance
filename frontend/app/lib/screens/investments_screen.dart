@@ -176,10 +176,14 @@ class InvestmentsScreen extends StatefulWidget {
     required this.role,
     required this.onChanged,
     this.openAddOnStart = false,
+    this.openAccountId,
   });
 
   /// Opens the add form as soon as the screen shows (from Add account).
   final bool openAddOnStart;
+
+  /// Opens this one's details once loaded (tapped on Accounts).
+  final String? openAccountId;
 
   final String householdId;
   final List<Map<String, dynamic>> accounts;
@@ -428,6 +432,7 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
         _transfers = transfers;
         _loading = false;
       });
+      _openRequested();
     } catch (error) {
       if (!mounted) return;
       setState(() {
@@ -624,6 +629,20 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
       ),
       success: 'Saved.',
     );
+  }
+
+  bool _openedRequested = false;
+
+  /// The investment tapped on Accounts, opened once it has loaded.
+  void _openRequested() {
+    final id = widget.openAccountId;
+    if (id == null || _openedRequested) return;
+    final holding = _holdings().where((h) => h.id == id).firstOrNull;
+    if (holding == null) return;
+    _openedRequested = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _openDetails(holding);
+    });
   }
 
   Future<void> _openDetails(_Holding holding) async {

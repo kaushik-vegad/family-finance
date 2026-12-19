@@ -3589,20 +3589,68 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
+  /// A section opened on top of the current screen, with a back arrow.
+  Future<void> _pushPage(String title, Widget body) async {
+    await Navigator.of(context).push<void>(MaterialPageRoute<void>(
+      builder: (_) => GradientBackdrop(
+        child: Scaffold(
+          backgroundColor: Colors.transparent,
+          appBar: AppBar(
+            backgroundColor: Colors.transparent,
+            title: Text(title),
+          ),
+          body: body,
+        ),
+      ),
+    ));
+    if (mounted) await _refresh();
+  }
+
+  Future<void> _openImportPage({String? accountId}) {
+    final household = _household!;
+    return _pushPage(
+      'Import statement',
+      StatementImportScreen(
+        householdId: household['id'] as String,
+        accounts: List<Map<String, dynamic>>.from(_accounts),
+        role: _role ?? 'viewer',
+        onImported: _refresh,
+      ),
+    );
+  }
+
   /// An account's own page. Loans and investments open their sections,
   /// which hold their details, EMIs and SIPs.
   Future<void> _openAccount(Map<String, dynamic> account) async {
     final type = account['account_type']?.toString() ?? 'other';
+    final household = _household;
+    if (household == null) return;
     if (type == 'loan' || type == 'receivable') {
-      _selectSection(FinanceSection.loans);
+      await _pushPage(
+        'Loans & EMIs',
+        LoansScreen(
+          householdId: household['id'] as String,
+          accounts: List<Map<String, dynamic>>.from(_accounts),
+          role: _role ?? 'viewer',
+          onChanged: _refresh,
+          openLoanId: account['id']?.toString(),
+        ),
+      );
       return;
     }
     if (type == 'investment') {
-      _selectSection(FinanceSection.investments);
+      await _pushPage(
+        'Investments',
+        InvestmentsScreen(
+          householdId: household['id'] as String,
+          accounts: List<Map<String, dynamic>>.from(_accounts),
+          role: _role ?? 'viewer',
+          onChanged: _refresh,
+          openAccountId: account['id']?.toString(),
+        ),
+      );
       return;
     }
-    final household = _household;
-    if (household == null) return;
     final isCreditCard = type == 'credit_card';
     await Navigator.of(context).push<void>(MaterialPageRoute<void>(
       builder: (_) => AccountScreen(
@@ -3631,10 +3679,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
               ? () => _openCreditCardStatements(account)
               : _role == 'viewer'
                   ? null
-                  : () async {
-                      Navigator.of(context).popUntil((r) => r.isFirst);
-                      _selectSection(FinanceSection.importStatement);
-                    },
+                  : () => _openImportPage(),
           manageCard: isCreditCard && _canManageCreditCardDetails
               ? () => _manageCreditCardDetails(account)
               : null,
