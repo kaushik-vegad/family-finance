@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'transactions_screen.dart';
+import 'account_screen.dart';
 import 'credit_card_statements_screen.dart';
 import 'recurring_screen.dart';
 import 'categories_screen.dart';
@@ -89,7 +90,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
   /// the page should start with the accounts themselves.
   bool _accountSearchOpen = false;
   bool _categorySearchOpen = false;
-  bool _accountFiltersOpen = false;
 
   /// What was read from the bill being added, kept until the transaction it
   /// belongs to exists.
@@ -628,7 +628,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
           visibility != _accountVisibilityFilter) {
         return false;
       }
-      if (_accountTypeFilter != 'all' && type != _accountTypeFilter) {
+      if (_accountTypeFilter != 'all' &&
+          _accountGroupTitle(type) != _accountTypeFilter) {
         return false;
       }
       if (query.isEmpty) return true;
@@ -869,6 +870,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
       {bool chooser = true,
       String? type,
       String? accountId,
+      String? targetId,
+      int? amountMinor,
+      String? notice,
       bool scan = false}) async {
     if (_role == 'viewer') {
       _show('Viewers cannot add transactions.');
@@ -889,6 +893,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
     _pendingBill = null;
     var initialType = type;
     var initialAccount = accountId;
+    if (amountMinor != null || notice != null) {
+      prefill = TransactionPrefill(
+        amountText: amountMinor == null ? '' : minorToInputText(amountMinor),
+        date: DateTime.now(),
+        description: '',
+        category: '',
+        notice: notice ?? '',
+      );
+    }
     if (chooser) {
       final choice = await showAddChooser(
         context,
@@ -951,6 +964,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
           usage: _usageFor == householdId ? _usage : UsageRanking.empty,
           initialType: initialType,
           initialAccountId: initialAccount,
+          initialTargetId: targetId,
         ),
       );
       if (answer == null || !mounted) return;
@@ -1913,64 +1927,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 ),
                 const SizedBox(height: 12),
               ],
-              Row(
-                children: [
-                  Expanded(
-                    child: SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: Row(
-                        children: [
-                          _accountFilterChip('All', 'all'),
-                          const SizedBox(width: 8),
-                          _accountFilterChip('Personal', 'personal'),
-                          const SizedBox(width: 8),
-                          _accountFilterChip('Shared', 'shared'),
-                        ],
-                      ),
-                    ),
-                  ),
-                  IconButton(
-                    tooltip: _accountFiltersOpen ? 'Hide filters' : 'Filters',
-                    onPressed: () => setState(
-                        () => _accountFiltersOpen = !_accountFiltersOpen),
-                    icon: Icon(
-                      _accountFiltersOpen
-                          ? Icons.expand_less
-                          : Icons.tune_rounded,
-                      color: _accountTypeFilter == 'all'
-                          ? AppColors.inkSoft
-                          : AppColors.violet,
-                    ),
-                  ),
-                ],
-              ),
-              if (_accountFiltersOpen) ...[
-                const SizedBox(height: 8),
-                DropdownButtonFormField<String>(
-                  initialValue: _accountTypeFilter,
-                  isExpanded: true,
-                  decoration: const InputDecoration(
-                    labelText: 'Account type',
-                    prefixIcon: Icon(Icons.filter_list),
-                  ),
-                  items: const [
-                    DropdownMenuItem(value: 'all', child: Text('All types')),
-                    DropdownMenuItem(value: 'bank', child: Text('Bank')),
-                    DropdownMenuItem(value: 'cash', child: Text('Cash')),
-                    DropdownMenuItem(value: 'wallet', child: Text('Wallet')),
-                    DropdownMenuItem(
-                        value: 'credit_card', child: Text('Credit card')),
-                    DropdownMenuItem(
-                        value: 'investment', child: Text('Investment')),
-                    DropdownMenuItem(value: 'loan', child: Text('Loan')),
-                    DropdownMenuItem(
-                        value: 'receivable', child: Text('Money lent')),
-                    DropdownMenuItem(value: 'other', child: Text('Other')),
-                  ],
-                  onChanged: (value) =>
-                      setState(() => _accountTypeFilter = value ?? 'all'),
-                ),
-              ],
+              _accountChips(accounts),
               const SizedBox(height: 8),
               if (accounts.isEmpty)
                 const EmptyCard(
@@ -2050,21 +2007,65 @@ class _DashboardScreenState extends State<DashboardScreen> {
     return value is num ? value.toInt() : int.tryParse('$value') ?? 0;
   }
 
-  Widget _accountFilterChip(String label, String value) {
-    final selected = _accountVisibilityFilter == value;
-    return ChoiceChip(
-      label: Text(label),
-      selected: selected,
-      onSelected: (_) => setState(() => _accountVisibilityFilter = value),
-      selectedColor: const Color(0xFFE8F0FF),
-      labelStyle: TextStyle(
-        color: selected ? AppColors.violet : AppColors.inkSoft,
-        fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+  /// The group an account type is shown under.
+  String _accountGroupTitle(String type) {
+    for (final (title, types) in _accountGroupOrder) {
+      if (types.contains(type)) return title;
+    }
+    return 'Other';
+  }
+
+  /// Chips for each group that has accounts, with how many; then Personal
+  /// and Shared when the workspace has shared accounts.
+  Widget _accountChips(List<Map<String, dynamic>> accounts) {
+    final counts = <String, int>{};
+    for (final a in accounts) {
+      final title = _accountGroupTitle(a['account_type']?.toString() ?? 'other');
+      counts[title] = (counts[title] ?? 0) + 1;
+    }
+    final titles = [
+      for (final (title, _) in _accountGroupOrder)
+        if ((counts[title] ?? 0) > 0) title,
+      if ((counts['Other'] ?? 0) > 0) 'Other',
+    ];
+    final hasShared = accounts.any((a) => a['visibility'] == 'shared');
+    Widget chip(String label, bool selected, VoidCallback onTap) => Padding(
+          padding: const EdgeInsets.only(right: 6),
+          child: ChoiceChip(
+            label: Text(label),
+            selected: selected,
+            showCheckmark: false,
+            selectedColor: AppColors.violet,
+            labelStyle: TextStyle(
+              color: selected ? Colors.white : AppColors.ink,
+              fontWeight: FontWeight.w600,
+              fontSize: 12.5,
+            ),
+            onSelected: (_) => onTap(),
+          ),
+        );
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        children: [
+          chip('All ${accounts.length}', _accountTypeFilter == 'all',
+              () => setState(() => _accountTypeFilter = 'all')),
+          for (final title in titles)
+            chip('$title ${counts[title]}', _accountTypeFilter == title,
+                () => setState(() => _accountTypeFilter = title)),
+          if (hasShared) ...[
+            const SizedBox(width: 6),
+            chip('Personal', _accountVisibilityFilter == 'personal', () {
+              setState(() => _accountVisibilityFilter =
+                  _accountVisibilityFilter == 'personal' ? 'all' : 'personal');
+            }),
+            chip('Shared', _accountVisibilityFilter == 'shared', () {
+              setState(() => _accountVisibilityFilter =
+                  _accountVisibilityFilter == 'shared' ? 'all' : 'shared');
+            }),
+          ],
+        ],
       ),
-      side: BorderSide(
-        color: selected ? const Color(0xFFB9CEFF) : const Color(0xFFE5E9F0),
-      ),
-      showCheckmark: false,
     );
   }
 
@@ -3196,9 +3197,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   style: const TextStyle(
                       fontWeight: FontWeight.w800, fontSize: 15)),
             ),
-            Text('${rows.length}',
+            Text(_groupTotal(rows),
                 style: const TextStyle(
-                    color: AppColors.inkSoft, fontWeight: FontWeight.w600)),
+                    color: AppColors.inkSoft, fontWeight: FontWeight.w700)),
           ],
         ),
       ));
@@ -3219,6 +3220,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: children,
     );
+  }
+
+  /// A group's total in the workspace currency; just the count when its
+  /// accounts are in several currencies.
+  String _groupTotal(List<Map<String, dynamic>> rows) {
+    final codes = rows.map((a) => a['currency_code']?.toString()).toSet();
+    if (codes.length != 1) return '${rows.length}';
+    final total = rows.fold<int>(0, (sum, a) => sum + _balanceOf(a));
+    return _money(total, codes.first ?? 'INR');
   }
 
   Widget _accountRow(Map<String, dynamic> account, {required bool showType}) {
@@ -3307,9 +3317,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
       amountColor = balanceMinor < 0 ? AppColors.negative : AppColors.ink;
     }
 
-    final actions = _accountActionsFor(account);
     return InkWell(
-      onTap: actions.isEmpty ? null : () => _showAccountActions(account),
+      onTap: () => _openAccount(account),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
         child: Row(
@@ -3399,60 +3408,59 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
-  List<(IconData, String, VoidCallback)> _accountActionsFor(
-      Map<String, dynamic> account) {
-    final isCreditCard = account['account_type'] == 'credit_card';
-    final hasCardDetails = account['credit_card_details'] is Map;
-    return [
-      if (_canEditAccount(account))
-        (Icons.edit_outlined, 'Edit account', () => _editAccount(account)),
-      if (isCreditCard)
-        (
-          Icons.receipt_long_outlined,
-          'Statements',
-          () => _openCreditCardStatements(account)
-        ),
-      if (isCreditCard && _canManageCreditCardDetails)
-        (
-          Icons.tune,
-          hasCardDetails ? 'Manage card' : 'Set up card',
-          () => _manageCreditCardDetails(account)
-        ),
-    ];
-  }
-
-  void _showAccountActions(Map<String, dynamic> account) {
-    final actions = _accountActionsFor(account);
-    showModalBottomSheet<void>(
-      context: context,
-      showDragHandle: true,
-      builder: (sheetContext) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
-              child: Text(
-                account['name']?.toString() ?? 'Account',
-                style: const TextStyle(
-                    fontWeight: FontWeight.w700, fontSize: 17),
-              ),
-            ),
-            for (final (icon, label, run) in actions)
-              ListTile(
-                leading: Icon(icon),
-                title: Text(label),
-                onTap: () {
-                  Navigator.of(sheetContext).pop();
-                  run();
-                },
-              ),
-            const SizedBox(height: 8),
-          ],
+  /// An account's own page. Loans and investments open their sections,
+  /// which hold their details, EMIs and SIPs.
+  Future<void> _openAccount(Map<String, dynamic> account) async {
+    final type = account['account_type']?.toString() ?? 'other';
+    if (type == 'loan' || type == 'receivable') {
+      _selectSection(FinanceSection.loans);
+      return;
+    }
+    if (type == 'investment') {
+      _selectSection(FinanceSection.investments);
+      return;
+    }
+    final household = _household;
+    if (household == null) return;
+    final isCreditCard = type == 'credit_card';
+    await Navigator.of(context).push<void>(MaterialPageRoute<void>(
+      builder: (_) => AccountScreen(
+        account: Map<String, dynamic>.from(account),
+        accounts: List<Map<String, dynamic>>.from(_accounts),
+        householdId: household['id'] as String,
+        role: _role ?? 'viewer',
+        upcoming: _upcoming,
+        actions: AccountActions(
+          addEntry: ({
+            required String type,
+            String? accountId,
+            String? targetId,
+            int? amountMinor,
+            String? notice,
+          }) =>
+              _addTransaction(
+                  chooser: false,
+                  type: type,
+                  accountId: accountId,
+                  targetId: targetId,
+                  amountMinor: amountMinor,
+                  notice: notice),
+          edit: _canEditAccount(account) ? () => _editAccount(account) : null,
+          statements: isCreditCard
+              ? () => _openCreditCardStatements(account)
+              : _role == 'viewer'
+                  ? null
+                  : () async {
+                      Navigator.of(context).popUntil((r) => r.isFirst);
+                      _selectSection(FinanceSection.importStatement);
+                    },
+          manageCard: isCreditCard && _canManageCreditCardDetails
+              ? () => _manageCreditCardDetails(account)
+              : null,
         ),
       ),
-    );
+    ));
+    if (mounted) await _refresh();
   }
 
   String _accountTypeLabel(String type) => switch (type) {

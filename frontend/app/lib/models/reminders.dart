@@ -27,6 +27,7 @@ class Reminder {
     required this.amountMinor,
     required this.currencyCode,
     this.detail,
+    this.accountIds = const [],
   });
 
   final ReminderKind kind;
@@ -38,6 +39,10 @@ class Reminder {
   final int amountMinor;
   final String currencyCode;
   final String? detail;
+
+  /// The accounts it touches: the card, the loan, or a recurring payment's
+  /// from and to accounts.
+  final List<String> accountIds;
 
   bool get isOverdue => daysUntil < 0;
   bool get isUrgent => daysUntil <= 2;
@@ -87,6 +92,7 @@ List<Reminder> buildReminders({
       daysUntil: daysBetween(start, due),
       amountMinor: statement.remainingMinor,
       currencyCode: statement.currencyCode,
+      accountIds: [statement.accountId],
     ));
   }
 
@@ -103,6 +109,7 @@ List<Reminder> buildReminders({
       daysUntil: daysBetween(start, due),
       amountMinor: loan.emiMinor!,
       currencyCode: loan.currencyCode,
+      accountIds: [loan.accountId],
     ));
   }
 
@@ -119,6 +126,10 @@ List<Reminder> buildReminders({
       amountMinor: item.amountMinor,
       currencyCode: item.currencyCode,
       detail: item.autoPost ? 'Posts automatically' : 'You need to post this',
+      accountIds: [
+        item.accountId,
+        if (item.transferAccountId != null) item.transferAccountId!,
+      ],
     ));
   }
 

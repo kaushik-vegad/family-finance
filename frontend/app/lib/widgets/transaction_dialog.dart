@@ -60,6 +60,7 @@ class TransactionDialog extends StatefulWidget {
     this.usage = UsageRanking.empty,
     this.initialType,
     this.initialAccountId,
+    this.initialTargetId,
   });
   final List<Map<String, dynamic>> accounts;
 
@@ -68,6 +69,9 @@ class TransactionDialog extends StatefulWidget {
 
   /// An account to start from, e.g. the one whose page the form opened on.
   final String? initialAccountId;
+
+  /// For a transfer: the account to send to, e.g. the card being paid.
+  final String? initialTargetId;
 
   /// What this person uses most, so the form opens with it chosen and the
   /// accounts listed most used first.
@@ -136,6 +140,7 @@ class _TransactionDialogState extends State<TransactionDialog> {
       _pickCategoryByName(prefill.category);
     }
     _applyDefaults();
+    _targetId = widget.initialTargetId;
     _syncTarget();
   }
 
