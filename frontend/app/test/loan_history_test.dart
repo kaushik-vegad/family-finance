@@ -127,5 +127,35 @@ void main() {
     expect(loanMovementLabel(history.first.kind, loan), 'Written off');
     expect(history.first.otherAccountId, isNull);
   });
+
+  test('paying more than the app figure: the extra joins the pay-off', () {
+    final loan = loanOf(LoanKind.bankLoan);
+    final history = loanHistory(loan, [
+      tx('transfer', 'bank', 14383241, '2026-12-20',
+          to: 'loan', description: 'Paid off: Home loan'),
+      tx('expense', 'bank', 1759, '2026-12-20',
+          description: 'Closing adjustment: Home loan'),
+    ]);
+    expect(history.single.kind, LoanMovementKind.paidOff);
+    expect(history.single.chargesMinor, 1759);
+    expect(history.single.totalMinor, 14385000);
+  });
+
+  test('settled for less: the gap is its own line on the loan', () {
+    final loan = loanOf(LoanKind.bankLoan);
+    final history = loanHistory(loan, [
+      tx('transfer', 'bank', 14300000, '2026-12-20',
+          to: 'loan', description: 'Paid off: Home loan'),
+      tx('income', 'loan', 83241, '2026-12-20',
+          description: 'Closing adjustment: Home loan'),
+    ]);
+    expect(history, hasLength(2));
+    final kinds = history.map((m) => m.kind).toSet();
+    expect(kinds, {LoanMovementKind.paidOff, LoanMovementKind.closingAdjustment});
+    final gap = history.firstWhere(
+        (m) => m.kind == LoanMovementKind.closingAdjustment);
+    expect(loanMovementLabel(gap.kind, loan), 'Settled for less');
+    expect(gap.principalMinor, 83241);
+  });
 }
 

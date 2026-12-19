@@ -30,6 +30,9 @@ enum LoanMovementKind {
   /// Money lent that will not come back, written off.
   writtenOff,
 
+  /// The lender settled for less than the app's figure: the gap.
+  closingAdjustment,
+
   /// Anything else booked straight on the loan account.
   adjustment,
 }
@@ -73,6 +76,8 @@ String loanMovementLabel(LoanMovementKind kind, Loan loan) {
       return 'Paid off';
     case LoanMovementKind.writtenOff:
       return 'Written off';
+    case LoanMovementKind.closingAdjustment:
+      return 'Settled for less';
     case LoanMovementKind.adjustment:
       return 'Adjustment';
   }
@@ -86,6 +91,8 @@ String loanChargesDescription(Loan loan) => 'Closing charges: ${loan.name}';
 String loanPaidOffDescription(Loan loan) => 'Paid off: ${loan.name}';
 String loanSettledDescription(Loan loan) => 'Settled: ${loan.name}';
 String loanWrittenOffDescription(Loan loan) => 'Written off: ${loan.name}';
+String loanClosingAdjustmentDescription(Loan loan) =>
+    'Closing adjustment: ${loan.name}';
 
 int _int(Object? value) =>
     value is num ? value.toInt() : int.tryParse('${value ?? ''}') ?? 0;
@@ -135,7 +142,8 @@ List<LoanMovement> loanHistory(Loan loan, List<Map<String, dynamic>> rows) {
     if (!onLoan) {
       final text = row['description']?.toString();
       if (text == loanInterestDescription(loan) ||
-          text == loanChargesDescription(loan)) {
+          text == loanChargesDescription(loan) ||
+          text == loanClosingAdjustmentDescription(loan)) {
         interestRows.add(row);
       }
       continue;
@@ -150,6 +158,10 @@ List<LoanMovement> loanHistory(Loan loan, List<Map<String, dynamic>> rows) {
         text == loanPaidOffDescription(loan)) {
       kind = LoanMovementKind.paidOff;
       other = from;
+    } else if (from == loan.accountId &&
+        text == loanClosingAdjustmentDescription(loan)) {
+      kind = LoanMovementKind.closingAdjustment;
+      other = null;
     } else if (type == 'expense' &&
         from == loan.accountId &&
         text == loanWrittenOffDescription(loan)) {
@@ -186,7 +198,9 @@ List<LoanMovement> loanHistory(Loan loan, List<Map<String, dynamic>> rows) {
             : LoanMovementKind.repaid;
     final movement = line(date, kind, other);
     final amount = _int(row['amount_minor']);
-    if (row['description']?.toString() == loanChargesDescription(loan)) {
+    final what = row['description']?.toString();
+    if (what == loanChargesDescription(loan) ||
+        what == loanClosingAdjustmentDescription(loan)) {
       movement.chargesMinor += amount;
     } else {
       movement.interestMinor += amount;
