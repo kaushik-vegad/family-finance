@@ -224,13 +224,21 @@ class _TransactionDialogState extends State<TransactionDialog> {
       categories: _categories,
       kind: _categoryKind,
       selected: _subCategory ?? '',
+      suggested: [
+        for (final n in widget.usage.rankCategories(
+            _categoryKind, [for (final c in _kindCategories) c.name]))
+          if (widget.usage.categoryUses(_categoryKind, n) > 0) n,
+      ],
     );
     if (pick == null || !mounted) return;
     var name = pick.name.trim();
     if (pick.isNew) {
       try {
         final created = await CategoryService().create(
-            householdId: widget.householdId, name: name, kind: _categoryKind);
+            householdId: widget.householdId,
+            name: name,
+            kind: _categoryKind,
+            groupName: pick.group);
         if (!mounted) return;
         if (!_categories.any((c) => c.id == created.id)) {
           _categories.add(created);
