@@ -735,6 +735,90 @@ class _DashboardScreenState extends State<DashboardScreen> {
     }).fold<int>(0, (sum, row) => sum + (row['amount_minor'] as num).toInt());
   }
 
+  /// What kind of account: the first question when adding one. Loans and
+  /// investments have their own forms.
+  Future<String?> _pickAccountType() {
+    const types = [
+      ('bank', Icons.account_balance_outlined, 'Bank account',
+          'Savings, current, salary'),
+      ('credit_card', Icons.credit_card, 'Credit card',
+          'Bill and due date tracked'),
+      ('cash', Icons.payments_outlined, 'Cash', 'Money in hand'),
+      ('wallet', Icons.account_balance_wallet_outlined, 'Wallet',
+          'Paytm, Amazon Pay, PhonePe'),
+      ('loan', Icons.request_quote_outlined, 'Loan I took',
+          'Home, car, personal, EMIs'),
+      ('receivable', Icons.handshake_outlined, 'Money I lent',
+          'Someone owes you'),
+      ('investment', Icons.trending_up, 'Investment',
+          'Fund, FD, stocks, gold'),
+      ('other', Icons.more_horiz, 'Other', 'Anything else'),
+    ];
+    return showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (context) => SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text('Add account',
+                  style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
+              const Text('What kind?',
+                  style: TextStyle(color: AppColors.inkSoft)),
+              const SizedBox(height: 12),
+              GridView.count(
+                crossAxisCount: 2,
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                mainAxisSpacing: 10,
+                crossAxisSpacing: 10,
+                childAspectRatio: 1.6,
+                children: [
+                  for (final (value, icon, title, note) in types)
+                    Material(
+                      color: Colors.white,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16),
+                        side: const BorderSide(color: AppColors.outline),
+                      ),
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(16),
+                        onTap: () => Navigator.pop(context, value),
+                        child: Padding(
+                          padding: const EdgeInsets.all(12),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(icon, color: AppColors.violet, size: 22),
+                              const SizedBox(height: 6),
+                              Text(title,
+                                  style: const TextStyle(
+                                      fontWeight: FontWeight.w700)),
+                              Text(note,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                      color: AppColors.inkSoft,
+                                      fontSize: 12)),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Future<void> _addAccount() async {
     final isPersonalWorkspace = _household?['workspace_type'] == 'personal';
     final canCreate = isPersonalWorkspace
@@ -746,11 +830,24 @@ class _DashboardScreenState extends State<DashboardScreen> {
           : 'Only Family Workspace owners and admins can create shared accounts.');
       return;
     }
+    final type = await _pickAccountType();
+    if (type == null || !mounted) return;
+    if (type == 'loan' || type == 'receivable') {
+      _selectSection(FinanceSection.loans);
+      _show('Tap + on Loans & EMIs to add it.');
+      return;
+    }
+    if (type == 'investment') {
+      _selectSection(FinanceSection.investments);
+      _show('Tap + on Investments to add it.');
+      return;
+    }
     final result = await showDialog<AccountInput>(
       context: context,
       builder: (_) => AccountDialog(
         currency: _household?['base_currency']?.toString() ?? 'INR',
         workspaceType: isPersonalWorkspace ? 'personal' : 'family',
+        initialType: type,
       ),
     );
     if (result == null) return;

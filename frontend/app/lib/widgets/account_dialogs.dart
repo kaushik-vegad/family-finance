@@ -27,9 +27,13 @@ class AccountDialog extends StatefulWidget {
     super.key,
     required this.workspaceType,
     this.currency = 'INR',
+    this.initialType,
   });
 
   final String workspaceType;
+
+  /// The kind chosen on the type picker ('bank', 'credit_card', ...).
+  final String? initialType;
 
   /// The workspace's currency, chosen when it was created. Every account in
   /// a workspace uses it, so there is nothing to choose here.
@@ -57,6 +61,8 @@ class _AccountDialogState extends State<AccountDialog> {
   void initState() {
     super.initState();
     if (widget.workspaceType == 'family') _visibility = 'shared';
+    final initial = widget.initialType;
+    if (initial != null) _type = initial;
   }
 
   @override
