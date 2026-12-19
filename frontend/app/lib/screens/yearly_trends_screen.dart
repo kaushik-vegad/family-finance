@@ -6,7 +6,6 @@ import '../theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../widgets/skeleton.dart';
-import '../widgets/stat_tiles.dart';
 
 /// Year-by-year income, expense and savings trends for one household.
 ///
@@ -34,7 +33,6 @@ class YearlyTrendsScreen extends StatefulWidget {
 class _YearlyTrendsScreenState extends State<YearlyTrendsScreen> {
   static const _incomeColor = AppColors.positive;
   static const _expenseColor = AppColors.pinkText;
-  static const _primaryColor = AppColors.violet;
 
   final SupabaseClient _client = Supabase.instance.client;
 
@@ -334,10 +332,10 @@ class _YearlyTrendsScreenState extends State<YearlyTrendsScreen> {
     );
   }
 
-  Widget _chartBar(double height, Color color) {
+  Widget _chartBar(double height, Color color, [double width = 15]) {
     return Container(
-      width: 15,
-      height: height <= 0 ? 2.0 : math.max(4.0, height),
+      width: width,
+      height: height <= 0 ? 0.0 : math.max(3.0, height),
       decoration: BoxDecoration(
         color: color,
         borderRadius: const BorderRadius.vertical(top: Radius.circular(5)),
@@ -375,11 +373,21 @@ class _YearlyTrendsScreenState extends State<YearlyTrendsScreen> {
             )
           else
             LayoutBuilder(builder: (context, constraints) {
-              return SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Container(
-                width: math.max(constraints.maxWidth, months.length * 62.0),
-                height: 230,
+              // Months before the first entry (or after today) are shaded,
+              // so "no entries yet" does not read as zero.
+              final firstActive = months.indexWhere(
+                  (m) => m.income > 0 || m.expenses > 0);
+              final now = DateTime.now();
+              bool shaded(int i) =>
+                  i < firstActive ||
+                  months[i].month.isAfter(DateTime(now.year, now.month));
+              final barWidth = math.max(
+                  3.0,
+                  math.min(14.0,
+                      (constraints.maxWidth / months.length - 12) / 2));
+              return Container(
+                width: constraints.maxWidth,
+                height: 200,
                 padding: const EdgeInsets.only(top: 8),
                 decoration: BoxDecoration(
                   color: AppColors.background.withValues(alpha: 0.6),
@@ -387,7 +395,9 @@ class _YearlyTrendsScreenState extends State<YearlyTrendsScreen> {
                 ),
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: months.map((item) {
+                  children: months.asMap().entries.map((entry) {
+                    final item = entry.value;
+                    final empty = shaded(entry.key);
                     final incomeHeight =
                         maxValue == 0 ? 0.0 : item.income / maxValue * 145;
                     final expenseHeight =
@@ -400,26 +410,36 @@ class _YearlyTrendsScreenState extends State<YearlyTrendsScreen> {
                             'Expenses: ${_money(item.expenses)}\n'
                             'Net: ${_money(item.income - item.expenses)}',
                         child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 5),
+                          padding: const EdgeInsets.symmetric(horizontal: 2),
                           child: Column(
                             children: [
                               Expanded(
-                                child: Align(
+                                child: Container(
                                   alignment: Alignment.bottomCenter,
+                                  decoration: empty
+                                      ? BoxDecoration(
+                                          color: AppColors.outline
+                                              .withValues(alpha: 0.45),
+                                          borderRadius:
+                                              BorderRadius.circular(6),
+                                        )
+                                      : null,
                                   child: Row(
                                     mainAxisAlignment: MainAxisAlignment.center,
                                     crossAxisAlignment: CrossAxisAlignment.end,
                                     children: [
-                                      _chartBar(incomeHeight, _incomeColor),
-                                      const SizedBox(width: 4),
-                                      _chartBar(expenseHeight, _expenseColor),
+                                      _chartBar(incomeHeight, _incomeColor,
+                                          barWidth),
+                                      const SizedBox(width: 2),
+                                      _chartBar(expenseHeight, _expenseColor,
+                                          barWidth),
                                     ],
                                   ),
                                 ),
                               ),
                               const SizedBox(height: 9),
                               Text(
-                                DateFormat('MMM').format(item.month),
+                                DateFormat('MMMMM').format(item.month),
                                 style: TextStyle(
                                   color: AppColors.inkSoft,
                                   fontSize: 11,
@@ -432,8 +452,7 @@ class _YearlyTrendsScreenState extends State<YearlyTrendsScreen> {
                     );
                   }).toList(),
                 ),
-              ),
-            );
+              );
             }),
         ],
       ),
@@ -513,121 +532,94 @@ class _YearlyTrendsScreenState extends State<YearlyTrendsScreen> {
     );
   }
 
-  Widget _yearComparisonTile({
-    required String label,
-    required int current,
-    required int previous,
-    required Color color,
-    required bool increaseIsPositive,
-  }) {
-    final difference = current - previous;
-    final differenceColor = difference == 0
-        ? AppColors.inkSoft
-        : ((difference > 0) == increaseIsPositive
-            ? _incomeColor
-            : _expenseColor);
+  /// One card: income, spent and net for the year, the savings rate, and
+  /// how it compares with last year when last year has entries.
+  Widget _summaryCard() {
+    final hasPrevious =
+        _previousIncomeTotal != 0 || _previousExpenseTotal != 0;
+    Widget figure(String label, int minor, Color color, {bool signed = false}) =>
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(label,
+                  style: TextStyle(color: AppColors.inkSoft, fontSize: 12.5)),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(
+                    signed
+                        ? '${minor < 0 ? '−' : ''}${_money(minor.abs())}'
+                        : _money(minor),
+                    style: TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 18,
+                        color: color)),
+              ),
+            ],
+          ),
+        );
+    String change(int current, int previous) {
+      if (previous == 0) return '';
+      final pct = (current - previous) / previous.abs() * 100;
+      return '${pct >= 0 ? '+' : '−'}${pct.abs().toStringAsFixed(0)}%';
+    }
 
     return Container(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
-        color: AppColors.background,
-        borderRadius: BorderRadius.circular(18),
+        gradient: AppGradients.heroSoft,
+        borderRadius: BorderRadius.circular(22),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(label,
-              style: const TextStyle(
-                  color: AppColors.inkSoft,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600)),
-          const SizedBox(height: 6),
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            alignment: Alignment.centerLeft,
-            child: Text(_money(current),
-                style: TextStyle(
-                    color: color, fontSize: 20, fontWeight: FontWeight.w700)),
+          Row(
+            children: [
+              figure('Income', _incomeTotal, _incomeColor),
+              figure('Spent', _expenseTotal, _expenseColor),
+              figure('Net', _netTotal,
+                  _netTotal < 0 ? AppColors.negative : _incomeColor,
+                  signed: true),
+            ],
           ),
-          const SizedBox(height: 4),
-          Text('Previous year: ${_money(previous)}',
-              style:
-                  const TextStyle(color: AppColors.inkSoft, fontSize: 12)),
           const SizedBox(height: 10),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-            decoration: BoxDecoration(
-              color: differenceColor.withValues(alpha: 0.12),
-              borderRadius: BorderRadius.circular(99),
-            ),
-            child: Text(
-              '${difference < 0 ? '−' : '+'}${_money(difference.abs())}',
-              style: TextStyle(
-                color: differenceColor,
-                fontSize: 12,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
+          const Divider(height: 1),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 14,
+            runSpacing: 6,
+            children: [
+              Text.rich(TextSpan(
+                style: const TextStyle(fontSize: 13),
+                children: [
+                  const TextSpan(text: 'Saved '),
+                  TextSpan(
+                    text: '${_savingsRate.toStringAsFixed(1)}%',
+                    style: TextStyle(
+                        fontWeight: FontWeight.w800,
+                        color: _savingsRate < 0
+                            ? AppColors.negative
+                            : AppColors.positive),
+                  ),
+                  const TextSpan(text: ' of income'),
+                ],
+              )),
+              if (hasPrevious) ...[
+                Text(
+                    'Income ${change(_incomeTotal, _previousIncomeTotal)} vs ${_year - 1}',
+                    style: TextStyle(color: AppColors.inkSoft, fontSize: 13)),
+                Text(
+                    'Spent ${change(_expenseTotal, _previousExpenseTotal)} vs ${_year - 1}',
+                    style: TextStyle(color: AppColors.inkSoft, fontSize: 13)),
+              ] else
+                Text('No ${_year - 1} entries to compare',
+                    style: TextStyle(color: AppColors.inkSoft, fontSize: 13)),
+            ],
           ),
         ],
       ),
     );
-  }
-
-  Widget _yearOverYearSection() {
-    final previousPeriod = '1 Jan ${_year - 1} – '
-        '${DateFormat('d MMM yyyy').format(_previousYearEnd)}';
-
-    return _sectionCard(
-      title: 'Compared with previous year',
-      icon: Icons.compare_arrows_rounded,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            'Current period: $yearLabel · Previous period: $previousPeriod',
-            style: TextStyle(color: AppColors.inkSoft, fontSize: 11),
-          ),
-          const SizedBox(height: 12),
-          _comparisonRow([
-              _yearComparisonTile(
-                label: 'Income',
-                current: _incomeTotal,
-                previous: _previousIncomeTotal,
-                color: _incomeColor,
-                increaseIsPositive: true,
-              ),
-              _yearComparisonTile(
-                label: 'Expenses',
-                current: _expenseTotal,
-                previous: _previousExpenseTotal,
-                color: _expenseColor,
-                increaseIsPositive: false,
-              ),
-              _yearComparisonTile(
-                label: 'Net savings',
-                current: _netTotal,
-                previous: _previousNetTotal,
-                color: _netTotal < 0 ? _expenseColor : _incomeColor,
-                increaseIsPositive: true,
-              ),
-          ]),
-        ],
-      ),
-    );
-  }
-
-  Widget _comparisonRow(List<Widget> cards) {
-    return LayoutBuilder(builder: (context, c) {
-      const gap = 12.0;
-      final cols = c.maxWidth >= 640 ? cards.length : 1;
-      final w = (c.maxWidth - gap * (cols - 1)) / cols;
-      return Wrap(
-        spacing: gap,
-        runSpacing: gap,
-        children: [for (final card in cards) SizedBox(width: w, child: card)],
-      );
-    });
   }
 
   String get yearLabel => _year == DateTime.now().year
@@ -834,43 +826,9 @@ class _YearlyTrendsScreenState extends State<YearlyTrendsScreen> {
                   ),
                 )
               else ...[
-                StatTiles([
-                    StatTile(
-                      label: 'Yearly income',
-                      value: _money(_incomeTotal),
-                      icon: Icons.trending_up,
-                      color: _incomeColor,
-                      note: '$_monthsElapsed months',
-                    ),
-                    StatTile(
-                      label: 'Yearly expenses',
-                      value: _money(_expenseTotal),
-                      icon: Icons.trending_down,
-                      color: _expenseColor,
-                      note: '$_monthsElapsed months',
-                    ),
-                    StatTile(
-                      label: _netTotal < 0 ? 'Net deficit' : 'Net savings',
-                      value:
-                          '${_netTotal < 0 ? '−' : '+'}${_money(_netTotal.abs())}',
-                      icon: Icons.account_balance_wallet_outlined,
-                      color: _netTotal < 0 ? _expenseColor : _incomeColor,
-                      note: _netTotal < 0
-                          ? 'Expenses exceed income'
-                          : 'Income exceeds expenses',
-                    ),
-                    StatTile(
-                      label: 'Savings rate',
-                      value: '${_savingsRate.toStringAsFixed(1)}%',
-                      icon: Icons.savings_outlined,
-                      color: _savingsRate < 0 ? _expenseColor : _primaryColor,
-                      note: 'Net savings ÷ income',
-                    ),
-                ]),
+                _summaryCard(),
                 const SizedBox(height: 16),
                 _monthlyChart(),
-                const SizedBox(height: 16),
-                _yearOverYearSection(),
                 const SizedBox(height: 16),
                 LayoutBuilder(builder: (context, c) {
                   if (c.maxWidth < 900) {

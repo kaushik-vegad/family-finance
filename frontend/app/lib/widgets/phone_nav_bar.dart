@@ -156,7 +156,6 @@ class _MoreSheet extends StatelessWidget {
       (FinanceSection.netWorth, 'Own minus owe'),
       (FinanceSection.yearlyTrends, 'The year by month'),
       (FinanceSection.forecast, 'Without running short'),
-      (FinanceSection.balanceSheet, 'Assets and liabilities'),
     ]),
     ('PLAN', [
       (FinanceSection.goals, 'Save towards things'),

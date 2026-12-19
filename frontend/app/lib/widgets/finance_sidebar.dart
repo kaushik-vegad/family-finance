@@ -161,7 +161,6 @@ class FinanceSidebar extends StatelessWidget {
     FinanceSection.forecast,
     FinanceSection.reminders,
     FinanceSection.cashFlow,
-    FinanceSection.balanceSheet,
     FinanceSection.netWorth,
     FinanceSection.yearlyTrends,
     FinanceSection.goals,

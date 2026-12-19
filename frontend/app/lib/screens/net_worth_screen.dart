@@ -317,7 +317,9 @@ class _NetWorthScreenState extends State<NetWorthScreen> {
               if (month != null)
                 _chip('${_money(month, currency, sign: true)} since last month',
                     _color(month)),
-              if (period != null)
+              // Only when the period starts from a real figure: from zero,
+              // the whole net worth would read as growth.
+              if (period != null && fraction != null)
                 _chip(
                   '${_money(period, currency, sign: true)} over this period'
                   '${fraction == null ? '' : ' (${fraction >= 0 ? '+' : ''}${(fraction * 100).toStringAsFixed(1)}%)'}',
