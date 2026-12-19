@@ -87,7 +87,10 @@ void main() {
       expect(transferLabel('loan', 'bank'), 'Loan received');
       expect(transferLabel('receivable', 'bank'), 'Repayment received');
       expect(transferLabel('investment', 'bank'), 'Investment withdrawn');
-      expect(transferLabel('bank', 'wallet'), 'Transfer');
+      expect(transferLabel('bank', 'wallet'), 'Wallet top-up');
+      expect(transferLabel('bank', 'cash'), 'Cash withdrawal');
+      expect(transferLabel('cash', 'bank'), 'Cash deposit');
+      expect(transferLabel('bank', 'bank'), 'Transfer');
       expect(transferLabel(null, null), 'Transfer');
     });
   });

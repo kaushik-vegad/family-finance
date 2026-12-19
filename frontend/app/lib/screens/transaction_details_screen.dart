@@ -351,36 +351,79 @@ class _TransactionDetailsScreenState extends State<TransactionDetailsScreen> {
                 const SizedBox(height: 14),
                 _itemsCard(_bill!),
               ],
-              const SizedBox(height: 18),
-              if (_canSplit())
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 12),
-                  child: _action(
-                    icon: Icons.call_split_rounded,
-                    title: 'Split by category',
-                    subtitle:
-                        'Replace this with one entry per category on the bill',
-                    onTap: _busy ? null : _split,
-                  ),
+              if (_canSplit() ||
+                  canRepeat ||
+                  (widget.canWrite &&
+                      !widget.isReversed &&
+                      !widget.isReversal &&
+                      widget.onReverse != null)) ...[
+                const SizedBox(height: 18),
+                Row(
+                  children: [
+                    if (_canSplit())
+                      _action(
+                        icon: Icons.call_split_rounded,
+                        title: 'Split',
+                        onTap: _busy ? null : _split,
+                      ),
+                    if (canRepeat)
+                      _action(
+                        icon: Icons.repeat_rounded,
+                        title: 'Repeat',
+                        onTap: _busy ? null : _setAsRecurring,
+                      ),
+                    if (widget.canWrite &&
+                        !widget.isReversed &&
+                        !widget.isReversal &&
+                        widget.onReverse != null)
+                      _action(
+                        icon: Icons.undo_rounded,
+                        title: 'Reverse',
+                        danger: true,
+                        onTap: _busy ? null : _reverse,
+                      ),
+                  ],
                 ),
-              if (canRepeat)
-                _action(
-                  icon: Icons.repeat_rounded,
-                  title: 'Repeat this',
-                  subtitle: 'Add it every week, month or year',
-                  onTap: _busy ? null : _setAsRecurring,
-                ),
-              if (widget.canWrite &&
-                  !widget.isReversed &&
-                  !widget.isReversal &&
-                  widget.onReverse != null) ...[
                 const SizedBox(height: 12),
-                _action(
-                  icon: Icons.undo_rounded,
-                  title: 'Reverse this',
-                  subtitle: 'Cancels it out and keeps both entries',
-                  danger: true,
-                  onTap: _busy ? null : _reverse,
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: AppColors.violet.withValues(alpha: 0.06),
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: Text.rich(
+                    TextSpan(
+                      style: const TextStyle(fontSize: 12.5, height: 1.4),
+                      children: [
+                        if (_canSplit()) ...[
+                          const TextSpan(
+                              text: 'Split',
+                              style: TextStyle(fontWeight: FontWeight.w700)),
+                          const TextSpan(
+                              text: ' makes one entry per category on the '
+                                  'bill. '),
+                        ],
+                        if (canRepeat) ...[
+                          const TextSpan(
+                              text: 'Repeat',
+                              style: TextStyle(fontWeight: FontWeight.w700)),
+                          const TextSpan(
+                              text: ' adds it every week, month or year. '),
+                        ],
+                        if (widget.canWrite &&
+                            !widget.isReversed &&
+                            !widget.isReversal &&
+                            widget.onReverse != null) ...[
+                          const TextSpan(
+                              text: 'Reverse',
+                              style: TextStyle(fontWeight: FontWeight.w700)),
+                          const TextSpan(
+                              text: ' cancels it out and keeps both entries, '
+                                  'e.g. for a refund or a mistake.'),
+                        ],
+                      ],
+                    ),
+                  ),
                 ),
               ],
               const SizedBox(height: 20),
@@ -812,7 +855,7 @@ class _TransactionDetailsScreenState extends State<TransactionDetailsScreen> {
   Widget _header() {
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.symmetric(vertical: 26, horizontal: 20),
+      padding: const EdgeInsets.symmetric(vertical: 20, horizontal: 20),
       decoration: BoxDecoration(
         gradient: AppGradients.heroSoft,
         borderRadius: BorderRadius.circular(26),
@@ -895,55 +938,47 @@ class _TransactionDetailsScreenState extends State<TransactionDetailsScreen> {
   Widget _action({
     required IconData icon,
     required String title,
-    required String subtitle,
     required VoidCallback? onTap,
     bool danger = false,
   }) {
     final color = danger ? AppColors.negative : AppColors.violet;
-    return SoftCard(
-      padding: EdgeInsets.zero,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(24),
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Row(
-            children: [
-              Container(
-                width: 44,
-                height: 44,
-                decoration: BoxDecoration(
-                  color: color.withValues(alpha: 0.11),
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                child: Icon(icon, color: color),
+    return Expanded(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 4),
+        child: SoftCard(
+          padding: EdgeInsets.zero,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(20),
+            onTap: onTap,
+            child: SizedBox(
+              height: 76,
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Container(
+                    width: 34,
+                    height: 34,
+                    decoration: BoxDecoration(
+                      color: color.withValues(alpha: 0.11),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: _busy
+                        ? Padding(
+                            padding: const EdgeInsets.all(9),
+                            child: CircularProgressIndicator(
+                                strokeWidth: 2, color: color),
+                          )
+                        : Icon(icon, color: color, size: 19),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(title,
+                      style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 13,
+                          color: danger ? color : AppColors.ink)),
+                ],
               ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(title,
-                        style: TextStyle(
-                            fontWeight: FontWeight.w700,
-                            fontSize: 15,
-                            color: danger ? color : AppColors.ink)),
-                    const SizedBox(height: 2),
-                    Text(subtitle,
-                        style: const TextStyle(
-                            color: AppColors.inkSoft, fontSize: 12.5)),
-                  ],
-                ),
-              ),
-              if (_busy)
-                const SizedBox(
-                  width: 18,
-                  height: 18,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                )
-              else
-                const Icon(Icons.chevron_right, color: AppColors.inkSoft),
-            ],
+            ),
           ),
         ),
       ),

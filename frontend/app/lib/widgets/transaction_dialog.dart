@@ -7,6 +7,7 @@ import '../models/account_rules.dart';
 import '../models/finance_category.dart';
 import '../models/usage_ranking.dart';
 import '../services/category_service.dart';
+import '../models/money_format.dart';
 import 'category_field.dart';
 
 class TransactionInput {
@@ -18,11 +19,15 @@ class TransactionInput {
       required this.currency,
       required this.category,
       required this.description,
-      required this.date});
+      required this.date,
+      this.addAnother = false});
   final String type, accountId, currency, category, description;
   final String? transferAccountId;
   final int amountMinor;
   final DateTime date;
+
+  /// Saved with "Save & add another": the form opens again, empty.
+  final bool addAnother;
 }
 
 /// What was read from a bill, to fill the form with.
@@ -53,8 +58,16 @@ class TransactionDialog extends StatefulWidget {
     this.prefill,
     this.canScanBill = false,
     this.usage = UsageRanking.empty,
+    this.initialType,
+    this.initialAccountId,
   });
   final List<Map<String, dynamic>> accounts;
+
+  /// 'expense', 'income' or 'transfer' to open on; the most used otherwise.
+  final String? initialType;
+
+  /// An account to start from, e.g. the one whose page the form opened on.
+  final String? initialAccountId;
 
   /// What this person uses most, so the form opens with it chosen and the
   /// accounts listed most used first.
@@ -82,8 +95,7 @@ class _TransactionDialogState extends State<TransactionDialog> {
   /// The categories on offer, with any added from this form.
   late List<FinanceCategory> _categories;
 
-  /// The main category and the sub-category chosen in it.
-  String? _group;
+  /// The category chosen.
   String? _subCategory;
 
   /// A category read from a bill that is not one of the workspace's own.
@@ -94,16 +106,27 @@ class _TransactionDialogState extends State<TransactionDialog> {
   bool _accountChosen = false;
   bool _categoryChosen = false;
 
-  static const String _newSubCategory = '__new_sub_category__';
-  static const String _otherGroup = 'Other';
-
   @override
   void initState() {
     super.initState();
     final now = DateTime.now();
     _date = DateTime(now.year, now.month, now.day);
     _categories = [...widget.categories];
-    _accountId = _sourceAccounts.first['id'] as String;
+    final initialType = widget.initialType;
+    if (initialType == 'income' ||
+        initialType == 'expense' ||
+        initialType == 'transfer') {
+      _type = initialType!;
+    }
+    _accountId = _sourceAccounts.isEmpty
+        ? null
+        : _sourceAccounts.first['id'] as String;
+    final initialAccount = widget.initialAccountId;
+    if (initialAccount != null &&
+        _sourceAccounts.any((a) => a['id'] == initialAccount)) {
+      _accountId = initialAccount;
+      _accountChosen = true;
+    }
     final prefill = widget.prefill;
     if (prefill != null) {
       _amount.text = prefill.amountText;
@@ -121,33 +144,12 @@ class _TransactionDialogState extends State<TransactionDialog> {
   List<FinanceCategory> get _kindCategories =>
       categoriesOfKind(_categories, _categoryKind);
 
-  /// The workspace has categories of this kind, so they are picked in two
-  /// steps. Without any, the form falls back to typing one in.
+  /// The workspace has categories of this kind, so they are offered as
+  /// chips. Without any, the form falls back to typing one in.
   bool get _twoStep => _kindCategories.isNotEmpty;
 
-  String _groupOf(FinanceCategory category) {
-    final group = (category.groupName ?? '').trim();
-    return group.isEmpty ? _otherGroup : group;
-  }
-
-  List<String> get _groups {
-    final groups = [
-      for (final entry in groupCategories(_kindCategories)) entry.key,
-    ];
-    if (_extraCategory != null && !groups.contains(_otherGroup)) {
-      groups.add(_otherGroup);
-    }
-    return groups;
-  }
-
-  List<String> _subCategoriesOf(String? group) => [
-        for (final category in _kindCategories)
-          if (_groupOf(category) == group) category.name,
-        if (group == _otherGroup && _extraCategory != null) _extraCategory!,
-      ];
-
-  /// Selects [name] and its main category, if it is one of the workspace's.
-  /// Otherwise it is kept under Other, as it would have been saved before.
+  /// Selects [name], if it is one of the workspace's. Otherwise it is kept
+  /// as it was read, as it would have been saved before.
   void _pickCategoryByName(String name) {
     final key = categoryKey(name);
     if (key.isEmpty) return;
@@ -155,11 +157,9 @@ class _TransactionDialogState extends State<TransactionDialog> {
         .where((category) => categoryKey(category.name) == key)
         .firstOrNull;
     if (match != null) {
-      _group = _groupOf(match);
       _subCategory = match.name;
     } else {
       _extraCategory = name.trim();
-      _group = _otherGroup;
       _subCategory = _extraCategory;
     }
     _categoryChosen = true;
@@ -172,29 +172,24 @@ class _TransactionDialogState extends State<TransactionDialog> {
     final ids = [
       for (final account in _sourceAccounts) account['id'] as String,
     ];
-    if (!_accountChosen || !ids.contains(_accountId)) {
+    if (ids.isNotEmpty && (!_accountChosen || !ids.contains(_accountId))) {
       // A loan or an investment is never where spending comes from, so an
       // account chosen for a transfer is swapped when the kind changes.
       _accountId = usage.topAccount(_type, ids) ??
           (ids.contains(_accountId) ? _accountId : ids.first);
     }
     if (!_categoryChosen && _type != 'transfer') {
-      final top = usage.topCategory(
+      _subCategory = usage.topCategory(
           _categoryKind, [for (final c in _kindCategories) c.name]);
-      final match = top == null
-          ? null
-          : _kindCategories.where((c) => c.name == top).firstOrNull;
-      _group = match == null ? null : _groupOf(match);
-      _subCategory = match?.name;
     }
   }
 
-  /// The accounts, most used for this kind of entry first.
   /// The accounts this kind of entry can use: bank, cash, wallet and card
   /// to spend or send from; bank, cash and wallet to receive income.
   List<Map<String, dynamic>> get _sourceAccounts =>
       accountsForEntry(_type, widget.accounts);
 
+  /// The accounts, most used for this kind of entry first.
   List<Map<String, dynamic>> get _rankedAccounts {
     final byId = {
       for (final account in _sourceAccounts) account['id'] as String: account,
@@ -205,91 +200,48 @@ class _TransactionDialogState extends State<TransactionDialog> {
     ];
   }
 
-  void _chooseGroup(String? group) {
-    if (group == null) return;
-    final subs = _subCategoriesOf(group);
-    setState(() {
-      _group = group;
-      _categoryChosen = true;
-      // The one used most in this group, or its first.
-      _subCategory = widget.usage.topCategory(_categoryKind, subs) ??
-          (subs.isEmpty ? null : subs.first);
-      _error = null;
-    });
+  /// Up to six categories as chips: the most used, plus the chosen one.
+  List<String> get _chipCategories {
+    final names = [for (final c in _kindCategories) c.name];
+    final ranked = widget.usage.rankCategories(_categoryKind, names);
+    final chips = ranked.take(6).toList();
+    final chosen = _subCategory;
+    if (chosen != null && chosen.isNotEmpty && !chips.contains(chosen)) {
+      if (chips.length == 6) chips.removeLast();
+      chips.insert(0, chosen);
+    }
+    return chips;
   }
 
-  Future<void> _chooseSubCategory(String? name) async {
-    if (name == null) return;
-    if (name != _newSubCategory) {
-      setState(() {
-        _subCategory = name;
-        _categoryChosen = true;
-        _error = null;
-      });
-      return;
-    }
-    final group = _group ?? _otherGroup;
-    final typed = await _askNewSubCategory(group);
-    if (typed == null || !mounted) {
-      // Put the dropdown back on what was chosen before.
-      setState(() {});
-      return;
-    }
-    try {
-      final created = await CategoryService().create(
-        householdId: widget.householdId,
-        name: typed,
-        kind: _categoryKind,
-        groupName: group == _otherGroup ? null : group,
-      );
-      if (!mounted) return;
-      setState(() {
+  Future<void> _moreCategories() async {
+    final pick = await pickCategory(
+      context,
+      categories: _categories,
+      kind: _categoryKind,
+      selected: _subCategory ?? '',
+    );
+    if (pick == null || !mounted) return;
+    var name = pick.name.trim();
+    if (pick.isNew) {
+      try {
+        final created = await CategoryService().create(
+            householdId: widget.householdId, name: name, kind: _categoryKind);
+        if (!mounted) return;
         if (!_categories.any((c) => c.id == created.id)) {
           _categories.add(created);
         }
-        _group = _groupOf(created);
-        _subCategory = created.name;
-        _categoryChosen = true;
-        _error = null;
-      });
-    } catch (error) {
-      if (!mounted) return;
-      setState(() => _error = 'Could not add that sub-category: $error');
+        name = created.name;
+      } catch (error) {
+        if (!mounted) return;
+        setState(() => _error = 'Could not add that category: $error');
+        return;
+      }
     }
-  }
-
-  Future<String?> _askNewSubCategory(String group) {
-    final name = TextEditingController();
-    return showDialog<String>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text('New sub-category in $group'),
-        content: TextField(
-          controller: name,
-          autofocus: true,
-          textCapitalization: TextCapitalization.words,
-          decoration: const InputDecoration(labelText: 'Name'),
-          onSubmitted: (value) {
-            if (value.trim().isNotEmpty) {
-              Navigator.pop(dialogContext, value.trim());
-            }
-          },
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () {
-              final value = name.text.trim();
-              if (value.isNotEmpty) Navigator.pop(dialogContext, value);
-            },
-            child: const Text('Add'),
-          ),
-        ],
-      ),
-    ).whenComplete(name.dispose);
+    setState(() {
+      _subCategory = name;
+      _categoryChosen = true;
+      _error = null;
+    });
   }
 
   @override
@@ -311,6 +263,9 @@ class _TransactionDialogState extends State<TransactionDialog> {
   Map<String, dynamic>? get _source => widget.accounts
       .where((account) => account['id'] == _accountId)
       .firstOrNull;
+  Map<String, dynamic>? get _target => widget.accounts
+      .where((account) => account['id'] == _targetId)
+      .firstOrNull;
   void _syncTarget() {
     final eligible = _eligibleTargets;
     if (!eligible.any((item) => item['id'] == _targetId)) {
@@ -318,285 +273,516 @@ class _TransactionDialogState extends State<TransactionDialog> {
     }
   }
 
+  void _setType(String next) {
+    setState(() {
+      final kindChanged = (next == 'income') != (_type == 'income');
+      _type = next;
+      // A category of the other kind does not apply.
+      if (kindChanged && widget.prefill == null) _categoryChosen = false;
+      _applyDefaults();
+      _syncTarget();
+      _error = null;
+    });
+  }
+
+  String _balanceLine(Map<String, dynamic> account) {
+    final available = availableToSpendMinor(account);
+    if (available == null) return accountTypeOf(account).replaceAll('_', ' ');
+    final code = account['currency_code']?.toString() ?? 'INR';
+    String money(int minor) {
+      try {
+        return moneyFormat(code).format(minor / 100);
+      } catch (_) {
+        return '$code ${(minor / 100).toStringAsFixed(2)}';
+      }
+    }
+    final type = accountTypeOf(account);
+    if (type == 'credit_card') return '${money(available)} limit left';
+    if (type == 'cash') return '${money(available)} in hand';
+    return '${money(available)} available';
+  }
+
+  IconData _accountIcon(Map<String, dynamic>? account) =>
+      switch (account == null ? '' : accountTypeOf(account)) {
+        'credit_card' => Icons.credit_card,
+        'cash' => Icons.payments_outlined,
+        'wallet' => Icons.account_balance_wallet_outlined,
+        'loan' => Icons.request_quote_outlined,
+        'investment' => Icons.trending_up,
+        'receivable' => Icons.handshake_outlined,
+        _ => Icons.account_balance_outlined,
+      };
+
+  Future<String?> _chooseAccount(
+      String title, List<Map<String, dynamic>> options, String? selected) {
+    return showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (context) => SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+              maxHeight: MediaQuery.sizeOf(context).height * 0.7),
+          child: ListView(
+            shrinkWrap: true,
+            padding: const EdgeInsets.fromLTRB(8, 0, 8, 12),
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+                child: Text(title,
+                    style: const TextStyle(
+                        fontSize: 18, fontWeight: FontWeight.w700)),
+              ),
+              for (final account in options)
+                ListTile(
+                  leading: Icon(_accountIcon(account), color: AppColors.violet),
+                  title: Text(account['name']?.toString() ?? 'Account'),
+                  subtitle: Text(_balanceLine(account)),
+                  trailing: account['id'] == selected
+                      ? const Icon(Icons.check, color: AppColors.violet)
+                      : null,
+                  onTap: () => Navigator.pop(context, account['id'] as String),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _label(String text) => Padding(
+        padding: const EdgeInsets.only(bottom: 6),
+        child: Text(text,
+            style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+                color: AppColors.inkSoft)),
+      );
+
+  Widget _accountTile({
+    required String label,
+    required Map<String, dynamic>? account,
+    required VoidCallback? onTap,
+    String empty = 'Choose an account',
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _label(label),
+        Material(
+          color: Colors.white,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: const BorderSide(color: Color(0xFFD9D6F3)),
+          ),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(16),
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+              child: Row(
+                children: [
+                  Container(
+                    width: 36,
+                    height: 36,
+                    decoration: BoxDecoration(
+                      color: AppColors.violet.withValues(alpha: 0.10),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Icon(_accountIcon(account),
+                        size: 19, color: AppColors.violet),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(account?['name']?.toString() ?? empty,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                                fontWeight: FontWeight.w700, fontSize: 14.5)),
+                        if (account != null)
+                          Text(_balanceLine(account),
+                              style: TextStyle(
+                                  color: AppColors.inkSoft, fontSize: 12.5)),
+                      ],
+                    ),
+                  ),
+                  const Icon(Icons.expand_more, size: 20),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _choice(String text, bool selected, VoidCallback onTap) {
+    return ChoiceChip(
+      label: Text(text),
+      selected: selected,
+      showCheckmark: false,
+      selectedColor: AppColors.violet,
+      labelStyle: TextStyle(
+        color: selected ? Colors.white : AppColors.ink,
+        fontWeight: FontWeight.w600,
+        fontSize: 13,
+      ),
+      onSelected: (_) => onTap(),
+    );
+  }
+
+  void _save({bool addAnother = false}) {
+    final source = _source;
+    final transfer = _type == 'transfer';
+    final amount = double.tryParse(_amount.text.trim().replaceAll(',', ''));
+    String? problem;
+    if (source == null) {
+      problem = 'Choose an account.';
+    } else if (amount == null || amount <= 0) {
+      problem = 'Enter an amount greater than zero.';
+    } else if (transfer && _targetId == null) {
+      problem = 'Choose the account to transfer to.';
+    } else if (!transfer && _twoStep && (_subCategory ?? '').trim().isEmpty) {
+      problem = 'Choose a category.';
+    } else if (!transfer && !_twoStep && _category.text.trim().isEmpty) {
+      problem = 'Enter a category, for example Groceries.';
+    }
+    if (problem == null && source != null && amount != null &&
+        _type != 'income') {
+      problem = overspendProblem(source, (amount * 100).round());
+    }
+    if (problem != null) {
+      setState(() => _error = problem);
+      return;
+    }
+    if (source == null || amount == null) return;
+    Navigator.pop(
+        context,
+        TransactionInput(
+            type: _type,
+            accountId: _accountId!,
+            transferAccountId: transfer ? _targetId : null,
+            amountMinor: (amount * 100).round(),
+            currency: source['currency_code'] as String,
+            category: transfer
+                ? 'Transfer'
+                : _twoStep
+                    ? _subCategory!.trim()
+                    : _category.text.trim(),
+            description: _description.text.trim(),
+            date: _date,
+            addAnother: addAnother));
+  }
+
   @override
   Widget build(BuildContext context) {
     final source = _source;
     final transfer = _type == 'transfer';
-    return AlertDialog(
-      scrollable: true,
-      title: Row(
-        children: [
-          const Expanded(child: Text('Add transaction')),
-          if (widget.canScanBill)
-            Tooltip(
-              message: 'Fill this in from a bill',
-              child: IconButton(
-                onPressed: () =>
-                    Navigator.pop(context, kScanBillRequested),
-                icon: const Icon(Icons.photo_camera_outlined),
-                color: AppColors.violet,
-                style: IconButton.styleFrom(
-                  backgroundColor: AppColors.violet.withValues(alpha: 0.10),
+    final today = DateTime.now();
+    final todayDay = DateTime(today.year, today.month, today.day);
+    final yesterday = todayDay.subtract(const Duration(days: 1));
+    final phone = MediaQuery.sizeOf(context).width < 700;
+    final symbol = currencySymbol(source?['currency_code']?.toString() ?? 'INR')
+        .trim();
+
+    final form = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (widget.prefill != null) ...[
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: AppColors.violet.withValues(alpha: 0.08),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Icon(Icons.document_scanner_outlined,
+                    size: 20, color: AppColors.violet),
+                const SizedBox(width: 10),
+                Expanded(child: Text(widget.prefill!.notice)),
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+        ],
+        SegmentedButton<String>(
+          showSelectedIcon: false,
+          segments: const [
+            ButtonSegment(value: 'expense', label: Text('Expense')),
+            ButtonSegment(value: 'income', label: Text('Income')),
+            ButtonSegment(value: 'transfer', label: Text('Transfer')),
+          ],
+          selected: {_type},
+          onSelectionChanged: (value) => _setType(value.first),
+        ),
+        const SizedBox(height: 12),
+        Text('Amount',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+                color: AppColors.inkSoft)),
+        TextField(
+          controller: _amount,
+          autofocus: widget.prefill == null,
+          textAlign: TextAlign.center,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          style: const TextStyle(
+              fontSize: 38, fontWeight: FontWeight.w800, letterSpacing: -1),
+          decoration: InputDecoration(
+            hintText: '0',
+            prefixText: '$symbol ',
+            prefixStyle: const TextStyle(
+                fontSize: 38, fontWeight: FontWeight.w800, color: AppColors.ink),
+            border: InputBorder.none,
+            enabledBorder: InputBorder.none,
+            focusedBorder: InputBorder.none,
+            filled: false,
+          ),
+          onChanged: (_) {
+            if (_error != null) setState(() => _error = null);
+          },
+        ),
+        if ((widget.prefill?.otherAmountsMinor.length ?? 0) > 1) ...[
+          Text('Other amounts on the bill:',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: AppColors.inkSoft, fontSize: 12)),
+          const SizedBox(height: 4),
+          Wrap(
+            alignment: WrapAlignment.center,
+            spacing: 8,
+            runSpacing: 4,
+            children: [
+              for (final minor in widget.prefill!.otherAmountsMinor)
+                ActionChip(
+                  label: Text(minorToInputText(minor)),
+                  onPressed: () =>
+                      setState(() => _amount.text = minorToInputText(minor)),
                 ),
+            ],
+          ),
+        ],
+        const SizedBox(height: 12),
+        if (!transfer && _twoStep) ...[
+          _label('Category'),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final name in _chipCategories)
+                _choice(name, name == _subCategory, () {
+                  setState(() {
+                    _subCategory = name;
+                    _categoryChosen = true;
+                    _error = null;
+                  });
+                }),
+              ActionChip(
+                avatar: const Icon(Icons.more_horiz, size: 18),
+                label: const Text('More…'),
+                onPressed: _moreCategories,
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+        ],
+        // No categories set up for this kind: type one in, as before.
+        if (!transfer && !_twoStep) ...[
+          CategoryField(
+              controller: _category,
+              householdId: widget.householdId,
+              categories: widget.categories,
+              kind: _categoryKind,
+              hint: 'e.g. Groceries, Salary, Rent'),
+          const SizedBox(height: 14),
+        ],
+        _accountTile(
+          label: _type == 'income'
+              ? 'Into'
+              : transfer
+                  ? 'From'
+                  : 'Paid from',
+          account: source,
+          onTap: () async {
+            final picked = await _chooseAccount(
+                _type == 'income' ? 'Into which account?' : 'From which account?',
+                _rankedAccounts,
+                _accountId);
+            if (picked == null || !mounted) return;
+            setState(() {
+              _accountId = picked;
+              _accountChosen = true;
+              _syncTarget();
+              _error = null;
+            });
+          },
+        ),
+        if (transfer) ...[
+          Center(
+            child: IconButton(
+              tooltip: 'Swap from and to',
+              onPressed: _target == null ||
+                      !_sourceAccounts.any((a) => a['id'] == _targetId)
+                  ? null
+                  : () => setState(() {
+                        final from = _accountId;
+                        _accountId = _targetId;
+                        _targetId = from;
+                        _syncTarget();
+                      }),
+              icon: const Icon(Icons.swap_vert, color: AppColors.violet),
+            ),
+          ),
+          _accountTile(
+            label: 'To',
+            account: _target,
+            empty: 'No account to move it to',
+            onTap: _eligibleTargets.isEmpty
+                ? null
+                : () async {
+                    final picked = await _chooseAccount(
+                        'To which account?', _eligibleTargets, _targetId);
+                    if (picked == null || !mounted) return;
+                    setState(() => _targetId = picked);
+                  },
+          ),
+          if (_target != null) ...[
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: AppColors.violet.withValues(alpha: 0.06),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Text(
+                'Shows as ${transferLabel(source == null ? null : accountTypeOf(source), accountTypeOf(_target!))}. '
+                'Not counted as spending, so your budget stays the same.',
+                style: const TextStyle(fontSize: 13),
               ),
             ),
+          ],
         ],
-      ),
-      content: SizedBox(
-              width: 440,
-              child: Column(mainAxisSize: MainAxisSize.min, children: [
-                if (widget.prefill != null) ...[
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: AppColors.violet.withValues(alpha: 0.08),
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Icon(Icons.document_scanner_outlined,
-                            size: 20, color: AppColors.violet),
-                        const SizedBox(width: 10),
-                        Expanded(child: Text(widget.prefill!.notice)),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                ],
-                DropdownButtonFormField<String>(
-                    initialValue: _type,
-                    isExpanded: true,
-                    decoration:
-                        const InputDecoration(labelText: 'Transaction type'),
-                    items: const [
-                      DropdownMenuItem(
-                          value: 'expense', child: Text('Expense')),
-                      DropdownMenuItem(value: 'income', child: Text('Income')),
-                      DropdownMenuItem(
-                          value: 'transfer', child: Text('Transfer'))
-                    ],
-                    onChanged: (value) => setState(() {
-                          final next = value ?? 'expense';
-                          final kindChanged = (next == 'income') !=
-                              (_type == 'income');
-                          _type = next;
-                          // A category of the other kind does not apply.
-                          if (kindChanged && widget.prefill == null) {
-                            _categoryChosen = false;
-                          }
-                          _applyDefaults();
-                          _syncTarget();
-                        })),
-                const SizedBox(height: 12),
-                DropdownButtonFormField<String>(
-                    // Rebuilt when the most used account is chosen for a new
-                    // kind of entry, so the field shows it.
-                    key: ValueKey('account-$_type-$_accountId'),
-                    initialValue: _accountId,
-                    // A long account name is cut short rather than pushing
-                    // the field off the edge of a narrow phone.
-                    isExpanded: true,
-                    decoration: InputDecoration(
-                        labelText:
-                            _type == 'income' ? 'Into account' : 'From account'),
-                    items: _rankedAccounts
-                        .map((account) => DropdownMenuItem(
-                            value: account['id'] as String,
-                            child: Text(
-                                '${account['name']} · ${account['currency_code']}',
-                                overflow: TextOverflow.ellipsis)))
-                        .toList(),
-                    onChanged: (value) => setState(() {
-                          _accountId = value;
-                          _accountChosen = true;
-                          _syncTarget();
-                        })),
-                if (transfer) ...[
-                  const SizedBox(height: 12),
-                  DropdownButtonFormField<String>(
-                      initialValue: _targetId,
-                      isExpanded: true,
-                      decoration:
-                          const InputDecoration(labelText: 'To account'),
-                      items: _eligibleTargets
-                          .map((account) => DropdownMenuItem(
-                              value: account['id'] as String,
-                              child: Text(account['name'] as String,
-                                  overflow: TextOverflow.ellipsis)))
-                          .toList(),
-                      onChanged: (value) => setState(() => _targetId = value)),
-                ],
-                const SizedBox(height: 12),
-                TextField(
-                    controller: _amount,
-                    keyboardType:
-                        const TextInputType.numberWithOptions(decimal: true),
-                    decoration: InputDecoration(
-                        labelText:
-                            'Amount (${source?['currency_code'] ?? ''})')),
-                if ((widget.prefill?.otherAmountsMinor.length ?? 0) > 1) ...[
-                  const SizedBox(height: 8),
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: Text('Other amounts on the bill:',
-                        style: TextStyle(
-                            color: AppColors.inkSoft, fontSize: 12)),
-                  ),
-                  const SizedBox(height: 4),
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: Wrap(spacing: 8, runSpacing: 4, children: [
-                      for (final minor in widget.prefill!.otherAmountsMinor)
-                        ActionChip(
-                          label: Text(minorToInputText(minor)),
-                          onPressed: () => setState(
-                              () => _amount.text = minorToInputText(minor)),
-                        ),
-                    ]),
-                  ),
-                ],
-                const SizedBox(height: 12),
-                InkWell(
-                    onTap: () async {
-                      final now = DateTime.now();
-                      final picked = await showDatePicker(
-                          context: context,
-                          initialDate: _date,
-                          firstDate: DateTime(2000),
-                          lastDate: DateTime(now.year, now.month, now.day));
-                      if (picked != null) setState(() => _date = picked);
-                    },
-                    child: InputDecorator(
-                        decoration: const InputDecoration(
-                            labelText: 'Date',
-                            suffixIcon:
-                                Icon(Icons.calendar_today_outlined, size: 18)),
-                        child: Text(DateFormat('d MMM yyyy').format(_date)))),
-                if (!transfer && _twoStep) ...[
-                  const SizedBox(height: 12),
-                  DropdownButtonFormField<String>(
-                    key: ValueKey('group-$_type-$_group'),
-                    initialValue: _groups.contains(_group) ? _group : null,
-                    isExpanded: true,
-                    decoration:
-                        const InputDecoration(labelText: 'Category'),
-                    items: [
-                      for (final group in _groups)
-                        DropdownMenuItem(value: group, child: Text(group)),
-                    ],
-                    onChanged: _chooseGroup,
-                  ),
-                  const SizedBox(height: 12),
-                  DropdownButtonFormField<String>(
-                    key: ValueKey(
-                        'sub-$_type-$_group-$_subCategory-${_categories.length}'),
-                    initialValue: _subCategoriesOf(_group).contains(_subCategory)
-                        ? _subCategory
-                        : null,
-                    isExpanded: true,
-                    decoration: InputDecoration(
-                      labelText: 'Sub-category',
-                      helperText: _group == null
-                          ? 'Choose a category first'
-                          : null,
-                    ),
-                    items: _group == null
-                        ? const []
-                        : [
-                            for (final name in _subCategoriesOf(_group))
-                              DropdownMenuItem(
-                                value: name,
-                                child: Text(name,
-                                    overflow: TextOverflow.ellipsis),
-                              ),
-                            const DropdownMenuItem(
-                              value: _newSubCategory,
-                              child: Text(
-                                '+ New sub-category',
-                                style: TextStyle(
-                                  color: AppColors.violet,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ),
-                          ],
-                    onChanged: _group == null ? null : _chooseSubCategory,
-                  ),
-                ],
-                // No categories set up for this kind: type one in, as before.
-                if (!transfer && !_twoStep) ...[
-                  const SizedBox(height: 12),
-                  CategoryField(
-                      controller: _category,
-                      householdId: widget.householdId,
-                      categories: widget.categories,
-                      kind: _categoryKind,
-                      hint: 'e.g. Groceries, Salary, Rent'),
-                ],
-                const SizedBox(height: 12),
-                TextField(
-                    controller: _description,
-                    decoration: const InputDecoration(
-                        labelText: 'Description (optional)')),
-                if (_error != null) ...[
-                  const SizedBox(height: 12),
-                  Text(_error!,
-                      style:
-                          TextStyle(color: Theme.of(context).colorScheme.error)),
-                ],
-              ])),
-      actions: [
-        TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel')),
-        FilledButton(
-            onPressed: () {
-              final amount = double.tryParse(_amount.text.trim());
-              String? problem;
-              if (source == null) {
-                problem = 'Choose an account.';
-              } else if (amount == null || amount <= 0) {
-                problem = 'Enter an amount greater than zero.';
-              } else if (transfer && _targetId == null) {
-                problem = 'Choose the account to transfer to.';
-              } else if (!transfer &&
-                  _twoStep &&
-                  (_subCategory ?? '').trim().isEmpty) {
-                problem = 'Choose a category and a sub-category.';
-              } else if (!transfer &&
-                  !_twoStep &&
-                  _category.text.trim().isEmpty) {
-                problem = 'Enter a category, for example Groceries.';
-              }
-              if (problem == null && source != null && amount != null &&
-                  _type != 'income') {
-                problem = overspendProblem(source, (amount * 100).round());
-              }
-              if (problem != null) {
-                setState(() => _error = problem);
-                return;
-              }
-              if (source == null || amount == null) return;
-              Navigator.pop(
-                  context,
-                  TransactionInput(
-                      type: _type,
-                      accountId: _accountId!,
-                      transferAccountId: transfer ? _targetId : null,
-                      amountMinor: (amount * 100).round(),
-                      currency: source['currency_code'] as String,
-                      category: transfer
-                          ? 'Transfer'
-                          : _twoStep
-                              ? _subCategory!.trim()
-                              : _category.text.trim(),
-                      description: _description.text.trim(),
-                      date: _date));
-            },
-            child: const Text('Save transaction'))
+        const SizedBox(height: 14),
+        _label('When'),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            _choice('Today', _date == todayDay,
+                () => setState(() => _date = todayDay)),
+            _choice('Yesterday', _date == yesterday,
+                () => setState(() => _date = yesterday)),
+            _choice(
+              _date == todayDay || _date == yesterday
+                  ? 'Pick date'
+                  : DateFormat('d MMM yyyy').format(_date),
+              _date != todayDay && _date != yesterday,
+              () async {
+                final picked = await showDatePicker(
+                    context: context,
+                    initialDate: _date,
+                    firstDate: DateTime(2000),
+                    lastDate: todayDay);
+                if (picked != null) setState(() => _date = picked);
+              },
+            ),
+          ],
+        ),
+        const SizedBox(height: 14),
+        TextField(
+          controller: _description,
+          textCapitalization: TextCapitalization.sentences,
+          decoration: const InputDecoration(labelText: 'Note (optional)'),
+        ),
+        if (_error != null) ...[
+          const SizedBox(height: 12),
+          Text(_error!,
+              style: TextStyle(color: Theme.of(context).colorScheme.error)),
+        ],
       ],
+    );
+
+    final buttons = Row(
+      children: [
+        if (widget.prefill == null) ...[
+          Expanded(
+            child: OutlinedButton(
+              onPressed: () => _save(addAnother: true),
+              style: OutlinedButton.styleFrom(
+                  minimumSize: const Size.fromHeight(50)),
+              child: const Text('Save & add another'),
+            ),
+          ),
+          const SizedBox(width: 8),
+        ],
+        Expanded(
+          child: FilledButton(
+            onPressed: _save,
+            style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(50)),
+            child: Text(transfer ? 'Save transfer' : 'Save'),
+          ),
+        ),
+      ],
+    );
+
+    final body = Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
+          child: Row(
+            children: [
+              IconButton(
+                tooltip: 'Close',
+                onPressed: () => Navigator.pop(context),
+                icon: const Icon(Icons.close),
+              ),
+              const Expanded(
+                child: Text('New entry',
+                    style:
+                        TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+              ),
+              if (widget.canScanBill)
+                TextButton.icon(
+                  onPressed: () => Navigator.pop(context, kScanBillRequested),
+                  icon: const Icon(Icons.document_scanner_outlined, size: 18),
+                  label: const Text('Scan bill'),
+                ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
+            child: form,
+          ),
+        ),
+        SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
+            child: buttons,
+          ),
+        ),
+      ],
+    );
+
+    if (phone) {
+      return Dialog.fullscreen(
+        backgroundColor: AppColors.background,
+        child: body,
+      );
+    }
+    return Dialog(
+      backgroundColor: AppColors.background,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 480, maxHeight: 780),
+        child: body,
+      ),
     );
   }
 }

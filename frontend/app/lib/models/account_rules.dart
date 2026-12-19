@@ -93,5 +93,10 @@ String transferLabel(String? fromType, String? toType) {
     case 'credit_card':
       return 'Cash from card';
   }
+  if (toType == 'cash') {
+    return fromType == 'bank' ? 'Cash withdrawal' : 'Cash added';
+  }
+  if (fromType == 'cash' && toType == 'bank') return 'Cash deposit';
+  if (toType == 'wallet') return 'Wallet top-up';
   return 'Transfer';
 }
