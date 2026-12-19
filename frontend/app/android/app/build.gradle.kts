@@ -28,8 +28,8 @@ android {
 
     defaultConfig {
         applicationId = "app.familyfinance.family_finance"
-        // Android 7.0 and later: what the Supabase and file plugins need.
-        minSdk = 24
+        // Android 8.0 and later: Google's on-device AI (ML Kit GenAI) needs it.
+        minSdk = 26
         targetSdk = flutter.targetSdkVersion
         // Uses the version code from pubspec.yaml. When using split APKs, 1000 * ABI_VERSION
         // is added automatically by Flutter. (https://developer.android.com/studio/build/configure-apk-splits#configure-APK-versions)
@@ -88,4 +88,11 @@ kotlin {
 
 flutter {
     source = "../.."
+}
+
+dependencies {
+    // Google's on-device model for suggesting bill categories, on phones that
+    // have it (Gemini Nano through AICore). Nothing is sent anywhere.
+    implementation("com.google.mlkit:genai-prompt:1.0.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
 }
