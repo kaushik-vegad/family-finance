@@ -10,11 +10,13 @@ void main() {
   });
 
   test('csv has a byte-order mark and Windows line ends', () {
-    final text = utf8.decode(csvBytes([
+    final bytes = csvBytes([
       ['Date', 'Amount'],
       ['2026-12-19', '412.00'],
-    ]));
-    expect(text, '\uFEFF"Date","Amount"\r\n"2026-12-19","412.00"');
+    ]);
+    expect(bytes.take(3), [0xEF, 0xBB, 0xBF]);
+    expect(utf8.decode(bytes.skip(3).toList()),
+        '"Date","Amount"\r\n"2026-12-19","412.00"');
   });
 
   test('file names keep only safe characters', () {
