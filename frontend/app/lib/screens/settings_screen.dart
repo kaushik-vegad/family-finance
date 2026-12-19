@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../widgets/app_lock_settings_card.dart';
+import '../widgets/settings_section.dart';
 import '../widgets/skeleton.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import '../widgets/password_dialogs.dart';
@@ -154,46 +155,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
     required String description,
     required IconData icon,
     required List<Widget> children,
-  }) {
-    return SoftCard(
-      padding: const EdgeInsets.all(24),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Container(
-                width: 40,
-                height: 40,
-                decoration: BoxDecoration(
-                  color: AppColors.background,
-                  borderRadius: BorderRadius.circular(13),
-                ),
-                child: Icon(icon, color: AppColors.violet, size: 21),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text(
-                  title,
-                  style: const TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Text(
-            description,
-            style: const TextStyle(color: AppColors.inkSoft, fontSize: 13),
-          ),
-          const SizedBox(height: 20),
-          ...children,
-        ],
-      ),
-    );
-  }
+  }) =>
+      SettingsSection(
+        title: title,
+        description: description,
+        icon: icon,
+        children: children,
+      );
 
   static String _roleLabel(String role) => switch (role) {
         'owner' => 'Owner',
@@ -287,7 +255,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             const SizedBox(height: 22),
             _sectionCard(
               title: 'My Profile',
-              description: 'Your personal account information.',
+              description: 'Your name and email.',
               icon: Icons.person_outline,
               children: [
                 TextField(
@@ -323,7 +291,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             const SizedBox(height: 18),
             _sectionCard(
               title: 'Household Settings',
-              description: 'Manage your shared finance workspace.',
+              description: 'The name of this workspace.',
               icon: Icons.home_work_outlined,
               children: [
                 TextField(
@@ -337,7 +305,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 DropdownButtonFormField<String>(
                   initialValue: _currency,
                   decoration: const InputDecoration(
-                    labelText: 'Base currency',
+                    labelText: 'Currency',
+                    helperText: 'Set when the workspace was created',
                   ),
                   items: _currencies.entries.map((entry) {
                     return DropdownMenuItem(
@@ -345,13 +314,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       child: Text(entry.value),
                     );
                   }).toList(),
-                  onChanged: !_canManageHousehold
-                      ? null
-                      : (value) {
-                          if (value != null) {
-                            setState(() => _currency = value);
-                          }
-                        },
+                  // Fixed when the workspace was created: every account,
+                  // budget and report uses it.
+                  onChanged: null,
                 ),
                 const SizedBox(height: 12),
                 if (!_canManageHousehold)
@@ -380,7 +345,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             const SizedBox(height: 18),
             _sectionCard(
               title: 'Account',
-              description: 'Who is signed in, and what they can do here.',
+              description: 'Sign-in, password and your role.',
               icon: Icons.shield_outlined,
               children: [
                 if (user != null)

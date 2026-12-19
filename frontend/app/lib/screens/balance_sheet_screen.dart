@@ -37,10 +37,8 @@ class _BalanceSheetScreenState extends State<BalanceSheetScreen> {
   @override
   void initState() {
     super.initState();
-    final currencies = _availableCurrencies;
-    _currency = currencies.contains(widget.initialCurrency)
-        ? widget.initialCurrency
-        : currencies.first;
+    // One currency per workspace: the one chosen when it was created.
+    _currency = widget.initialCurrency;
   }
 
   @override
@@ -51,18 +49,6 @@ class _BalanceSheetScreenState extends State<BalanceSheetScreen> {
     if (oldWidget.initialCurrency != widget.initialCurrency) {
       _currency = widget.initialCurrency;
     }
-  }
-
-  List<String> get _availableCurrencies {
-    final values = widget.accounts
-        .map((account) => account['currency_code']?.toString() ?? '')
-        .where((value) => value.isNotEmpty)
-        .toSet();
-
-    values.add(widget.initialCurrency);
-
-    final currencies = values.toList()..sort();
-    return currencies;
   }
 
   List<Map<String, dynamic>> get _currencyAccounts => widget.accounts
@@ -350,30 +336,6 @@ class _BalanceSheetScreenState extends State<BalanceSheetScreen> {
                 runSpacing: 10,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  SizedBox(
-                    width: 155,
-                    child: DropdownButtonFormField<String>(
-                      initialValue: _currency,
-                      isExpanded: true,
-                      decoration: const InputDecoration(
-                        labelText: 'Currency',
-                        prefixIcon: Icon(Icons.currency_exchange),
-                      ),
-                      items: _availableCurrencies
-                          .map(
-                            (currency) => DropdownMenuItem(
-                              value: currency,
-                              child: Text(currency),
-                            ),
-                          )
-                          .toList(),
-                      onChanged: (value) {
-                        if (value != null) {
-                          setState(() => _currency = value);
-                        }
-                      },
-                    ),
-                  ),
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 8),
                     child: Text(

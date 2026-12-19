@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../models/app_lock.dart';
 import '../services/app_lock_service.dart';
+import 'settings_section.dart';
 
 /// Turn the app lock on or off, change the PIN and choose when it locks.
 class AppLockSettingsCard extends StatefulWidget {
@@ -101,33 +102,11 @@ class _AppLockSettingsCardState extends State<AppLockSettingsCard> {
   @override
   Widget build(BuildContext context) {
     final settings = _service.settings.value;
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(22),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Row(
-              children: [
-                Icon(Icons.lock_outline, color: AppColors.violet, size: 22),
-                SizedBox(width: 10),
-                Expanded(
-                  child: Text('App lock',
-                      style:
-                          TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
-                ),
-              ],
-            ),
-            const SizedBox(height: 6),
-            Text(
-              'Ask for a PIN when the app is opened, and again when you come '
-              'back after a while. It protects the app on this screen, even if '
-              'someone else picks up your phone or computer while you are '
-              'signed in. If you forget it, you can sign out and sign in again '
-              'with your password.',
-              style: TextStyle(color: AppColors.inkSoft, fontSize: 13),
-            ),
-            const SizedBox(height: 16),
+    return SettingsSection(
+      title: 'App lock',
+      description: 'A PIN to open the app.',
+      icon: Icons.lock_outline,
+      children: [
             if (settings == null)
               FilledButton.icon(
                 onPressed: _busy ? null : _turnOn,
@@ -163,23 +142,25 @@ class _AppLockSettingsCardState extends State<AppLockSettingsCard> {
                 ),
               ),
               const SizedBox(height: 12),
-              Wrap(
-                spacing: 8,
+              Row(
                 children: [
-                  OutlinedButton(
-                    onPressed: _busy ? null : _changePin,
-                    child: const Text('Change PIN'),
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: _busy ? null : _changePin,
+                      child: const Text('Change PIN'),
+                    ),
                   ),
-                  OutlinedButton(
-                    onPressed: _busy ? null : _turnOff,
-                    child: const Text('Turn off'),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: _busy ? null : _turnOff,
+                      child: const Text('Turn off'),
+                    ),
                   ),
                 ],
               ),
             ],
-          ],
-        ),
-      ),
+      ],
     );
   }
 }

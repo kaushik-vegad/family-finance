@@ -326,7 +326,9 @@ class _LoansScreenState extends State<LoansScreen> {
         await _changeRate(loan);
       case _DetailAction.close:
         await _run(() => _service.setClosed(loan.accountId, true),
-            success: 'Marked as closed.');
+            success: loan.isLiability
+                ? 'Marked as paid off.'
+                : 'Marked as settled.');
       case _DetailAction.reopen:
         await _run(() => _service.setClosed(loan.accountId, false),
             success: 'Reopened.');
@@ -1799,8 +1801,66 @@ class _LoanDetailsDialogState extends State<_LoanDetailsDialog> {
     final schedule = loan.remainingSchedule(today);
     final done = loan.isClosed || loan.isRepaid;
 
+    final menu = <PopupMenuEntry<_DetailAction>>[
+      if (widget.canEdit) ...[
+        const PopupMenuItem(
+          value: _DetailAction.edit,
+          child: ListTile(
+            leading: Icon(Icons.edit_outlined),
+            title: Text('Edit'),
+            contentPadding: EdgeInsets.zero,
+          ),
+        ),
+        if (!done && loan.isLiability && loan.hasInstalments)
+          const PopupMenuItem(
+            value: _DetailAction.rate,
+            child: ListTile(
+              leading: Icon(Icons.percent_rounded),
+              title: Text('Interest rate changed'),
+              contentPadding: EdgeInsets.zero,
+            ),
+          ),
+        if (!done)
+          PopupMenuItem(
+            value: _DetailAction.close,
+            child: ListTile(
+              leading: const Icon(Icons.task_alt_rounded),
+              title: Text(
+                  loan.isLiability ? 'Mark as paid off' : 'Mark as settled'),
+              contentPadding: EdgeInsets.zero,
+            ),
+          ),
+        if (loan.isClosed)
+          const PopupMenuItem(
+            value: _DetailAction.reopen,
+            child: ListTile(
+              leading: Icon(Icons.undo_rounded),
+              title: Text('Reopen'),
+              contentPadding: EdgeInsets.zero,
+            ),
+          ),
+      ],
+    ];
+
     return AlertDialog(
-      title: Text(loan.name),
+      titlePadding: const EdgeInsets.fromLTRB(24, 16, 8, 0),
+      title: Row(
+        children: [
+          Expanded(child: Text(loan.name)),
+          if (menu.isNotEmpty)
+            PopupMenuButton<_DetailAction>(
+              tooltip: 'More',
+              icon: const Icon(Icons.more_vert),
+              onSelected: (action) => Navigator.of(context).pop(action),
+              itemBuilder: (_) => menu,
+            ),
+          IconButton(
+            tooltip: 'Close',
+            onPressed: () => Navigator.of(context).pop(),
+            icon: const Icon(Icons.close),
+          ),
+        ],
+      ),
       content: SizedBox(
         width: 560,
         child: SingleChildScrollView(
@@ -1859,40 +1919,21 @@ class _LoanDetailsDialogState extends State<_LoanDetailsDialog> {
           ),
         ),
       ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Close'),
-        ),
-        if (widget.canEdit) ...[
-          if (done)
-            if (loan.isClosed)
-              TextButton(
-                onPressed: () => Navigator.of(context).pop(_DetailAction.reopen),
-                child: const Text('Reopen'),
+      actions: widget.canEdit && !done
+          ? [
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton.icon(
+                  onPressed: () =>
+                      Navigator.of(context).pop(_DetailAction.pay),
+                  icon: const Icon(Icons.add_card_outlined),
+                  label: Text(loan.isLiability
+                      ? 'Record payment'
+                      : 'Record repayment'),
+                ),
               ),
-          if (!done)
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(_DetailAction.close),
-              child: const Text('Mark closed'),
-            ),
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(_DetailAction.edit),
-            child: const Text('Edit'),
-          ),
-          if (!done && loan.isLiability && loan.hasInstalments)
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(_DetailAction.rate),
-              child: const Text('Rate changed'),
-            ),
-          if (!done)
-            FilledButton(
-              onPressed: () => Navigator.of(context).pop(_DetailAction.pay),
-              child:
-                  Text(loan.isLiability ? 'Record payment' : 'Record repayment'),
-            ),
-        ],
-      ],
+            ]
+          : null,
     );
   }
 

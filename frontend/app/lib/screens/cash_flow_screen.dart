@@ -36,7 +36,6 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
 
   static const _incomeColor = AppColors.positive;
   static const _expenseColor = AppColors.pinkText;
-  static const _primaryColor = AppColors.violet;
 
   static const List<String> _periodOptions = [
     'This month',
@@ -57,10 +56,8 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
   @override
   void initState() {
     super.initState();
-    final currencies = _availableCurrencies;
-    _currency = currencies.contains(widget.initialCurrency)
-        ? widget.initialCurrency
-        : currencies.first;
+    // One currency per workspace: the one chosen when it was created.
+    _currency = widget.initialCurrency;
     _loadCashFlow();
   }
 
@@ -71,18 +68,6 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
     if (oldWidget.initialCurrency != widget.initialCurrency) {
       _currency = widget.initialCurrency;
     }
-  }
-
-  List<String> get _availableCurrencies {
-    final values = widget.accounts
-        .map((account) => account['currency_code']?.toString() ?? '')
-        .where((value) => value.isNotEmpty)
-        .toSet();
-
-    values.add(widget.initialCurrency);
-
-    final currencies = values.toList()..sort();
-    return currencies;
   }
 
   Map<String, dynamic> get _accountsById => {
@@ -241,11 +226,6 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
       setState(() => _period = value);
     }
     await _loadCashFlow();
-  }
-
-  Future<void> _changeCurrency(String? value) async {
-    if (value == null || value == _currency) return;
-    setState(() => _currency = value);
   }
 
   bool get _usesDailyBuckets {
@@ -704,54 +684,55 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
             children: [
               ScreenTitle(title: 'Cash Flow', subtitle: 'Understand money coming in and going out of ${widget.householdName}.'),
               const SizedBox(height: 18),
-              Wrap(
-                spacing: 12,
-                runSpacing: 10,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  SizedBox(
-                    width: 190,
-                    child: DropdownButtonFormField<String>(
-                      initialValue: _period,
-                      isExpanded: true,
-                      decoration: const InputDecoration(
-                        labelText: 'Reporting period',
-                        prefixIcon: Icon(Icons.date_range),
-                      ),
-                      items: _periodOptions
-                          .map((value) => DropdownMenuItem(
-                                value: value,
-                                child: Text(value),
-                              ))
-                          .toList(),
-                      onChanged: _loading ? null : _changePeriod,
+              // The period as one compact chip, with the dates it covers.
+              Align(
+                alignment: Alignment.centerLeft,
+                child: PopupMenuButton<String>(
+                  tooltip: 'Period',
+                  enabled: !_loading,
+                  initialValue: _period,
+                  onSelected: _changePeriod,
+                  itemBuilder: (_) => [
+                    for (final value in _periodOptions)
+                      PopupMenuItem(value: value, child: Text(value)),
+                  ],
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: AppColors.outline),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.date_range_outlined,
+                            size: 18, color: AppColors.violet),
+                        const SizedBox(width: 8),
+                        Flexible(
+                          child: Text.rich(
+                            TextSpan(children: [
+                              TextSpan(
+                                text: _period,
+                                style: const TextStyle(
+                                    fontWeight: FontWeight.w700),
+                              ),
+                              TextSpan(
+                                text: '  ·  $dateLabel',
+                                style: TextStyle(
+                                    color: AppColors.inkSoft, fontSize: 12),
+                              ),
+                            ]),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        const Icon(Icons.arrow_drop_down, size: 20),
+                      ],
                     ),
                   ),
-                  SizedBox(
-                    width: 145,
-                    child: DropdownButtonFormField<String>(
-                      initialValue: _currency,
-                      isExpanded: true,
-                      decoration: const InputDecoration(
-                        labelText: 'Currency',
-                        prefixIcon: Icon(Icons.currency_exchange),
-                      ),
-                      items: _availableCurrencies
-                          .map((value) => DropdownMenuItem(
-                                value: value,
-                                child: Text(value),
-                              ))
-                          .toList(),
-                      onChanged: _loading ? null : _changeCurrency,
-                    ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 8),
-                    child: Text(dateLabel,
-                        style: TextStyle(
-                            color: AppColors.inkSoft, fontSize: 12)),
-                  ),
-                ],
+                ),
               ),
               const SizedBox(height: 18),
               if (_loading)
@@ -781,19 +762,19 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
               else ...[
                 StatTiles([
                     StatTile(
-                      label: 'Total income',
+                      label: 'Income',
                       value: _money(_incomeTotal, _currency),
                       icon: Icons.trending_up,
                       color: _incomeColor,
                     ),
                     StatTile(
-                      label: 'Total expenses',
+                      label: 'Expenses',
                       value: _money(_expenseTotal, _currency),
                       icon: Icons.trending_down,
                       color: _expenseColor,
                     ),
                     StatTile(
-                      label: 'Net cash flow',
+                      label: 'Net',
                       value:
                           '${_netCashFlow < 0 ? '−' : '+'}${_money(_netCashFlow.abs(), _currency)}',
                       icon: _netCashFlow >= 0
@@ -801,13 +782,6 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
                           : Icons.warning_amber_rounded,
                       color: _netCashFlow >= 0 ? _incomeColor : _expenseColor,
                       note: _netCashFlow < 0 ? 'Net outflow' : 'Net inflow',
-                    ),
-                    StatTile(
-                      label: 'Transactions included',
-                      value: '${_currencyTransactions.length}',
-                      icon: Icons.receipt_long_outlined,
-                      color: _primaryColor,
-                      note: 'Income and expenses only',
                     ),
                 ]),
                 const SizedBox(height: 18),

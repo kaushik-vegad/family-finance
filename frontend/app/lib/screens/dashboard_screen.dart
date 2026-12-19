@@ -722,6 +722,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final result = await showDialog<AccountInput>(
       context: context,
       builder: (_) => AccountDialog(
+        currency: _household?['base_currency']?.toString() ?? 'INR',
         workspaceType: isPersonalWorkspace ? 'personal' : 'family',
       ),
     );
