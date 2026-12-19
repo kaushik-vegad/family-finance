@@ -38,7 +38,6 @@ import '../services/category_service.dart';
 import '../services/statement_import_service.dart';
 import '../widgets/account_dialogs.dart';
 import '../widgets/add_transaction_chooser.dart';
-import '../widgets/category_breakdown_card.dart';
 import '../widgets/dashboard_cards.dart';
 import '../widgets/invite_dialog.dart';
 import '../widgets/transaction_dialog.dart';
@@ -769,29 +768,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
     }).fold<int>(0, (sum, row) => sum + (row['amount_minor'] as num).toInt());
   }
 
-  /// This month's totals per category, for income or expenses.
-  List<BreakdownItem> _monthCategoryTotals(String type, String currency) {
-    final now = DateTime.now();
-    final monthStart = DateTime(now.year, now.month, 1);
-    final totals = <String, int>{};
-    for (final row in _monthlyTransactions) {
-      if (row['transaction_type'] != type ||
-          row['currency_code'] != currency ||
-          row['reversal_of_id'] != null ||
-          _reversedTransactionIds.contains(row['id']?.toString())) {
-        continue;
-      }
-      final date = DateTime.tryParse(row['transaction_date']?.toString() ?? '');
-      if (date == null || date.isBefore(monthStart)) continue;
-      final raw = row['category_name']?.toString().trim();
-      final name = raw == null || raw.isEmpty ? 'Uncategorised' : raw;
-      totals[name] =
-          (totals[name] ?? 0) + (row['amount_minor'] as num).toInt();
-    }
-    return [
-      for (final entry in totals.entries) BreakdownItem(entry.key, entry.value),
-    ];
-  }
 
   int _monthReversalTotal(String currency) {
     final now = DateTime.now();
@@ -3308,26 +3284,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
     ];
   }
 
-  /// Short amount for a chart axis, e.g. ₹2.4K or ₹1.2 L.
-  String _shortMoney(int minor, String currency) {
-    final v = minor.abs() / 100;
-    final sym = currencySymbol(currency);
-    String n(double x) {
-      final t = x.toStringAsFixed(x >= 100 ? 0 : (x >= 10 ? 1 : 2));
-      return t.contains('.')
-          ? t.replaceAll(RegExp(r'0+$'), '').replaceAll(RegExp(r'\.$'), '')
-          : t;
-    }
-
-    if (currency == 'INR') {
-      if (v >= 10000000) return '$sym${n(v / 10000000)} Cr';
-      if (v >= 100000) return '$sym${n(v / 100000)} L';
-    } else if (v >= 1000000) {
-      return '$sym${n(v / 1000000)}M';
-    }
-    if (v >= 1000) return '$sym${n(v / 1000)}K';
-    return '$sym${v.round()}';
-  }
 
   /// Spending so far this month, day by day, against last month's. Tapping
   /// the chart shows the figures for that day.
@@ -3432,6 +3388,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
       ),
     );
   }
+
+  static const _accountGroupOrder = <(String, Set<String>)>[
+    ('Bank', {'bank'}),
+    ('Cash & wallets', {'cash', 'wallet'}),
+    ('Cards', {'credit_card'}),
+    ('Loans', {'loan', 'receivable'}),
+    ('Investments', {'investment'}),
+  ];
 
   /// Accounts as compact rows, grouped under Bank, Cash & wallets, Cards,
   /// Loans, Investments and Other.
