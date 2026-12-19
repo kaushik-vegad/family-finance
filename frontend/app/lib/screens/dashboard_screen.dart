@@ -26,6 +26,8 @@ import '../services/reminder_service.dart';
 import 'statement_import_screen.dart';
 import '../models/bill_category.dart';
 import '../models/bill_parser.dart' show ParsedBill;
+import '../models/bill_review.dart';
+import 'bill_review_screen.dart';
 import '../models/credit_card_statement.dart' show minorToInputText;
 import '../models/finance_category.dart';
 import '../services/bill_picker.dart';
@@ -86,8 +88,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
   ParsedBill? _pendingBill;
   String? _pendingBillSource;
 
-  /// True when each line of that bill becomes an entry of its own.
-  bool _pendingBillPerItem = false;
+  /// How the person chose to record that bill's lines, when it has several.
+  BillReviewResult? _pendingBillReview;
+
   /// The workspace whose figures are on screen, or null before any arrive.
   /// Figures stay on screen while newer ones load, so a refresh never blanks
   /// the page; but they are shown only under the workspace they belong to.
@@ -149,61 +152,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
     });
 
     _refresh(postDueRecurring: true);
-  }
-
-  /// One entry for the whole bill, or one for each line? Both keep the bill
-  /// itself, with its invoice number, against what they write.
-  Future<bool?> _askHowToSaveBill(ParsedBill bill) async {
-    final money = moneyFormat(_household?['base_currency']?.toString() ?? 'INR');
-    final lines = bill.items.length;
-    return showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text('$lines lines on this bill'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text('How would you like it recorded?'),
-            const SizedBox(height: 12),
-            for (final item in bill.items.take(4))
-              Padding(
-                padding: const EdgeInsets.only(bottom: 4),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        item.description,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                            fontSize: 12.5, color: AppColors.inkSoft),
-                      ),
-                    ),
-                    Text(money.format(item.amountMinor / 100),
-                        style: const TextStyle(
-                            fontSize: 12.5, color: AppColors.inkSoft)),
-                  ],
-                ),
-              ),
-            if (lines > 4)
-              Text('and ${lines - 4} more',
-                  style: const TextStyle(
-                      fontSize: 12.5, color: AppColors.inkSoft)),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('One entry'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: Text('$lines separate entries'),
-          ),
-        ],
-      ),
-    );
   }
 
   /// What the app has done since it started, and what each step cost. Here
@@ -927,29 +875,41 @@ class _DashboardScreenState extends State<DashboardScreen> {
         'created_by': _client.auth.currentUser!.id,
       };
       final bill = _pendingBill;
-      if (bill != null && _pendingBillPerItem) {
-        // One entry for each line, all pointing at the same bill.
+      final review = input.type == 'expense' ? _pendingBillReview : null;
+      if (bill != null && review != null) {
+        // The lines the person kept, under the categories they checked, all
+        // pointing at the same bill.
         _pendingBill = null;
+        _pendingBillReview = null;
+        final entries = review.entries.length == 1
+            ? [
+                // One entry follows what is on the form.
+                PlannedEntry(
+                    input.category,
+                    review.entries.first.amountMinor,
+                    review.entries.first.description,
+                    review.entries.first.lines),
+              ]
+            : review.entries;
         final written = await timed(
-            'save bill as separate entries',
-            () => BillService().saveAsSeparateEntries(
+            'save reviewed bill',
+            () => BillService().saveReviewed(
                   householdId: householdId,
                   accountId: input.accountId,
                   currency: input.currency,
                   date: input.date,
                   totalMinor: input.amountMinor,
-                  fallbackCategory: input.category,
-                  shopName: input.description.isEmpty
-                      ? (bill.merchant ?? 'Bill')
-                      : input.description,
+                  description: input.description,
                   bill: bill,
                   source: _pendingBillSource ?? 'pdf',
+                  lines: review.lines,
+                  entries: entries,
                 ));
-        if (written > 0) {
-          _show('Saved $written entries from this bill.');
-        } else {
-          _show('Could not save the lines separately.');
-        }
+        _show(written > 1
+            ? 'Saved $written entries from this bill.'
+            : written == 1
+                ? 'Saved.'
+                : 'Could not save the bill.');
       } else if (bill == null) {
         await timed('save transaction',
             () => _client.from('transactions').insert(row));
@@ -972,7 +932,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       }
       // The entry is stored: say so now, and let Home catch up in the
       // background rather than holding the person on a reload.
-      if (bill == null || !_pendingBillPerItem) _show('Saved.');
+      if (bill == null || review == null) _show('Saved.');
       unawaited(_refresh());
       // The new entry counts towards what is used most.
       unawaited(_loadUsage(householdId));
@@ -1032,36 +992,84 @@ class _DashboardScreenState extends State<DashboardScreen> {
       return null;
     }
 
-    // A bill with several lines can be kept as one entry or recorded line by
-    // line. Asked once, here, rather than buried in the form.
-    _pendingBillPerItem = false;
-    if (bill.items.length >= 2 && mounted) {
-      _pendingBillPerItem = await _askHowToSaveBill(bill) ?? false;
-      if (!mounted) return null;
-    }
-
     final rules = (await StatementImportService().loadRules(householdId)).rules;
+    final billCategory =
+        suggestBillCategory(bill, rules: rules, categories: categories);
+
+    // A bill with several lines is reviewed line by line: which to keep, the
+    // category of each and how to record them.
+    _pendingBillReview = null;
+    if (bill.items.length >= 2 && mounted) {
+      final memory = await BillService().loadItemMemory(householdId);
+      final known = {
+        for (final c in categoriesOfKind(categories, 'expense'))
+          c.name.trim().toLowerCase(),
+      };
+      final lines = [
+        for (final item in bill.items)
+          () {
+            final (category, source) = suggestLineCategory(
+              description: item.description,
+              memory: memory,
+              rules: rules,
+              knownCategories: known,
+              billReaderGuess: item.category,
+              billCategory: billCategory,
+            );
+            return ReviewLine(
+              description: item.description,
+              amountMinor: item.amountMinor,
+              category: category,
+              source: source,
+            );
+          }(),
+      ];
+      if (!mounted) return null;
+      final review = await showBillReview(
+        context,
+        bill: bill,
+        lines: lines,
+        categories: categories,
+        currency: _household?['base_currency']?.toString() ?? 'INR',
+        householdId: householdId,
+        canCreateCategories: _role != 'viewer',
+        fallbackCategory: billCategory.isEmpty ? 'Uncategorised' : billCategory,
+      );
+      if (!mounted) return null;
+      if (review == null) {
+        // Backed out: the form opens again as it was.
+        _pendingBill = null;
+        return null;
+      }
+      _pendingBillReview = review;
+    }
+    final review = _pendingBillReview;
+
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
     final billDate = bill.date;
     return TransactionPrefill(
-      amountText:
-          bill.totalMinor == null ? '' : minorToInputText(bill.totalMinor!),
+      amountText: review != null
+          ? minorToInputText(review.totalMinor)
+          : bill.totalMinor == null
+              ? ''
+              : minorToInputText(bill.totalMinor!),
       otherAmountsMinor: bill.candidatesMinor,
       date: billDate == null || billDate.isAfter(today) ? today : billDate,
       description: bill.suggestedDescription,
-      category: suggestBillCategory(bill, rules: rules, categories: categories),
+      category: review?.mainCategory ?? billCategory,
       notice: [
         'Filled in from the bill. Please check everything before saving.',
         if (bill.totalMinor == null) 'No amount was found: type the total.',
         if (bill.totalMinor != null && bill.totalIsGuess)
           'The bill has no "total" label, so the biggest amount was used.',
         if (billDate == null) 'No date was found, so today is used.',
-        if (bill.items.isNotEmpty && !_pendingBillPerItem)
+        if (bill.items.isNotEmpty && review == null)
           '${bill.items.length} lines were read and will be kept with it.',
-        if (_pendingBillPerItem)
-          'Saving will write ${bill.items.length} separate entries, one for '
-              'each line, all from this bill.',
+        if (review != null && review.entries.length > 1)
+          'Saving will write ${review.entries.length} entries from this '
+              'bill, as reviewed. Changing the amount here shares the '
+              'difference across them.',
       ].join(' '),
     );
   }
