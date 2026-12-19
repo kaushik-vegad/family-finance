@@ -77,6 +77,10 @@ class UsageRanking {
     return ranked.first;
   }
 
+  /// [names] from most used to least used for this kind of entry.
+  List<String> rankCategories(String kind, List<String> names) =>
+      _rank(_categories[kind] ?? const {}, names, (name) => categoryKey(name));
+
   /// The most used of [names] for this kind of entry, or null if none of them
   /// has been used.
   String? topCategory(String kind, List<String> names) {

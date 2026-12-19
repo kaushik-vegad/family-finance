@@ -810,7 +810,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
     }
   }
 
-  Future<void> _addTransaction() async {
+  /// The + button: asks what to add, then opens the form for it.
+  /// [chooser] false skips the question (Save & add another, or a screen
+  /// that already knows), opening the form on [type] and [accountId].
+  Future<void> _addTransaction(
+      {bool chooser = true, String? type, String? accountId}) async {
     if (_role == 'viewer') {
       _show('Viewers cannot add transactions.');
       return;
@@ -825,11 +829,54 @@ class _DashboardScreenState extends State<DashboardScreen> {
         .loadOrSeed(householdId, canWrite: _role != 'viewer');
     if (!mounted) return;
 
-    // The form opens straight away. The camera button on it reads a bill and
-    // opens the form again with everything filled in.
     TransactionPrefill? prefill;
     TransactionInput? result;
     _pendingBill = null;
+    var initialType = type;
+    var initialAccount = accountId;
+    if (chooser) {
+      final choice = await showAddChooser(
+        context,
+        recent: recentForRepeat(_transactions, _reversedTransactionIds),
+        accountName: (id) =>
+            _accounts
+                .where((a) => a['id']?.toString() == id)
+                .firstOrNull?['name']
+                ?.toString() ??
+            '',
+        money: (minor, code) => _money(minor, code),
+        canImport: _role != 'viewer',
+      );
+      if (choice == null || !mounted) return;
+      switch (choice.kind) {
+        case 'import':
+          Navigator.of(context).popUntil((route) => route.isFirst);
+          setState(() => _activeSection = FinanceSection.importStatement);
+          return;
+        case 'scan':
+          final source = await showBillSourceChooser(context,
+              canReadPhotos: picker.canReadPhotos);
+          if (source == null || !mounted) return;
+          prefill = await _readBill(picker, source, householdId, categories);
+          if (prefill == null || !mounted) return;
+          initialType = 'expense';
+        case 'repeat':
+          final row = choice.repeat!;
+          initialType = row['transaction_type']?.toString();
+          initialAccount = row['account_id']?.toString();
+          final amount = (row['amount_minor'] as num?)?.toInt() ?? 0;
+          prefill = TransactionPrefill(
+            amountText: minorToInputText(amount),
+            date: DateTime.now(),
+            description: (row['description'] ?? '').toString(),
+            category: (row['category_name'] ?? '').toString(),
+            notice: 'Filled in from an earlier entry, dated today. Check it '
+                'and save.',
+          );
+        default:
+          initialType = choice.kind;
+      }
+    }
     while (result == null) {
       final answer = await showDialog<Object>(
         context: context,
@@ -840,6 +887,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
           prefill: prefill,
           canScanBill: true,
           usage: _usageFor == householdId ? _usage : UsageRanking.empty,
+          initialType: initialType,
+          initialAccountId: initialAccount,
         ),
       );
       if (answer == null || !mounted) return;
@@ -857,7 +906,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
     }
     final input = result;
 
-    if (prefill != null && !await _confirmNotDuplicate(householdId, result)) {
+    // A bill read from a photo may already be in (a statement import, say).
+    if (_pendingBill != null &&
+        !await _confirmNotDuplicate(householdId, result)) {
       return;
     }
     try {
@@ -935,6 +986,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
       unawaited(_refresh());
       // The new entry counts towards what is used most.
       unawaited(_loadUsage(householdId));
+      if (input.addAnother && mounted) {
+        unawaited(_addTransaction(
+            chooser: false, type: input.type, accountId: input.accountId));
+      }
     } on PostgrestException catch (error) {
       _show(error.message);
     } catch (error) {

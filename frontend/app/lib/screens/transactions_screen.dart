@@ -63,17 +63,15 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
 
   String _search = '';
 
-  /// The search box lives behind the magnifier in the bar, and the filters
-  /// stay folded away until they are wanted: both took up the whole screen
-  /// before you reached a single transaction.
-  bool _searchOpen = false;
-  bool _filtersOpen = false;
   String _typeFilter = 'all';
   String _accountFilter = 'all';
   String _categoryFilter = 'all';
   String _currencyFilter = 'all';
-  String _periodFilter = 'all';
+  // This month by default: its totals are complete, where "everything"
+  // could only ever add up what had been scrolled to.
+  String _periodFilter = 'thismonth';
   String _statusFilter = 'all';
+  String _amountFilter = 'any';
   DateTimeRange? _dateRange;
   int _sortColumnIndex = 0;
   bool _sortAscending = false;
@@ -211,6 +209,10 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
         _loadingMore = false;
         _error = null;
       });
+      // A dated period is filled in whole, so its totals are complete.
+      if (reset && _periodStart(DateTime.now()) != null) {
+        unawaited(_loadAllMatching());
+      }
     } catch (error) {
       if (!mounted) return;
       setState(() {
@@ -254,6 +256,8 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
 
   /// The first day the period filter shows, or null for no lower limit.
   DateTime? _periodStart(DateTime now) => switch (_periodFilter) {
+        'thismonth' => DateTime(now.year, now.month, 1),
+        'lastmonth' => DateTime(now.year, now.month - 1, 1),
         'last30' => DateTime(now.year, now.month, now.day)
             .subtract(const Duration(days: 29)),
         'last3months' => DateTime(now.year, now.month - 2, 1),
@@ -261,6 +265,38 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
         'custom' => _dateRange?.start,
         _ => null,
       };
+
+  /// The last day the period filter shows, or null for up to today.
+  DateTime? _periodEnd(DateTime now) => switch (_periodFilter) {
+        'lastmonth' => DateTime(now.year, now.month, 0),
+        'custom' => _dateRange?.end,
+        _ => null,
+      };
+
+  String get _periodLabel {
+    final now = DateTime.now();
+    return switch (_periodFilter) {
+      'thismonth' => DateFormat('MMMM').format(now),
+      'lastmonth' => DateFormat('MMMM').format(DateTime(now.year, now.month - 1)),
+      'last30' => 'Last 30 days',
+      'last3months' => '3 months',
+      'thisyear' => '${now.year}',
+      'custom' when _dateRange != null =>
+        '${DateFormat('d MMM').format(_dateRange!.start)} – '
+            '${DateFormat('d MMM').format(_dateRange!.end)}',
+      _ => 'All time',
+    };
+  }
+
+  /// True when every entry of the period is loaded, so totals are complete.
+  bool get _periodComplete {
+    if (!_hasMore) return true;
+    final start = _periodStart(DateTime.now());
+    if (start == null || _transactions.isEmpty) return false;
+    final oldest = DateTime.tryParse(
+        _transactions.last['transaction_date']?.toString() ?? '');
+    return oldest != null && oldest.isBefore(start);
+  }
 
   /// Loads older pages until everything the filters can show is here, so a
   /// download holds every matching entry and not only what was scrolled to.
@@ -284,6 +320,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
     final query = _search.trim().toLowerCase();
     final now = DateTime.now();
     final periodStart = _periodStart(now);
+    final periodEnd = _periodEnd(now);
 
     return _transactions.where((row) {
       final type = row['transaction_type']?.toString() ?? '';
@@ -306,6 +343,20 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
       if (periodStart != null && (date == null || date.isBefore(periodStart))) {
         return false;
       }
+      if (periodEnd != null &&
+          (date == null ||
+              DateTime(date.year, date.month, date.day).isAfter(DateTime(
+                  periodEnd.year, periodEnd.month, periodEnd.day)))) {
+        return false;
+      }
+      final amountMinor = (row['amount_minor'] as num?)?.toInt() ?? 0;
+      final amountOk = switch (_amountFilter) {
+        'under500' => amountMinor < 50000,
+        'mid' => amountMinor >= 50000 && amountMinor <= 500000,
+        'over5000' => amountMinor > 500000,
+        _ => true,
+      };
+      if (!amountOk) return false;
       if (_periodFilter == 'custom' && _dateRange != null) {
         if (date == null) return false;
         final day = DateTime(date.year, date.month, date.day);
@@ -340,7 +391,9 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
         final transactionIds =
             '${row['id'] ?? ''} ${row['reversal_of_id'] ?? ''}';
         final searchable =
-            '$category $description $accountName $targetName $transactionIds'
+            '$category $description $accountName $targetName $transactionIds '
+                    '${(amountMinor / 100).toStringAsFixed(0)} '
+                    '${(amountMinor / 100).toStringAsFixed(2)}'
                 .toLowerCase();
         if (!searchable.contains(query)) return false;
       }
@@ -440,23 +493,6 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
   }
 
 
-  Future<void> _chooseDateRange() async {
-    final now = DateTime.now();
-    final picked = await showDateRangePicker(
-      context: context,
-      firstDate: DateTime(now.year - 10),
-      lastDate: DateTime(now.year + 1),
-      initialDateRange: _dateRange,
-      helpText: 'Filter transactions by date',
-    );
-    if (picked != null && mounted) {
-      setState(() {
-        _dateRange = picked;
-        _periodFilter = 'custom';
-      });
-    }
-  }
-
   void _clearFilters() {
     _searchController.clear();
     setState(() {
@@ -465,11 +501,22 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
       _accountFilter = 'all';
       _categoryFilter = 'all';
       _currencyFilter = 'all';
-      _periodFilter = 'all';
+      _periodFilter = 'thismonth';
       _statusFilter = 'all';
+      _amountFilter = 'any';
       _dateRange = null;
     });
+    unawaited(_loadAllMatching());
   }
+
+  bool get _filtersChanged =>
+      _typeFilter != 'all' ||
+      _accountFilter != 'all' ||
+      _categoryFilter != 'all' ||
+      _currencyFilter != 'all' ||
+      _periodFilter != 'thismonth' ||
+      _statusFilter != 'all' ||
+      _amountFilter != 'any';
 
   String _csvCell(Object? value) {
     final text = value?.toString() ?? '';
@@ -1246,23 +1293,398 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
     );
   }
 
-  Widget _filterDropdown({
-    required String label,
-    required String value,
-    required List<DropdownMenuItem<String>> items,
-    required ValueChanged<String?> onChanged,
-    double width = 170,
-  }) {
-    return SizedBox(
-      width: width,
-      child: DropdownButtonFormField<String>(
-        initialValue: value,
-        isExpanded: true,
-        decoration: InputDecoration(labelText: label),
-        items: items,
-        onChanged: onChanged,
+  String get _accountLabel => _accountFilter == 'all'
+      ? 'All accounts'
+      : _accountName(_accountFilter);
+
+  String get _typeLabel => switch (_typeFilter) {
+        'income' => 'Income',
+        'expense' => 'Spent',
+        'transfer' => 'Transfers',
+        _ => 'All types',
+      };
+
+  /// The filters as chips: each shows what it is set to; any opens the
+  /// filter sheet.
+  Widget _filterChips() {
+    Widget chip(String label, bool active) => Padding(
+          padding: const EdgeInsets.only(right: 6),
+          child: ActionChip(
+            label: Text(label),
+            avatar: Icon(Icons.expand_more,
+                size: 16, color: active ? Colors.white : AppColors.ink),
+            labelStyle: TextStyle(
+                color: active ? Colors.white : AppColors.ink,
+                fontWeight: FontWeight.w600,
+                fontSize: 12.5),
+            backgroundColor: active ? AppColors.violet : Colors.white,
+            side: active
+                ? BorderSide.none
+                : const BorderSide(color: Color(0xFFD9D6F3)),
+            shape: const StadiumBorder(),
+            onPressed: _openFilters,
+          ),
+        );
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        children: [
+          chip(_periodLabel, _periodFilter != 'all'),
+          chip(_accountLabel, _accountFilter != 'all'),
+          chip(_typeLabel, _typeFilter != 'all'),
+          chip(_categoryFilter == 'all' ? 'Category' : _categoryFilter,
+              _categoryFilter != 'all'),
+          if (_amountFilter != 'any' || _statusFilter != 'all')
+            chip('More filters', true),
+          if (_filtersChanged || _search.isNotEmpty)
+            TextButton(onPressed: _clearFilters, child: const Text('Clear')),
+        ],
       ),
     );
+  }
+
+  /// One card for the whole filter: what went out, with in and net beside.
+  Widget _summaryCard(List<Map<String, dynamic>> filtered) {
+    final currencies =
+        _currencyFilter == 'all' ? _currencies : <String>[_currencyFilter];
+    if (currencies.length > 1) return StatTiles(_summaryTiles());
+    final currency = currencies.isEmpty ? 'INR' : currencies.first;
+    final income = _totalFor('income', currency);
+    final expenses = _totalFor('expense', currency);
+    final net = income - expenses;
+    final complete = _periodComplete;
+    final count = filtered.length;
+    final what = switch (_typeFilter) {
+      'income' => 'Came in',
+      'transfer' => 'Transfers',
+      _ => 'Spent',
+    };
+    return SoftCard(
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '$what · ${_periodFilter == 'all' ? 'all time' : _periodLabel}'
+                  ' · $count ${count == 1 ? 'entry' : 'entries'}',
+                  style: TextStyle(color: AppColors.inkSoft, fontSize: 12.5),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  _money(_typeFilter == 'income' ? income : expenses, currency),
+                  style: TextStyle(
+                    fontSize: 22,
+                    fontWeight: FontWeight.w800,
+                    color: _typeFilter == 'income'
+                        ? AppColors.positive
+                        : AppColors.pinkText,
+                  ),
+                ),
+                if (!complete)
+                  Text(
+                    _loadingMore
+                        ? 'Adding up older entries…'
+                        : 'Counts the entries loaded so far',
+                    style: TextStyle(color: AppColors.inkSoft, fontSize: 11.5),
+                  ),
+              ],
+            ),
+          ),
+          if (_typeFilter == 'all')
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Text('In ${_money(income, currency)}',
+                    style: TextStyle(color: AppColors.inkSoft, fontSize: 12.5)),
+                const SizedBox(height: 2),
+                Text.rich(TextSpan(
+                  style: TextStyle(color: AppColors.inkSoft, fontSize: 12.5),
+                  children: [
+                    const TextSpan(text: 'Net '),
+                    TextSpan(
+                      text:
+                          '${net < 0 ? '−' : '+'}${_money(net.abs(), currency)}',
+                      style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          color: net < 0
+                              ? AppColors.pinkText
+                              : AppColors.positive),
+                    ),
+                  ],
+                )),
+              ],
+            ),
+        ],
+      ),
+    );
+  }
+
+  /// Every filter in one sheet. Changes apply when it closes with "Show".
+  Future<void> _openFilters() async {
+    var period = _periodFilter;
+    var range = _dateRange;
+    var type = _typeFilter;
+    var account = _accountFilter;
+    var category = _categoryFilter;
+    var amount = _amountFilter;
+    var status = _statusFilter;
+    var currency = _currencyFilter;
+    var showAllCategories = false;
+
+    final apply = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (context) => StatefulBuilder(builder: (context, setSheet) {
+        Widget group(String label, List<(String, String)> options,
+            String selected, void Function(String) onPick) {
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(label,
+                    style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.inkSoft)),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final (value, text) in options)
+                      ChoiceChip(
+                        label: Text(text),
+                        selected: selected == value,
+                        showCheckmark: false,
+                        selectedColor: AppColors.violet,
+                        labelStyle: TextStyle(
+                          color: selected == value
+                              ? Colors.white
+                              : AppColors.ink,
+                          fontWeight: FontWeight.w600,
+                          fontSize: 12.5,
+                        ),
+                        onSelected: (_) {
+                          onPick(value);
+                          setSheet(() {});
+                        },
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          );
+        }
+
+        final categories = _categories;
+        final shownCategories =
+            showAllCategories ? categories : categories.take(10).toList();
+        return SafeArea(
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(
+                20, 0, 20, 12 + MediaQuery.viewInsetsOf(context).bottom),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                  maxHeight: MediaQuery.sizeOf(context).height * 0.8),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      const Expanded(
+                        child: Text('Filter',
+                            style: TextStyle(
+                                fontSize: 20, fontWeight: FontWeight.w700)),
+                      ),
+                      TextButton(
+                        onPressed: () => setSheet(() {
+                          period = 'thismonth';
+                          range = null;
+                          type = 'all';
+                          account = 'all';
+                          category = 'all';
+                          amount = 'any';
+                          status = 'all';
+                          currency = 'all';
+                        }),
+                        child: const Text('Clear all'),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Flexible(
+                    child: SingleChildScrollView(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          group(
+                            'When',
+                            [
+                              ('thismonth', 'This month'),
+                              ('lastmonth', 'Last month'),
+                              ('last30', 'Last 30 days'),
+                              ('last3months', '3 months'),
+                              ('thisyear', 'This year'),
+                              ('all', 'All time'),
+                              (
+                                'custom',
+                                period == 'custom' && range != null
+                                    ? '${DateFormat('d MMM').format(range!.start)} – ${DateFormat('d MMM').format(range!.end)}'
+                                    : 'Custom…'
+                              ),
+                            ],
+                            period,
+                            (value) async {
+                              if (value != 'custom') {
+                                period = value;
+                                return;
+                              }
+                              final now = DateTime.now();
+                              final picked = await showDateRangePicker(
+                                context: context,
+                                firstDate: DateTime(now.year - 10),
+                                lastDate: DateTime(now.year + 1),
+                                initialDateRange: range,
+                                helpText: 'Show entries between',
+                              );
+                              if (picked != null) {
+                                setSheet(() {
+                                  period = 'custom';
+                                  range = picked;
+                                });
+                              }
+                            },
+                          ),
+                          group(
+                            'Type',
+                            const [
+                              ('all', 'All'),
+                              ('expense', 'Spent'),
+                              ('income', 'Income'),
+                              ('transfer', 'Transfers'),
+                            ],
+                            type,
+                            (value) => type = value,
+                          ),
+                          group(
+                            'Account',
+                            [
+                              ('all', 'All'),
+                              for (final a in widget.accounts)
+                                (
+                                  a['id'].toString(),
+                                  a['name']?.toString() ?? 'Account'
+                                ),
+                            ],
+                            account,
+                            (value) => account = value,
+                          ),
+                          group(
+                            'Category',
+                            [
+                              ('all', 'All'),
+                              for (final c in shownCategories) (c, c),
+                              if (category != 'all' &&
+                                  !shownCategories.contains(category))
+                                (category, category),
+                            ],
+                            category,
+                            (value) => category = value,
+                          ),
+                          if (categories.length > 10 && !showAllCategories)
+                            Align(
+                              alignment: Alignment.centerLeft,
+                              child: TextButton(
+                                onPressed: () =>
+                                    setSheet(() => showAllCategories = true),
+                                child: Text(
+                                    'All ${categories.length} categories'),
+                              ),
+                            ),
+                          group(
+                            'Amount',
+                            const [
+                              ('any', 'Any'),
+                              ('under500', 'Under ₹500'),
+                              ('mid', '₹500 – ₹5,000'),
+                              ('over5000', 'Over ₹5,000'),
+                            ],
+                            amount,
+                            (value) => amount = value,
+                          ),
+                          group(
+                            'Reversed entries',
+                            const [
+                              ('all', 'Show crossed out'),
+                              ('active', 'Hide'),
+                              ('reversed', 'Only reversed'),
+                              ('withReversals', 'With reversal entries'),
+                              ('reversal', 'Only reversal entries'),
+                            ],
+                            status,
+                            (value) => status = value,
+                          ),
+                          if (_currencies.length > 1)
+                            group(
+                              'Currency',
+                              [
+                                ('all', 'All'),
+                                for (final c in _currencies) (c, c),
+                              ],
+                              currency,
+                              (value) => currency = value,
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton(
+                          onPressed: () => Navigator.pop(context, 'download'),
+                          child: const Text('Download these'),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: FilledButton(
+                          onPressed: () => Navigator.pop(context, 'show'),
+                          child: const Text('Show entries'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      }),
+    );
+    if (apply == null || !mounted) return;
+    setState(() {
+      _periodFilter = period;
+      _dateRange = period == 'custom' ? range : null;
+      _typeFilter = type;
+      _accountFilter = account;
+      _categoryFilter = category;
+      _amountFilter = amount;
+      _statusFilter = status;
+      _currencyFilter = currency;
+    });
+    if (apply == 'download') {
+      await _exportCsv();
+    } else {
+      await _loadAllMatching();
+    }
   }
 
   @override
@@ -1304,20 +1726,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
             icon: const Icon(Icons.refresh),
           ),
           IconButton(
-            tooltip: _searchOpen ? 'Close search' : 'Search transactions',
-            onPressed: () {
-              setState(() {
-                _searchOpen = !_searchOpen;
-                if (!_searchOpen) {
-                  _searchController.clear();
-                  _search = '';
-                }
-              });
-            },
-            icon: Icon(_searchOpen ? Icons.search_off : Icons.search),
-          ),
-          IconButton(
-            tooltip: 'Export loaded filtered rows as CSV',
+            tooltip: 'Download what the filters show (CSV)',
             onPressed: _exporting || filtered.isEmpty ? null : _exportCsv,
             icon: _exporting
                 ? const SizedBox(
@@ -1393,283 +1802,35 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                                       const EdgeInsets.fromLTRB(24, 24, 24, 36),
                                   children: [
                                     const ScreenTitle(
-                                      title: 'Transactions',
+                                      title: 'Spend',
                                       subtitle:
                                           'Everything in and out, newest first.',
                                     ),
-                                    const SizedBox(height: 16),
-                                    StatTiles(_summaryTiles()),
-                                    if (_searchOpen) ...[
-                                      const SizedBox(height: 16),
-                                      TextField(
-                                        controller: _searchController,
-                                        autofocus: true,
-                                        onChanged: (value) =>
-                                            setState(() => _search = value),
-                                        decoration: InputDecoration(
-                                          hintText:
-                                              'Search description, category or account',
-                                          prefixIcon: const Icon(Icons.search),
-                                          suffixIcon: _search.isEmpty
-                                              ? null
-                                              : IconButton(
-                                                  tooltip: 'Clear search',
-                                                  onPressed: () {
-                                                    _searchController.clear();
-                                                    setState(
-                                                        () => _search = '');
-                                                  },
-                                                  icon:
-                                                      const Icon(Icons.close),
-                                                ),
-                                        ),
+                                    const SizedBox(height: 14),
+                                    TextField(
+                                      controller: _searchController,
+                                      onChanged: (value) =>
+                                          setState(() => _search = value),
+                                      decoration: InputDecoration(
+                                        hintText: 'Search shop, note, amount',
+                                        prefixIcon: const Icon(Icons.search),
+                                        suffixIcon: _search.isEmpty
+                                            ? null
+                                            : IconButton(
+                                                tooltip: 'Clear search',
+                                                onPressed: () {
+                                                  _searchController.clear();
+                                                  setState(() => _search = '');
+                                                },
+                                                icon: const Icon(Icons.close),
+                                              ),
                                       ),
-                                    ],
-                                    const SizedBox(height: 16),
-                                    Row(
-                                      children: [
-                                        Expanded(
-                                          child: TextButton.icon(
-                                            style: TextButton.styleFrom(
-                                              alignment:
-                                                  Alignment.centerLeft,
-                                              padding: EdgeInsets.zero,
-                                            ),
-                                            onPressed: () => setState(() =>
-                                                _filtersOpen = !_filtersOpen),
-                                            icon: Icon(
-                                                _filtersOpen
-                                                    ? Icons.expand_less
-                                                    : Icons.tune_rounded,
-                                                size: 18),
-                                            label: Text(_filtersOpen
-                                                ? 'Hide filters'
-                                                : 'Filters'),
-                                          ),
-                                        ),
-                                        if (_filtersOpen)
-                                          TextButton.icon(
-                                            onPressed: _clearFilters,
-                                            icon: const Icon(
-                                                Icons.filter_alt_off,
-                                                size: 18),
-                                            label: const Text('Reset'),
-                                          ),
-                                      ],
-                                    ),
-                                    if (_filtersOpen) Card(
-                                      child: Padding(
-                                        padding: const EdgeInsets.all(18),
-                                        child: Wrap(
-                                          spacing: 12,
-                                          runSpacing: 14,
-                                          crossAxisAlignment:
-                                              WrapCrossAlignment.center,
-                                          children: [
-                                            _filterDropdown(
-                                              label: 'Period',
-                                              value: _periodFilter,
-                                              width: 190,
-                                              items: const [
-                                                DropdownMenuItem(
-                                                    value: 'all',
-                                                    child: Text('All time')),
-                                                DropdownMenuItem(
-                                                    value: 'last30',
-                                                    child:
-                                                        Text('Last 30 days')),
-                                                DropdownMenuItem(
-                                                    value: 'last3months',
-                                                    child:
-                                                        Text('Last 3 months')),
-                                                DropdownMenuItem(
-                                                    value: 'thisyear',
-                                                    child: Text('This year')),
-                                                DropdownMenuItem(
-                                                    value: 'custom',
-                                                    child:
-                                                        Text('Custom range')),
-                                              ],
-                                              onChanged: (value) async {
-                                                if (value == null) return;
-                                                if (value == 'custom') {
-                                                  final previousPeriod =
-                                                      _periodFilter;
-                                                  setState(() =>
-                                                      _periodFilter = 'custom');
-                                                  await _chooseDateRange();
-                                                  if (mounted &&
-                                                      _dateRange == null) {
-                                                    setState(() =>
-                                                        _periodFilter =
-                                                            previousPeriod);
-                                                  }
-                                                } else {
-                                                  setState(() {
-                                                    _periodFilter = value;
-                                                    _dateRange = null;
-                                                  });
-                                                }
-                                              },
-                                            ),
-                                            _filterDropdown(
-                                              label: 'Account',
-                                              value: _accountFilter,
-                                              width: 210,
-                                              items: [
-                                                const DropdownMenuItem(
-                                                    value: 'all',
-                                                    child:
-                                                        Text('All accounts')),
-                                                ...widget.accounts.map(
-                                                    (account) =>
-                                                        DropdownMenuItem(
-                                                          value: account['id']
-                                                              as String,
-                                                          child: Text(
-                                                            account['name']
-                                                                    ?.toString() ??
-                                                                'Account',
-                                                            overflow:
-                                                                TextOverflow
-                                                                    .ellipsis,
-                                                          ),
-                                                        )),
-                                              ],
-                                              onChanged: (value) => setState(
-                                                  () => _accountFilter =
-                                                      value ?? 'all'),
-                                            ),
-                                            // One currency per workspace: only
-                                            // offered if old data has others.
-                                            if (_currencies.length > 1)
-                                            _filterDropdown(
-                                              label: 'Currency',
-                                              value: _currencyFilter,
-                                              width: 160,
-                                              items: [
-                                                const DropdownMenuItem(
-                                                    value: 'all',
-                                                    child:
-                                                        Text('All currencies')),
-                                                ..._currencies.map((currency) =>
-                                                    DropdownMenuItem(
-                                                      value: currency,
-                                                      child: Text(currencyLabel(currency)),
-                                                    )),
-                                              ],
-                                              onChanged: (value) => setState(
-                                                  () => _currencyFilter =
-                                                      value ?? 'all'),
-                                            ),
-                                            _filterDropdown(
-                                              label: 'Type',
-                                              value: _typeFilter,
-                                              width: 160,
-                                              items: const [
-                                                DropdownMenuItem(
-                                                    value: 'all',
-                                                    child: Text('All types')),
-                                                DropdownMenuItem(
-                                                    value: 'income',
-                                                    child: Text('Income')),
-                                                DropdownMenuItem(
-                                                    value: 'expense',
-                                                    child: Text('Expenses')),
-                                                DropdownMenuItem(
-                                                    value: 'transfer',
-                                                    child: Text('Transfers')),
-                                              ],
-                                              onChanged: (value) => setState(
-                                                  () => _typeFilter =
-                                                      value ?? 'all'),
-                                            ),
-                                            _filterDropdown(
-                                              label: 'Category',
-                                              value: _categoryFilter,
-                                              width: 190,
-                                              items: [
-                                                const DropdownMenuItem(
-                                                    value: 'all',
-                                                    child:
-                                                        Text('All categories')),
-                                                ..._categories.map((category) =>
-                                                    DropdownMenuItem(
-                                                      value: category,
-                                                      child: Text(category,
-                                                          overflow: TextOverflow
-                                                              .ellipsis),
-                                                    )),
-                                              ],
-                                              onChanged: (value) => setState(
-                                                  () => _categoryFilter =
-                                                      value ?? 'all'),
-                                            ),
-                                            _filterDropdown(
-                                              label: 'Status',
-                                              value: _statusFilter,
-                                              width: 190,
-                                              items: const [
-                                                DropdownMenuItem(
-                                                    value: 'all',
-                                                    child: Text('All entries')),
-                                                DropdownMenuItem(
-                                                    value: 'withReversals',
-                                                    child: Text(
-                                                        'Show reversal entries')),
-                                                DropdownMenuItem(
-                                                    value: 'active',
-                                                    child: Text('Active')),
-                                                DropdownMenuItem(
-                                                    value: 'reversed',
-                                                    child: Text(
-                                                        'Reversed originals')),
-                                                DropdownMenuItem(
-                                                    value: 'reversal',
-                                                    child: Text(
-                                                        'Reversal entries only')),
-                                              ],
-                                              onChanged: (value) => setState(
-                                                  () => _statusFilter =
-                                                      value ?? 'all'),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                    ),
-                                    const SizedBox(height: 22),
-                                    Row(
-                                      children: [
-                                        Expanded(
-                                          child: Text(
-                                            'All transactions',
-                                            style: Theme.of(context)
-                                                .textTheme
-                                                .titleLarge
-                                                ?.copyWith(
-                                                    fontWeight:
-                                                        FontWeight.bold),
-                                          ),
-                                        ),
-                                        Text(
-                                          '${filtered.length} shown',
-                                          style: TextStyle(
-                                              color: AppColors.inkSoft),
-                                        ),
-                                      ],
                                     ),
                                     const SizedBox(height: 10),
-                                    if (_hasMore)
-                                      Padding(
-                                        padding:
-                                            const EdgeInsets.only(bottom: 10),
-                                        child: Text(
-                                          'Totals cover the entries loaded so far. Older ones load as you scroll.',
-                                          style: TextStyle(
-                                              color: AppColors.inkSoft,
-                                              fontSize: 12),
-                                        ),
-                                      ),
+                                    _filterChips(),
+                                    const SizedBox(height: 14),
+                                    _summaryCard(filtered),
+                                    const SizedBox(height: 16),
                                     if (filtered.isEmpty)
                                       Card(
                                         child: Padding(
