@@ -71,6 +71,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
   FinanceSection _activeSection = FinanceSection.dashboard;
   List<Map<String, dynamic>> _accounts = [];
   int _urgentReminders = 0;
+
+  /// What is due in the next two weeks, for Home's Needs attention and
+  /// Coming up.
+  List<Reminder> _upcoming = const [];
+
+  /// This month's budgets added up, and what was spent in those categories:
+  /// Home's budget line. Null when no budget is set for the month.
+  int? _budgetLimitMinor;
+  int _budgetSpentMinor = 0;
   List<Map<String, dynamic>> _transactions = [];
   List<Map<String, dynamic>> _monthlyTransactions = [];
   final Set<String> _reversedTransactionIds = <String>{};
@@ -356,6 +365,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       // the dashboard is useful before they arrive. Each one updates what it
       // owns when it is ready.
       _loadReminderBadge(household['id'] as String);
+      unawaited(_loadBudgetLine(household['id'] as String));
       _loadMarketValues(householdId as String);
     } catch (error) {
       if (!mounted) return;
@@ -542,18 +552,60 @@ class _DashboardScreenState extends State<DashboardScreen> {
     try {
       final data = await timed('reminders (several queries)',
           () => ReminderService().load(householdId, _accounts));
-      final count = urgentCount(buildReminders(
+      final soon = buildReminders(
         today: forecastDate(DateTime.now()),
-        windowDays: 7,
+        windowDays: 14,
         statements: data.statements,
         loans: data.loans,
         recurring: data.recurring,
         accountNames: data.accountNames,
-      ));
+      );
+      final count = urgentCount(
+          [for (final r in soon) if (r.daysUntil <= 7) r]);
       if (!mounted || _selectedHouseholdId != householdId) return;
-      setState(() => _urgentReminders = count);
+      setState(() {
+        _urgentReminders = count;
+        _upcoming = soon;
+      });
     } catch (_) {
       // The bell is a convenience; never let it break the dashboard.
+    }
+  }
+
+  /// This month's budgets, for Home's budget line.
+  Future<void> _loadBudgetLine(String householdId) async {
+    try {
+      final rows = await _client
+          .from('budgets')
+          .select('category_name, limit_minor')
+          .eq('household_id', householdId)
+          .eq('month_start', _monthStart());
+      if (!mounted || _selectedHouseholdId != householdId) return;
+      final categories = <String>{};
+      var limit = 0;
+      for (final row in rows) {
+        limit += (row['limit_minor'] as num?)?.toInt() ?? 0;
+        final name = row['category_name']?.toString().trim().toLowerCase();
+        if (name != null && name.isNotEmpty) categories.add(name);
+      }
+      var spent = 0;
+      for (final row in _monthlyTransactions) {
+        if (row['transaction_type'] != 'expense' ||
+            row['reversal_of_id'] != null ||
+            _reversedTransactionIds.contains(row['id']?.toString())) {
+          continue;
+        }
+        final name = row['category_name']?.toString().trim().toLowerCase();
+        if (name != null && categories.contains(name)) {
+          spent += (row['amount_minor'] as num?)?.toInt() ?? 0;
+        }
+      }
+      setState(() {
+        _budgetLimitMinor = rows.isEmpty || limit <= 0 ? null : limit;
+        _budgetSpentMinor = spent;
+      });
+    } catch (_) {
+      // The budget line is a nicety; Home works without it.
     }
   }
 
@@ -814,7 +866,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
   /// [chooser] false skips the question (Save & add another, or a screen
   /// that already knows), opening the form on [type] and [accountId].
   Future<void> _addTransaction(
-      {bool chooser = true, String? type, String? accountId}) async {
+      {bool chooser = true,
+      String? type,
+      String? accountId,
+      bool scan = false}) async {
     if (_role == 'viewer') {
       _show('Viewers cannot add transactions.');
       return;
@@ -876,6 +931,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
         default:
           initialType = choice.kind;
       }
+    } else if (scan) {
+      final source = await showBillSourceChooser(context,
+          canReadPhotos: picker.canReadPhotos);
+      if (source == null || !mounted) return;
+      prefill = await _readBill(picker, source, householdId, categories);
+      if (prefill == null || !mounted) return;
+      initialType = 'expense';
     }
     while (result == null) {
       final answer = await showDialog<Object>(
@@ -1753,10 +1815,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
             padding: const EdgeInsets.fromLTRB(20, 18, 20, 100),
             children: [
               _summarySection(currency),
+              if (_role != 'viewer') ...[
+                const SizedBox(height: 14),
+                _quickActions(),
+              ],
+              ..._attentionAndComingUp(currency),
               const SizedBox(height: 14),
               _netWorthCard(currency),
               const SizedBox(height: 14),
               _spendingCard(currency),
+              ..._recentEntries(currency),
               const SizedBox(height: 22),
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -2459,6 +2527,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
             style: TextStyle(
                 color: Colors.white.withValues(alpha: 0.85), fontSize: 12),
           ),
+          if (_budgetLimitMinor != null) ...[
+            const SizedBox(height: 14),
+            _budgetLine(currency),
+          ],
         ],
       ),
     );
@@ -2556,88 +2628,452 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final total = assets + liabilities;
     final assetShare = total == 0 ? 1.0 : assets / total;
     return SoftCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const CardTitle('Net worth'),
-          const SizedBox(height: 8),
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            alignment: Alignment.centerLeft,
-            child: Text(
-              _money(netWorth, currency),
-              style: TextStyle(
-                fontSize: 32,
-                fontWeight: FontWeight.w700,
-                color: netWorth < 0 ? AppColors.negative : AppColors.skyText,
+      padding: EdgeInsets.zero,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(24),
+        onTap: () => _selectSection(FinanceSection.netWorth),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const CardTitle('Net worth'),
+              const SizedBox(height: 4),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  _money(netWorth, currency),
+                  style: TextStyle(
+                    fontSize: 28,
+                    fontWeight: FontWeight.w800,
+                    color:
+                        netWorth < 0 ? AppColors.negative : AppColors.skyText,
+                  ),
+                ),
               ),
-            ),
-          ),
-          const SizedBox(height: 14),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(99),
-            child: SizedBox(
-              height: 10,
-              child: Row(
+              const SizedBox(height: 10),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(99),
+                child: SizedBox(
+                  height: 6,
+                  child: Row(
+                    children: [
+                      Expanded(
+                        flex: (assetShare * 1000).round().clamp(1, 1000),
+                        child: const ColoredBox(color: AppColors.violetSoft),
+                      ),
+                      if (liabilities > 0)
+                        Expanded(
+                          flex:
+                              ((1 - assetShare) * 1000).round().clamp(1, 1000),
+                          child: const ColoredBox(color: AppColors.pink),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Row(
                 children: [
                   Expanded(
-                    flex: (assetShare * 1000).round().clamp(1, 1000),
-                    child: const DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          colors: [AppColors.sky, AppColors.violetSoft],
-                        ),
-                      ),
-                    ),
+                    child: Text.rich(TextSpan(children: [
+                      const TextSpan(
+                          text: 'Own ',
+                          style: TextStyle(color: AppColors.inkSoft)),
+                      TextSpan(
+                          text: _money(assets, currency),
+                          style: const TextStyle(fontWeight: FontWeight.w700)),
+                    ]), style: const TextStyle(fontSize: 13)),
                   ),
-                  if (liabilities > 0)
-                    Expanded(
-                      flex: ((1 - assetShare) * 1000).round().clamp(1, 1000),
-                      child: const ColoredBox(color: AppColors.pink),
-                    ),
+                  Text.rich(TextSpan(children: [
+                    const TextSpan(
+                        text: 'Owe ',
+                        style: TextStyle(color: AppColors.inkSoft)),
+                    TextSpan(
+                        text: _money(liabilities, currency),
+                        style: const TextStyle(
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.negative)),
+                  ]), style: const TextStyle(fontSize: 13)),
+                  const SizedBox(width: 6),
+                  const Icon(Icons.chevron_right,
+                      size: 18, color: AppColors.violet),
                 ],
               ),
-            ),
-          ),
-          const SizedBox(height: 12),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              _legend('Assets', _money(assets, currency), AppColors.violetSoft),
-              _legend('Liabilities', _money(liabilities, currency),
-                  AppColors.pink),
             ],
           ),
-        ],
+        ),
       ),
     );
   }
 
-  Widget _legend(String label, String value, Color color) => Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            width: 6,
-            height: 28,
-            decoration: BoxDecoration(
-              color: color,
-              borderRadius: BorderRadius.circular(3),
+  /// The budget line in the top card: what is left, the days left, and a
+  /// bar with a mark for where an even pace would be today.
+  Widget _budgetLine(String currency) {
+    final limit = _budgetLimitMinor ?? 0;
+    final spent = _budgetSpentMinor;
+    final left = limit - spent;
+    final now = DateTime.now();
+    final days = DateTime(now.year, now.month + 1, 0).day;
+    final daysLeft = days - now.day + 1;
+    final share = limit <= 0 ? 0.0 : (spent / limit).clamp(0.0, 1.0);
+    final pace = now.day / days;
+    final ahead = limit > 0 && spent / limit > pace + 0.05;
+    final perDay = daysLeft <= 0 ? 0 : (left > 0 ? left ~/ daysLeft : 0);
+    return InkWell(
+      onTap: () => _selectSection(FinanceSection.budget),
+      borderRadius: BorderRadius.circular(16),
+      child: Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: Colors.white.withValues(alpha: 0.18),
+          borderRadius: BorderRadius.circular(16),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text('${DateFormat('MMMM').format(now)} budget',
+                      style:
+                          const TextStyle(color: Colors.white, fontSize: 13)),
+                ),
+                Text(
+                  left >= 0
+                      ? '${_money(left, currency)} left · $daysLeft days'
+                      : '${_money(-left, currency)} over',
+                  style: const TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.w700,
+                      fontSize: 13),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            LayoutBuilder(builder: (context, c) {
+              return Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  Container(
+                    height: 8,
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.3),
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                  ),
+                  Container(
+                    height: 8,
+                    width: c.maxWidth * share,
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                  ),
+                  Positioned(
+                    left: (c.maxWidth * pace - 1).clamp(0.0, c.maxWidth - 2),
+                    top: -3,
+                    child: Container(
+                      width: 2,
+                      height: 14,
+                      color: AppColors.ink.withValues(alpha: 0.6),
+                    ),
+                  ),
+                ],
+              );
+            }),
+            const SizedBox(height: 6),
+            Text(
+              left < 0
+                  ? 'Over budget this month'
+                  : '${ahead ? 'Ahead of pace' : 'On track'} · about '
+                      '${_money(perDay, currency)} a day',
+              style: TextStyle(
+                  color: Colors.white.withValues(alpha: 0.95), fontSize: 12.5),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Expense, Scan bill, Income, Transfer: one tap to the form.
+  Widget _quickActions() {
+    Widget button(IconData icon, String label, VoidCallback onTap) => Expanded(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            child: SoftCard(
+              padding: EdgeInsets.zero,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(20),
+                onTap: onTap,
+                child: SizedBox(
+                  height: 76,
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Container(
+                        width: 34,
+                        height: 34,
+                        decoration: BoxDecoration(
+                          color: AppColors.violet.withValues(alpha: 0.10),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Icon(icon, size: 19, color: AppColors.violet),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(label,
+                          style: const TextStyle(
+                              fontSize: 12.5, fontWeight: FontWeight.w600)),
+                    ],
+                  ),
+                ),
+              ),
             ),
           ),
-          const SizedBox(width: 8),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(label,
-                  style: const TextStyle(
-                      fontSize: 12, color: AppColors.inkSoft)),
-              Text(value,
-                  style: const TextStyle(
-                      fontSize: 14, fontWeight: FontWeight.w600)),
+        );
+    return Row(
+      children: [
+        button(Icons.remove_circle_outline, 'Expense',
+            () => _addTransaction(chooser: false, type: 'expense')),
+        button(Icons.document_scanner_outlined, 'Scan bill',
+            () => _addTransaction(chooser: false, scan: true)),
+        button(Icons.add_circle_outline, 'Income',
+            () => _addTransaction(chooser: false, type: 'income')),
+        button(Icons.swap_horiz_rounded, 'Transfer',
+            () => _addTransaction(chooser: false, type: 'transfer')),
+      ],
+    );
+  }
+
+  Widget _listCard(List<Widget> rows) => SoftCard(
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+        child: Column(
+          children: [
+            for (var i = 0; i < rows.length; i++) ...[
+              if (i > 0) const Divider(height: 1, color: AppColors.outline),
+              rows[i],
             ],
-          ),
-        ],
+          ],
+        ),
       );
+
+  Widget _homeRow({
+    required IconData icon,
+    required Color color,
+    required String title,
+    required String subtitle,
+    required String trailing,
+    Color? trailingColor,
+    VoidCallback? onTap,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        child: Row(
+          children: [
+            Container(
+              width: 38,
+              height: 38,
+              decoration: BoxDecoration(
+                color: color.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(13),
+              ),
+              child: Icon(icon, size: 19, color: color),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          fontWeight: FontWeight.w600, fontSize: 14.5)),
+                  Text(subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          color: AppColors.inkSoft, fontSize: 12.5)),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            Text(trailing,
+                style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 14,
+                    color: trailingColor ?? AppColors.ink)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _homeHeading(String title, {String? link, VoidCallback? onLink}) =>
+      Padding(
+        padding: const EdgeInsets.fromLTRB(4, 18, 4, 8),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(title,
+                  style: const TextStyle(
+                      fontSize: 17, fontWeight: FontWeight.w800)),
+            ),
+            if (link != null)
+              TextButton(onPressed: onLink, child: Text(link)),
+          ],
+        ),
+      );
+
+  String _whenLabel(int days) => switch (days) {
+        < -1 => '${-days} days late',
+        -1 => 'Yesterday, late',
+        0 => 'Today',
+        1 => 'Tomorrow',
+        _ => 'In $days days',
+      };
+
+  /// Card bills due within four days and anything late, plus entries left in
+  /// Miscellaneous this month; then what else is due in the next two weeks.
+  List<Widget> _attentionAndComingUp(String currency) {
+    final attention = <Widget>[];
+    final coming = <Widget>[];
+    for (final r in _upcoming) {
+      final (icon, color) = switch (r.kind) {
+        ReminderKind.cardBill => (Icons.credit_card, const Color(0xFFB45309)),
+        ReminderKind.loanEmi => (Icons.request_quote_outlined, AppColors.pinkText),
+        ReminderKind.recurring => (Icons.event_repeat_outlined, AppColors.violet),
+      };
+      final urgent = r.isOverdue ||
+          (r.kind == ReminderKind.cardBill && r.daysUntil <= 4);
+      final row = _homeRow(
+        icon: icon,
+        color: color,
+        title: r.title,
+        subtitle: [
+          _whenLabel(r.daysUntil),
+          if ((r.detail ?? '').isNotEmpty) r.detail!,
+        ].join(' · '),
+        trailing: _money(r.amountMinor, r.currencyCode),
+        trailingColor: r.isOverdue ? AppColors.negative : null,
+        onTap: () => _selectSection(FinanceSection.reminders),
+      );
+      if (urgent) {
+        attention.add(row);
+      } else if (coming.length < 3) {
+        coming.add(row);
+      }
+    }
+    var unsorted = 0;
+    var unsortedMinor = 0;
+    for (final row in _monthlyTransactions) {
+      if (row['transaction_type'] != 'expense' ||
+          row['reversal_of_id'] != null ||
+          _reversedTransactionIds.contains(row['id']?.toString())) {
+        continue;
+      }
+      final name =
+          (row['category_name'] ?? '').toString().trim().toLowerCase();
+      if (name.isEmpty ||
+          name == 'miscellaneous' ||
+          name == 'uncategorised' ||
+          name == 'uncategorized') {
+        unsorted++;
+        unsortedMinor += (row['amount_minor'] as num?)?.toInt() ?? 0;
+      }
+    }
+    if (unsorted >= 5) {
+      attention.add(_homeRow(
+        icon: Icons.sell_outlined,
+        color: const Color(0xFFBE185D),
+        title: '$unsorted entries in Miscellaneous',
+        subtitle: '${_money(unsortedMinor, currency)} this month · give them '
+            'a category',
+        trailing: 'Sort',
+        trailingColor: AppColors.violet,
+        onTap: _openTransactions,
+      ));
+    }
+    return [
+      if (attention.isNotEmpty) ...[
+        _homeHeading('Needs attention'),
+        _listCard(attention.take(4).toList()),
+      ],
+      if (coming.isNotEmpty) ...[
+        _homeHeading('Coming up',
+            link: 'See all',
+            onLink: () => _selectSection(FinanceSection.reminders)),
+        _listCard(coming),
+      ],
+    ];
+  }
+
+  /// The three newest entries.
+  List<Widget> _recentEntries(String currency) {
+    final rows = [
+      for (final row in _transactions)
+        if (row['reversal_of_id'] == null) row,
+    ].take(3).toList();
+    if (rows.isEmpty) return const [];
+    String accountName(String? id) =>
+        _accounts
+            .where((a) => a['id']?.toString() == id)
+            .firstOrNull?['name']
+            ?.toString() ??
+        '';
+    return [
+      _homeHeading('Recent', link: 'All entries', onLink: _openTransactions),
+      _listCard([
+        for (final row in rows)
+          () {
+            final type = row['transaction_type']?.toString() ?? '';
+            final reversed =
+                _reversedTransactionIds.contains(row['id']?.toString());
+            final description = (row['description'] ?? '').toString().trim();
+            final category = (row['category_name'] ?? '').toString();
+            final date =
+                DateTime.tryParse(row['transaction_date']?.toString() ?? '');
+            final amount = (row['amount_minor'] as num?)?.toInt() ?? 0;
+            final code = row['currency_code']?.toString() ?? currency;
+            final when = date == null
+                ? ''
+                : DateFormat('d MMM').format(date);
+            final where = type == 'transfer'
+                ? '${accountName(row['account_id']?.toString())} → '
+                    '${accountName(row['transfer_account_id']?.toString())}'
+                : '${category.isEmpty ? '' : '$category · '}'
+                    '${accountName(row['account_id']?.toString())}';
+            return _homeRow(
+              icon: type == 'income'
+                  ? Icons.south_west
+                  : type == 'transfer'
+                      ? Icons.swap_horiz_rounded
+                      : Icons.north_east,
+              color: type == 'income' ? AppColors.positive : AppColors.violet,
+              title: description.isNotEmpty
+                  ? description
+                  : category.isNotEmpty
+                      ? category
+                      : 'Transfer',
+              subtitle: [where, when].where((t) => t.isNotEmpty).join(' · '),
+              trailing: reversed
+                  ? 'Reversed'
+                  : '${type == 'income' ? '+' : ''}${_money(amount, code)}',
+              trailingColor: reversed
+                  ? AppColors.inkSoft
+                  : type == 'income'
+                      ? AppColors.positive
+                      : null,
+              onTap: _openTransactions,
+            );
+          }(),
+      ]),
+    ];
+  }
 
   /// Short amount for a chart axis, e.g. ₹2.4K or ₹1.2 L.
   String _shortMoney(int minor, String currency) {
