@@ -766,12 +766,10 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
           child: ListView(
             padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
             children: [
-              ScreenTitle(
+              const ScreenTitle(
                 title: 'Investments',
-                subtitle: 'Stocks, mutual funds, FDs, gold, PPF and more. Add the money '
-                'you put in and update the value now and then. Money you move '
-                'into or out of an investment, including monthly SIPs from '
-                'Recurring, is picked up automatically.',
+                subtitle: 'What you have put in, what it is worth, and your '
+                    'SIPs.',
               ),
               const SizedBox(height: 14),
               if (_canEdit &&
@@ -858,75 +856,80 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
   }
 
   Widget _summary(PortfolioStats portfolio, String currency) {
-    Widget tile(String label, String value,
-        {String? note, Color? color, bool highlight = false}) {
-      final content = Column(
+    final fraction = portfolio.returnFraction;
+    final rate = portfolio.xirr;
+    final sipMonthly = _sips
+        .where((r) => r.isActive)
+        .fold<int>(0, (t, r) => t + r.amountMinor);
+    final activeSips = _sips.where((r) => r.isActive).length;
+    Widget figure(String label, String value, {Color? color, String? note}) =>
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(label,
+                  style: const TextStyle(
+                      color: AppColors.inkSoft, fontSize: 12)),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(value,
+                    style: TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 15.5,
+                        color: color ?? AppColors.ink)),
+              ),
+              if (note != null)
+                Text(note,
+                    style: const TextStyle(
+                        color: AppColors.inkSoft, fontSize: 11.5)),
+            ],
+          ),
+        );
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        gradient: AppGradients.heroSoft,
+        borderRadius: BorderRadius.circular(22),
+      ),
+      child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(label,
-              style: const TextStyle(color: AppColors.inkSoft, fontSize: 13)),
-          const SizedBox(height: 6),
+          const Text('Worth now',
+              style: TextStyle(color: AppColors.inkSoft, fontSize: 13)),
           FittedBox(
             fit: BoxFit.scaleDown,
             alignment: Alignment.centerLeft,
-            child: Text(
-              value,
-              style: TextStyle(
-                  fontSize: 22,
-                  fontWeight: FontWeight.w700,
-                  color: color ?? AppColors.ink),
-            ),
+            child: Text(_money(portfolio.currentMinor, currency),
+                style: const TextStyle(
+                    fontSize: 30, fontWeight: FontWeight.w800)),
           ),
-          if (note != null) ...[
-            const SizedBox(height: 2),
-            Text(note,
+          if (portfolio.unvaluedCount > 0)
+            Text('${portfolio.unvaluedCount} without a value yet',
                 style:
                     const TextStyle(color: AppColors.inkSoft, fontSize: 12)),
-          ],
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              figure('Put in', _money(portfolio.netInvestedMinor, currency)),
+              figure(
+                'Gain',
+                _signedMoney(portfolio.gainMinor, currency),
+                color: _gainColor(portfolio.gainMinor),
+                note: [
+                  if (fraction != null) percentLabel(fraction),
+                  if (rate != null) '${percentLabel(rate)} a year',
+                ].join(' · '),
+              ),
+              figure('SIPs a month', _money(sipMonthly, currency),
+                  note: activeSips == 0
+                      ? 'None yet'
+                      : '$activeSips running'),
+            ],
+          ),
         ],
-      );
-      if (!highlight) return SoftCard(child: content);
-      return Container(
-        padding: const EdgeInsets.all(20),
-        decoration: BoxDecoration(
-          gradient: AppGradients.heroSoft,
-          borderRadius: BorderRadius.circular(24),
-          boxShadow: appCardShadow,
-        ),
-        child: content,
-      );
-    }
-
-    final fraction = portfolio.returnFraction;
-    final rate = portfolio.xirr;
-    final tiles = <Widget>[
-      tile('Worth now', _money(portfolio.currentMinor, currency),
-          highlight: true,
-          note: portfolio.unvaluedCount > 0
-              ? '${portfolio.unvaluedCount} without a value yet'
-              : null),
-      tile('Put in, net', _money(portfolio.netInvestedMinor, currency)),
-      tile(
-        'Gain or loss',
-        _signedMoney(portfolio.gainMinor, currency),
-        color: _gainColor(portfolio.gainMinor),
-        note: fraction == null ? null : percentLabel(fraction),
       ),
-      tile('Yearly return', rate == null ? '-' : percentLabel(rate),
-          color: rate == null ? null : _gainColor((rate * 1000).round()),
-          note: 'XIRR'),
-    ];
-
-    return LayoutBuilder(builder: (context, constraints) {
-      const gap = 14.0;
-      final columns = constraints.maxWidth >= 860 ? 4 : 2;
-      final width = (constraints.maxWidth - gap * (columns - 1)) / columns;
-      return Wrap(
-        spacing: gap,
-        runSpacing: gap,
-        children: [for (final t in tiles) SizedBox(width: width, child: t)],
-      );
-    });
+    );
   }
 
   Widget _allocation(List<_Holding> active, String currency) {
@@ -1116,7 +1119,9 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
                       if (h.rateBps == null)
                         pill('Update value', () => _updateValue(h)),
                       pill('Invest', () => _moveMoney(h, moneyIn: true)),
-                      pill('Withdraw', () => _moveMoney(h, moneyIn: false)),
+                      pill(
+                          _sipsOf(h.id).isEmpty ? '+ Add SIP' : '+ Another SIP',
+                          () => _addSip(h)),
                     ],
                   ),
                 ],
@@ -2072,18 +2077,47 @@ class _DetailsDialog extends StatelessWidget {
     final s = h.stats;
     final gain = s.gainMinor;
 
-    Widget pill(String label, _DetailAction act) => OutlinedButton(
-          onPressed: () => Navigator.of(context).pop(_DetailsOutcome(act)),
-          style: OutlinedButton.styleFrom(
-            side: const BorderSide(color: AppColors.outline),
-            shape: const StadiumBorder(),
-          ),
-          child: Text(label),
-        );
-
+    void act(_DetailAction a) => Navigator.of(context).pop(_DetailsOutcome(a));
     return AlertDialog(
-      title: Text(h.name,
-          style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w600)),
+      titlePadding: const EdgeInsets.fromLTRB(8, 12, 8, 0),
+      title: Row(
+        children: [
+          IconButton(
+            tooltip: 'Close',
+            onPressed: () => Navigator.of(context).pop(),
+            icon: const Icon(Icons.close),
+          ),
+          Expanded(
+            child: Text(h.name,
+                maxLines: 2,
+                style: const TextStyle(
+                    fontSize: 20, fontWeight: FontWeight.w700)),
+          ),
+          if (canEdit)
+            PopupMenuButton<_DetailAction>(
+              tooltip: 'More',
+              onSelected: act,
+              itemBuilder: (_) => [
+                const PopupMenuItem(
+                    value: _DetailAction.edit, child: Text('Edit')),
+                if (!h.isClosed) ...[
+                  const PopupMenuItem(
+                      value: _DetailAction.invest,
+                      child: Text('Put money in')),
+                  const PopupMenuItem(
+                      value: _DetailAction.withdraw,
+                      child: Text('Take money out')),
+                ],
+                PopupMenuItem(
+                  value: h.isClosed
+                      ? _DetailAction.reopen
+                      : _DetailAction.close,
+                  child: Text(h.isClosed ? 'Reopen' : 'Mark closed'),
+                ),
+              ],
+            ),
+        ],
+      ),
       content: SizedBox(
         width: 520,
         child: SingleChildScrollView(
@@ -2248,23 +2282,16 @@ class _DetailsDialog extends StatelessWidget {
       ),
       actionsPadding: const EdgeInsets.fromLTRB(24, 0, 24, 20),
       actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Close'),
-        ),
-        if (canEdit) ...[
-          if (h.isClosed)
-            pill('Reopen', _DetailAction.reopen)
-          else
-            pill('Mark closed', _DetailAction.close),
-          pill('Edit', _DetailAction.edit),
-          if (!h.isClosed && h.rateBps == null)
-            FilledButton(
-              onPressed: () => Navigator.of(context)
-                  .pop(const _DetailsOutcome(_DetailAction.update)),
+        if (canEdit && !h.isClosed && h.rateBps == null)
+          SizedBox(
+            width: double.infinity,
+            child: FilledButton(
+              style:
+                  FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+              onPressed: () => act(_DetailAction.update),
               child: const Text('Update value'),
             ),
-        ],
+          ),
       ],
     );
   }
