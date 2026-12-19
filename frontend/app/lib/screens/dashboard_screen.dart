@@ -3606,7 +3606,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     if (mounted) await _refresh();
   }
 
-  Future<void> _openImportPage({String? accountId}) {
+  Future<void> _openImportPage() {
     final household = _household!;
     return _pushPage(
       'Import statement',
