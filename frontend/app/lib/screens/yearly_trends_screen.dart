@@ -220,7 +220,6 @@ class _YearlyTrendsScreenState extends State<YearlyTrendsScreen> {
 
   int get _previousIncomeTotal => _previousTotalFor('income');
   int get _previousExpenseTotal => _previousTotalFor('expense');
-  int get _previousNetTotal => _previousIncomeTotal - _previousExpenseTotal;
 
   int get _monthsElapsed {
     final now = DateTime.now();

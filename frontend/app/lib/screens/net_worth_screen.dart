@@ -322,7 +322,7 @@ class _NetWorthScreenState extends State<NetWorthScreen> {
               if (period != null && fraction != null)
                 _chip(
                   '${_money(period, currency, sign: true)} over this period'
-                  '${fraction == null ? '' : ' (${fraction >= 0 ? '+' : ''}${(fraction * 100).toStringAsFixed(1)}%)'}',
+                  ' (${fraction >= 0 ? '+' : ''}${(fraction * 100).toStringAsFixed(1)}%)',
                   _color(period),
                 ),
             ],
