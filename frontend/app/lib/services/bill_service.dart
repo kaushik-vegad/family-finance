@@ -6,6 +6,7 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../models/bill_parser.dart';
+import '../models/bill_review.dart';
 import '../models/credit_card_statement.dart' show toDbDate;
 
 /// One line of a saved bill, with the category the person has put it under.
@@ -297,6 +298,139 @@ class BillService {
         },
     ]);
     return rows.length;
+  }
+
+  /// What was chosen for each item on earlier bills, so the same item is
+  /// filled in the same way next time. Empty when nothing is stored yet or
+  /// it cannot be read.
+  Future<Map<String, String>> loadItemMemory(String householdId) async {
+    try {
+      final rows = await _client
+          .from('transaction_bill_items')
+          .select('description, category_name')
+          .eq('household_id', householdId)
+          .not('category_name', 'is', null)
+          .order('created_at', ascending: false)
+          .limit(800);
+      return buildItemMemory(
+          [for (final row in rows) Map<String, dynamic>.from(row)]);
+    } catch (_) {
+      return const {};
+    }
+  }
+
+  /// Saves a bill the person reviewed: one transaction for each planned
+  /// entry, all pointing at the bill, and every line kept with the bill. A
+  /// ticked line keeps its category (that is what is remembered next time)
+  /// and points at its entry; an unticked line is kept for the record only.
+  ///
+  /// When [totalMinor] differs from what the entries add up to (the person
+  /// changed the amount on the form), the difference is shared across them.
+  /// Returns how many transactions were written.
+  Future<int> saveReviewed({
+    required String householdId,
+    required String accountId,
+    required String currency,
+    required DateTime date,
+    required int totalMinor,
+    required String? description,
+    required ParsedBill bill,
+    required String source,
+    required List<ReviewLine> lines,
+    required List<PlannedEntry> entries,
+  }) async {
+    final user = _client.auth.currentUser;
+    if (user == null || entries.isEmpty) return 0;
+
+    final planned = entries.fold<int>(0, (s, e) => s + e.amountMinor);
+    final amounts = shareAcross(
+        [for (final e in entries) e.amountMinor], totalMinor - planned);
+
+    final inserted = await _client
+        .from('transaction_bills')
+        .insert({
+          'household_id': householdId,
+          'account_id': accountId,
+          'seller_name': bill.sellerName ?? bill.merchant,
+          'invoice_number': bill.invoiceNumber,
+          'invoice_date': bill.date == null ? null : toDbDate(bill.date!),
+          'gstin': bill.gstin,
+          'tax_minor': bill.taxMinor,
+          'total_minor': bill.totalMinor ?? totalMinor,
+          'source': source,
+          'raw_text': bill.text.length > 20000
+              ? bill.text.substring(0, 20000)
+              : bill.text,
+          'created_by': user.id,
+        })
+        .select('id')
+        .single();
+    final billId = inserted['id'].toString();
+
+    final day = toDbDate(date);
+    final single = entries.length == 1;
+    final saved = await _client
+        .from('transactions')
+        .insert([
+          for (var i = 0; i < entries.length; i++)
+            {
+              'household_id': householdId,
+              'transaction_type': 'expense',
+              'account_id': accountId,
+              'amount_minor': amounts[i],
+              'currency_code': currency,
+              'category_name': entries[i].category,
+              // A single entry keeps what was typed on the form.
+              'description': single && (description?.trim().isNotEmpty ?? false)
+                  ? description!.trim()
+                  : entries[i].description,
+              'transaction_date': day,
+              'created_by': user.id,
+              'bill_id': billId,
+            },
+        ])
+        .select('id');
+
+    final entryOfLine = <int, String>{};
+    for (var i = 0; i < entries.length && i < saved.length; i++) {
+      for (final line in entries[i].lines) {
+        entryOfLine[line] = saved[i]['id'].toString();
+      }
+    }
+    if (single && saved.isNotEmpty) {
+      // Older screens find a one-entry bill through its transaction.
+      try {
+        await _client
+            .from('transaction_bills')
+            .update({'transaction_id': saved.first['id']}).eq('id', billId);
+      } catch (_) {}
+    }
+
+    try {
+      await _client.from('transaction_bill_items').insert([
+        for (var i = 0; i < lines.length && i < bill.items.length; i++)
+          {
+            'bill_id': billId,
+            'household_id': householdId,
+            'account_id': accountId,
+            'line_no': i + 1,
+            'description': lines[i].description,
+            'hsn': bill.items[i].hsn,
+            'quantity': bill.items[i].quantity,
+            'unit_price_minor': bill.items[i].unitPriceMinor,
+            'tax_minor': bill.items[i].taxMinor,
+            'amount_minor': lines[i].amountMinor,
+            'category_name': lines[i].selected &&
+                    lines[i].category.trim().isNotEmpty
+                ? lines[i].category.trim()
+                : null,
+            if (entryOfLine[i] != null) 'transaction_id': entryOfLine[i],
+          },
+      ]);
+    } catch (_) {
+      // The entries are saved; the lines are a nicety.
+    }
+    return saved.length;
   }
 
   /// Puts one line under its own category, or back under the transaction's

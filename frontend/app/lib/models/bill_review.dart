@@ -1,0 +1,220 @@
+// Reviewing a scanned bill before it is saved: which lines to keep, the
+// category of each, and how to record them (one entry, one per category or
+// one per line).
+//
+// Categories are suggested in order: what the person chose for the same item
+// on an earlier bill, then their import rules and the built-in hints, then the
+// bill reader's own guess for the line, then the bill as a whole.
+//
+// Pure Dart so it can be unit tested.
+
+import 'statement_import.dart';
+
+/// How the kept lines are recorded.
+enum BillSaveMode {
+  /// One entry for everything kept, under its biggest category.
+  one,
+
+  /// One entry for each category: the usual choice.
+  byCategory,
+
+  /// One entry for each line.
+  eachLine,
+}
+
+/// Where a line's suggested category came from.
+enum LineCategorySource { remembered, rule, billReader, bill, none, chosen, ai }
+
+const _unitWords = {
+  'kg', 'kgs', 'gm', 'gms', 'g', 'gram', 'grams', 'ml', 'ltr', 'lt', 'l',
+  'litre', 'liter', 'pc', 'pcs', 'pkt', 'pack', 'nos', 'no', 'x', 'ea',
+  'mrp', 'rs', 'inr', 'qty',
+};
+
+/// The words that name an item, for matching it with earlier bills: lower
+/// case, letters only, without sizes, units and counts, first four words.
+/// "AMUL TAAZA MILK 500ML x4" and "Amul Taaza Milk 1 L" both give
+/// "amul taaza milk".
+String billItemKey(String description) {
+  final words = description
+      .toLowerCase()
+      .replaceAll(RegExp(r'[^a-z\s]'), ' ')
+      .split(RegExp(r'\s+'))
+      .where((w) => w.length >= 2 && !_unitWords.contains(w))
+      .take(4)
+      .toList();
+  return words.join(' ');
+}
+
+/// What was chosen for each item on earlier bills: newest first in [rows]
+/// (each with 'description' and 'category_name'), so the latest choice wins.
+Map<String, String> buildItemMemory(Iterable<Map<String, dynamic>> rows) {
+  final memory = <String, String>{};
+  for (final row in rows) {
+    final category = row['category_name']?.toString().trim() ?? '';
+    final key = billItemKey(row['description']?.toString() ?? '');
+    if (category.isEmpty || key.isEmpty) continue;
+    memory.putIfAbsent(key, () => category);
+    // The first two words alone also remember it, for a differently
+    // printed name of the same thing ("amul taaza" for "amul taaza toned").
+    final short = key.split(' ').take(2).join(' ');
+    if (short.contains(' ')) memory.putIfAbsent('~$short', () => category);
+  }
+  return memory;
+}
+
+/// The category to suggest for one line, and where it came from.
+(String, LineCategorySource) suggestLineCategory({
+  required String description,
+  required Map<String, String> memory,
+  required List<CategoryRule> rules,
+  required Set<String>? knownCategories,
+  String? billReaderGuess,
+  String billCategory = '',
+}) {
+  bool known(String name) =>
+      knownCategories == null ||
+      knownCategories.contains(name.trim().toLowerCase());
+
+  final key = billItemKey(description);
+  if (key.isNotEmpty) {
+    final exact = memory[key];
+    if (exact != null) return (exact, LineCategorySource.remembered);
+    final short = key.split(' ').take(2).join(' ');
+    final near = short.contains(' ') ? memory['~$short'] : null;
+    if (near != null) return (near, LineCategorySource.remembered);
+  }
+
+  final choice = chooseCategory(
+    description: description,
+    moneyOut: true,
+    rules: rules,
+    knownCategories: knownCategories,
+  );
+  if (choice != null) return (choice.category, LineCategorySource.rule);
+
+  final guess = billReaderGuess?.trim() ?? '';
+  if (guess.isNotEmpty && known(guess)) {
+    return (guess, LineCategorySource.billReader);
+  }
+  if (billCategory.trim().isNotEmpty) {
+    return (billCategory.trim(), LineCategorySource.bill);
+  }
+  return ('', LineCategorySource.none);
+}
+
+/// Shares [extra] (delivery and rounding when positive, a discount when
+/// negative) across [amounts] in proportion, so the results add up to
+/// exactly sum(amounts) + extra. The paise left over go to the biggest lines.
+List<int> shareAcross(List<int> amounts, int extra) {
+  final total = amounts.fold<int>(0, (s, a) => s + a);
+  if (amounts.isEmpty || extra == 0 || total <= 0) return [...amounts];
+  final shares = [for (final a in amounts) (a * extra) ~/ total];
+  var left = extra - shares.fold<int>(0, (s, a) => s + a);
+  final order = List<int>.generate(amounts.length, (i) => i)
+    ..sort((a, b) => amounts[b].compareTo(amounts[a]));
+  final step = left > 0 ? 1 : -1;
+  var i = 0;
+  while (left != 0) {
+    shares[order[i % order.length]] += step;
+    left -= step;
+    i++;
+  }
+  return [for (var j = 0; j < amounts.length; j++) amounts[j] + shares[j]];
+}
+
+/// One line as the person left it in the review.
+class ReviewLine {
+  ReviewLine({
+    required this.description,
+    required this.amountMinor,
+    required this.category,
+    required this.source,
+    this.selected = true,
+  });
+
+  final String description;
+  final int amountMinor;
+  String category;
+  LineCategorySource source;
+  bool selected;
+}
+
+/// An entry to write: its category, amount, description, and the lines
+/// (indexes into the review's list) it covers.
+class PlannedEntry {
+  PlannedEntry(this.category, this.amountMinor, this.description, this.lines);
+
+  final String category;
+  int amountMinor;
+  final String description;
+  final List<int> lines;
+}
+
+/// The entries that saving [lines] in [mode] writes. Only ticked lines count.
+/// What the lines do not account for on the bill ([billTotalMinor] minus the
+/// sum of every line) is shared across the ticked lines, so keeping every
+/// line records exactly the bill's total. A line with no category goes under
+/// [fallbackCategory].
+List<PlannedEntry> planBillEntries({
+  required List<ReviewLine> lines,
+  required int? billTotalMinor,
+  required BillSaveMode mode,
+  required String shopName,
+  String fallbackCategory = 'Uncategorised',
+}) {
+  final picked = [
+    for (var i = 0; i < lines.length; i++)
+      if (lines[i].selected && lines[i].amountMinor > 0) i,
+  ];
+  if (picked.isEmpty) return const [];
+
+  final allLines = lines.fold<int>(0, (s, l) => s + l.amountMinor);
+  final extra = billTotalMinor == null ? 0 : billTotalMinor - allLines;
+  // The extra belongs to the bill as a whole; ticked lines carry their share.
+  final pickedTotal =
+      picked.fold<int>(0, (s, i) => s + lines[i].amountMinor);
+  final pickedExtra = allLines <= 0
+      ? 0
+      : ((extra * pickedTotal) / allLines).round();
+  final amounts = shareAcross(
+      [for (final i in picked) lines[i].amountMinor], pickedExtra);
+
+  String categoryOf(int i) => lines[i].category.trim().isEmpty
+      ? fallbackCategory
+      : lines[i].category.trim();
+  final label = shopName.trim().isEmpty ? 'Bill' : shopName.trim();
+
+  switch (mode) {
+    case BillSaveMode.eachLine:
+      return [
+        for (var k = 0; k < picked.length; k++)
+          PlannedEntry(categoryOf(picked[k]), amounts[k],
+              '$label · ${lines[picked[k]].description}', [picked[k]]),
+      ];
+    case BillSaveMode.byCategory:
+      final byCategory = <String, PlannedEntry>{};
+      for (var k = 0; k < picked.length; k++) {
+        final category = categoryOf(picked[k]);
+        final entry = byCategory.putIfAbsent(
+            category, () => PlannedEntry(category, 0, '$label · $category', []));
+        entry.amountMinor += amounts[k];
+        entry.lines.add(picked[k]);
+      }
+      return byCategory.values.toList()
+        ..sort((a, b) => b.amountMinor.compareTo(a.amountMinor));
+    case BillSaveMode.one:
+      final totals = <String, int>{};
+      for (var k = 0; k < picked.length; k++) {
+        totals[categoryOf(picked[k])] =
+            (totals[categoryOf(picked[k])] ?? 0) + amounts[k];
+      }
+      final main = totals.entries
+          .reduce((a, b) => b.value > a.value ? b : a)
+          .key;
+      return [
+        PlannedEntry(main, amounts.fold<int>(0, (s, a) => s + a), label,
+            [...picked]),
+      ];
+  }
+}
