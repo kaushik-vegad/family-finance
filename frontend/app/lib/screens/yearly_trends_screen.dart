@@ -342,6 +342,8 @@ class _YearlyTrendsScreenState extends State<YearlyTrendsScreen> {
     );
   }
 
+  int? _selectedMonth;
+
   Widget _monthlyChart() {
     final months = _monthlyTotals;
     var maxValue = 0;
@@ -402,7 +404,11 @@ class _YearlyTrendsScreenState extends State<YearlyTrendsScreen> {
                     final expenseHeight =
                         maxValue == 0 ? 0.0 : item.expenses / maxValue * 145;
                     return Expanded(
-                      child: Tooltip(
+                      child: GestureDetector(
+                       behavior: HitTestBehavior.opaque,
+                       onTap: () =>
+                           setState(() => _selectedMonth = entry.key),
+                       child: Tooltip(
                         message:
                             '${DateFormat('MMMM yyyy').format(item.month)}\n'
                             'Income: ${_money(item.income)}\n'
@@ -448,11 +454,27 @@ class _YearlyTrendsScreenState extends State<YearlyTrendsScreen> {
                           ),
                         ),
                       ),
+                     ),
                     );
                   }).toList(),
                 ),
               );
             }),
+          if (_selectedMonth != null && _selectedMonth! < months.length) ...[
+            const SizedBox(height: 10),
+            Text(
+              '${DateFormat('MMMM yyyy').format(months[_selectedMonth!].month)}: '
+              'in ${_money(months[_selectedMonth!].income)} · '
+              'spent ${_money(months[_selectedMonth!].expenses)} · '
+              'net ${_money(months[_selectedMonth!].income - months[_selectedMonth!].expenses)}',
+              style:
+                  const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+            ),
+          ] else ...[
+            const SizedBox(height: 8),
+            Text('Tap a month for its figures.',
+                style: TextStyle(color: AppColors.inkSoft, fontSize: 12.5)),
+          ],
         ],
       ),
     );

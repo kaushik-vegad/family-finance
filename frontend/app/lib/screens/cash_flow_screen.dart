@@ -49,6 +49,9 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
   Set<String> _reversedIds = <String>{};
   bool _exporting = false;
   final Set<String> _showAllCategories = {};
+
+  /// The bar tapped on the chart, by position; null shows the busiest.
+  int? _selectedBar;
   Map<String, FxConversionResult> _conversionsById = {};
 
   @override
@@ -337,6 +340,7 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
     } else {
       setState(() => _period = value);
     }
+    _selectedBar = null;
     await _loadReport();
   }
 
@@ -713,7 +717,10 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
                   children: [
                     for (var i = 0; i < buckets.length; i++)
                       Expanded(
-                        child: Tooltip(
+                        child: GestureDetector(
+                         behavior: HitTestBehavior.opaque,
+                         onTap: () => setState(() => _selectedBar = i),
+                         child: Tooltip(
                           message: '${_bucketTitle(buckets[i], step)}\n'
                               'Income: ${_money(buckets[i].income)}\n'
                               'Spent: ${_money(buckets[i].expenses)}',
@@ -722,14 +729,18 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
                               Expanded(
                                 child: Container(
                                   alignment: Alignment.bottomCenter,
-                                  decoration: buckets[i].future
-                                      ? BoxDecoration(
-                                          color: AppColors.outline
-                                              .withValues(alpha: 0.35),
-                                          borderRadius:
-                                              BorderRadius.circular(3),
-                                        )
-                                      : null,
+                                  decoration: BoxDecoration(
+                                    color: _selectedBar == i
+                                        ? AppColors.violet
+                                            .withValues(alpha: 0.10)
+                                        : buckets[i].future ||
+                                                (buckets[i].income == 0 &&
+                                                    buckets[i].expenses == 0)
+                                            ? AppColors.outline
+                                                .withValues(alpha: 0.35)
+                                            : null,
+                                    borderRadius: BorderRadius.circular(3),
+                                  ),
                                   child: Row(
                                     mainAxisAlignment:
                                         MainAxisAlignment.center,
@@ -773,6 +784,7 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
                               ),
                             ],
                           ),
+                         ),
                         ),
                       ),
                   ],
@@ -783,14 +795,21 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
                   : SingleChildScrollView(
                       scrollDirection: Axis.horizontal, child: chart);
             }),
-            if (busiest != null) ...[
-              const SizedBox(height: 10),
+            const SizedBox(height: 10),
+            if (_selectedBar != null && _selectedBar! < buckets.length)
+              Text(
+                '${_bucketTitle(buckets[_selectedBar!], step)}: '
+                'in ${_money(buckets[_selectedBar!].income)} · '
+                'spent ${_money(buckets[_selectedBar!].expenses)}',
+                style: const TextStyle(
+                    fontWeight: FontWeight.w600, fontSize: 13),
+              )
+            else if (busiest != null)
               Text(
                 'Most spent: ${_bucketTitle(busiest, step)}, '
-                '${_money(busiest.expenses)}. Tap and hold a bar for its figures.',
+                '${_money(busiest.expenses)}. Tap a bar for its figures.',
                 style: TextStyle(color: AppColors.inkSoft, fontSize: 12.5),
               ),
-            ],
           ],
         ],
       ),
