@@ -79,14 +79,12 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
 
-    // Already chosen: the wallet, Transport and Fuel.
-    expect(find.text('Paytm Wallet · INR'), findsOneWidget);
-    expect(find.text('Transport'), findsOneWidget);
+    // Already chosen: the wallet and Fuel.
+    expect(find.text('Paytm Wallet'), findsOneWidget);
     expect(find.text('Fuel'), findsOneWidget);
 
-    await tester.enterText(
-        find.widgetWithText(TextField, 'Amount (INR)'), '250');
-    await tester.tap(find.text('Save transaction'));
+    await tester.enterText(find.byType(TextField).first, '250');
+    await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
 
     expect(input, isNotNull);
@@ -95,7 +93,7 @@ void main() {
     expect(input!.amountMinor, 25000);
   });
 
-  testWidgets('choosing a main category selects its most used sub-category',
+  testWidgets('categories are offered most used first, and a tap chooses one',
       (tester) async {
     tester.view.physicalSize = const Size(420, 1400);
     tester.view.devicePixelRatio = 1;
@@ -130,19 +128,17 @@ void main() {
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
 
-    // Starts on Transport > Fuel; switch the main category to Food.
-    await tester.tap(find.text('Transport'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Food').last);
+    // Fuel (used most) comes before Milk & Vegetables, then the rest.
+    final fuel = tester.getTopLeft(find.text('Fuel'));
+    final milk = tester.getTopLeft(find.text('Milk & Vegetables'));
+    expect(fuel.dx < milk.dx || fuel.dy < milk.dy, isTrue);
+
+    await tester.tap(find.text('Milk & Vegetables'));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
 
-    // Milk & Vegetables is used more than Groceries, so it is chosen.
-    expect(find.text('Milk & Vegetables'), findsOneWidget);
-
-    await tester.enterText(
-        find.widgetWithText(TextField, 'Amount (INR)'), '40');
-    await tester.tap(find.text('Save transaction'));
+    await tester.enterText(find.byType(TextField).first, '40');
+    await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
     expect(input?.category, 'Milk & Vegetables');
   });
@@ -175,12 +171,11 @@ void main() {
     expect(tester.takeException(), isNull);
 
     // The first account, as before.
-    expect(find.text('ICICI Bank · INR'), findsOneWidget);
+    expect(find.text('ICICI Bank'), findsOneWidget);
 
-    await tester.enterText(
-        find.widgetWithText(TextField, 'Amount (INR)'), '10');
-    await tester.tap(find.text('Save transaction'));
+    await tester.enterText(find.byType(TextField).first, '10');
+    await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
-    expect(find.text('Choose a category and a sub-category.'), findsOneWidget);
+    expect(find.text('Choose a category.'), findsOneWidget);
   });
 }
