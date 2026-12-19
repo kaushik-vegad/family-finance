@@ -1924,6 +1924,7 @@ class _LoanDetailsDialogState extends State<_LoanDetailsDialog> {
             ],
           ),
         ),
+        ),
       ),
       actions: widget.canEdit && !done
           ? [
@@ -1998,7 +1999,6 @@ class _LoanDetailsDialogState extends State<_LoanDetailsDialog> {
         'statement can differ by a little.',
         style: TextStyle(color: AppColors.inkSoft, fontSize: 11),
       ),
-        ),
     ];
   }
 
