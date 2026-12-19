@@ -47,7 +47,6 @@ import '../services/recurring_transaction_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/finance_sidebar.dart';
 import '../widgets/phone_nav_bar.dart';
-import '../widgets/striped_bar_chart.dart';
 import '../models/daily_totals.dart';
 import 'cash_flow_screen.dart';
 import 'budget_screen.dart';
