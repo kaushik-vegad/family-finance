@@ -328,11 +328,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
           children: [
             const ScreenTitle(
               title: 'Settings',
-              subtitle: 'Manage your profile, household and access.',
+              subtitle: 'You, this workspace and the app.',
             ),
             const SizedBox(height: 22),
             _sectionCard(
-              title: 'My Profile',
+              title: 'You',
               description: 'Your name and email.',
               icon: Icons.person_outline,
               children: [
@@ -392,7 +392,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
             const SizedBox(height: 18),
             _sectionCard(
-              title: 'Household Settings',
+              title: 'This workspace',
               description: 'The name of this workspace.',
               icon: Icons.home_work_outlined,
               children: [
@@ -446,7 +446,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
             const SizedBox(height: 18),
             _sectionCard(
-              title: 'Account',
+              title: 'Password and sign out',
               description: 'Sign-in, password and your role.',
               icon: Icons.shield_outlined,
               children: [

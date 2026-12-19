@@ -170,6 +170,8 @@ class _NetWorthScreenState extends State<NetWorthScreen> {
                 _summaryTiles(summary, points.last, currency, byAccount),
                 const SizedBox(height: 14),
                 _chartCard(points, summary, currency),
+                const SizedBox(height: 16),
+                _makeUpCard(byAccount, currency),
                 const SizedBox(height: 14),
                 _tableCard(points, currency),
               ],
@@ -493,6 +495,67 @@ class _NetWorthScreenState extends State<NetWorthScreen> {
     }
     if (v >= 1000) return '$sign$sym${n(v / 1000)}K';
     return '$sign$sym${v.round()}';
+  }
+
+  /// Totals by kind of account: bank, cash and wallets, investments, money
+  /// lent, cards, loans. Tapping one lists its accounts.
+  Widget _makeUpCard(List<(HistoryAccount, int)> byAccount, String currency) {
+    const groups = [
+      ('Bank', {'bank'}),
+      ('Cash & wallets', {'cash', 'wallet'}),
+      ('Investments', {'investment'}),
+      ('Lent to others', {'receivable'}),
+      ('Cards', {'credit_card'}),
+      ('Loans', {'loan'}),
+    ];
+    final known = {for (final g in groups) ...g.$2};
+    final rows = <(String, int, List<(HistoryAccount, int)>)>[];
+    for (final (title, types) in [
+      ...groups,
+      ('Other', <String>{}),
+    ]) {
+      final items = [
+        for (final e in byAccount)
+          if (types.isEmpty ? !known.contains(e.$1.type) : types.contains(e.$1.type))
+            e,
+      ];
+      if (items.isEmpty) continue;
+      rows.add((title, items.fold<int>(0, (t, e) => t + e.$2), items));
+    }
+    if (rows.isEmpty) return const SizedBox.shrink();
+    return SoftCard(
+      padding: const EdgeInsets.fromLTRB(18, 14, 18, 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text('What makes it up',
+              style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+          const SizedBox(height: 4),
+          for (final (title, total, items) in rows)
+            InkWell(
+              onTap: () => _showBreakdown(title, items, currency,
+                  total < 0 ? _badColor : _goodColor),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 10),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text('$title  ·  ${items.length}',
+                          style: const TextStyle(fontSize: 14.5)),
+                    ),
+                    Text(_money(total, currency),
+                        style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            color: total < 0 ? _badColor : AppColors.ink)),
+                    const Icon(Icons.chevron_right,
+                        size: 18, color: AppColors.inkSoft),
+                  ],
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
   }
 
   Widget _chartCard(
