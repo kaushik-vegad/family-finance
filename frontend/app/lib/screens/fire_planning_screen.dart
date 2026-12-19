@@ -61,21 +61,6 @@ class _FirePlanningScreenState extends State<FirePlanningScreen> {
 
   String get _selectedCurrency => _currency ?? widget.initialCurrency;
 
-  List<String> get _availableCurrencies {
-    final values = <String>{
-      ...widget.accounts
-          .map((row) => row['currency_code']?.toString() ?? '')
-          .where((value) => value.isNotEmpty),
-      ..._plans
-          .map((row) => row['currency_code']?.toString() ?? '')
-          .where((value) => value.isNotEmpty),
-      widget.initialCurrency,
-      _selectedCurrency,
-    };
-    final result = values.toList()..sort();
-    return result;
-  }
-
   @override
   void initState() {
     super.initState();
@@ -219,16 +204,6 @@ class _FirePlanningScreenState extends State<FirePlanningScreen> {
       }
     }
     return null;
-  }
-
-  void _selectCurrency(String? value) {
-    if (value == null || value == _selectedCurrency) return;
-    final plan = _planForCurrency(_plans, value, _planScope);
-    setState(() {
-      _currency = value;
-      _currentPlan = plan;
-      _applyPlan(plan);
-    });
   }
 
   void _selectPlanScope(String? value) {
@@ -777,27 +752,6 @@ class _FirePlanningScreenState extends State<FirePlanningScreen> {
                       subtitle: 'Estimate the corpus and time needed for financial independence.',
                     ),
                   ),
-                                  const SizedBox(width: 12),
-                                  SizedBox(
-                                    width: 125,
-                                    child: DropdownButtonFormField<String>(
-                                      initialValue: _selectedCurrency,
-                                      isExpanded: true,
-                                      decoration: const InputDecoration(
-                                        labelText: 'Currency',
-                                        border: OutlineInputBorder(),
-                                        contentPadding: EdgeInsets.symmetric(
-                                            horizontal: 10, vertical: 10),
-                                      ),
-                                      items: _availableCurrencies
-                                          .map((code) => DropdownMenuItem(
-                                                value: code,
-                                                child: Text(code),
-                                              ))
-                                          .toList(),
-                                      onChanged: _selectCurrency,
-                                    ),
-                                  ),
                                   if (widget.workspaceType == 'family') ...[
                                     const SizedBox(width: 8),
                                     SizedBox(

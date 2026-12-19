@@ -48,10 +48,8 @@ class _YearlyTrendsScreenState extends State<YearlyTrendsScreen> {
   @override
   void initState() {
     super.initState();
-    final currencies = _availableCurrencies;
-    _currency = currencies.contains(widget.initialCurrency)
-        ? widget.initialCurrency
-        : currencies.first;
+    // One currency per workspace: the one chosen when it was created.
+    _currency = widget.initialCurrency;
     _year = DateTime.now().year;
     _loadYear();
   }
@@ -63,18 +61,6 @@ class _YearlyTrendsScreenState extends State<YearlyTrendsScreen> {
     if (oldWidget.initialCurrency != widget.initialCurrency) {
       _currency = widget.initialCurrency;
     }
-  }
-
-  List<String> get _availableCurrencies {
-    final values = widget.accounts
-        .map((account) => account['currency_code']?.toString() ?? '')
-        .where((value) => value.isNotEmpty)
-        .toSet();
-
-    values.add(widget.initialCurrency);
-
-    final currencies = values.toList()..sort();
-    return currencies;
   }
 
   List<int> get _availableYears {
@@ -300,11 +286,6 @@ class _YearlyTrendsScreenState extends State<YearlyTrendsScreen> {
     if (value == null || value == _year) return;
     setState(() => _year = value);
     await _loadYear();
-  }
-
-  void _changeCurrency(String? value) {
-    if (value == null || value == _currency) return;
-    setState(() => _currency = value);
   }
 
   Widget _sectionCard({
@@ -815,24 +796,6 @@ class _YearlyTrendsScreenState extends State<YearlyTrendsScreen> {
                               ))
                           .toList(),
                       onChanged: _loading ? null : _changeYear,
-                    ),
-                  ),
-                  SizedBox(
-                    width: 145,
-                    child: DropdownButtonFormField<String>(
-                      initialValue: _currency,
-                      isExpanded: true,
-                      decoration: const InputDecoration(
-                        labelText: 'Currency',
-                        prefixIcon: Icon(Icons.currency_exchange),
-                      ),
-                      items: _availableCurrencies
-                          .map((value) => DropdownMenuItem(
-                                value: value,
-                                child: Text(value),
-                              ))
-                          .toList(),
-                      onChanged: _loading ? null : _changeCurrency,
                     ),
                   ),
                   Padding(

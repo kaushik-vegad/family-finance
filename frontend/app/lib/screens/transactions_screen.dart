@@ -1493,6 +1493,9 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                                                   () => _accountFilter =
                                                       value ?? 'all'),
                                             ),
+                                            // One currency per workspace: only
+                                            // offered if old data has others.
+                                            if (_currencies.length > 1)
                                             _filterDropdown(
                                               label: 'Currency',
                                               value: _currencyFilter,

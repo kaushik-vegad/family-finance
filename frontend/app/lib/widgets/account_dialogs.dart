@@ -23,9 +23,17 @@ class AccountInput {
 }
 
 class AccountDialog extends StatefulWidget {
-  const AccountDialog({super.key, required this.workspaceType});
+  const AccountDialog({
+    super.key,
+    required this.workspaceType,
+    this.currency = 'INR',
+  });
 
   final String workspaceType;
+
+  /// The workspace's currency, chosen when it was created. Every account in
+  /// a workspace uses it, so there is nothing to choose here.
+  final String currency;
 
   @override
   State<AccountDialog> createState() => _AccountDialogState();
@@ -42,7 +50,7 @@ class _AccountDialogState extends State<AccountDialog> {
   int _statementClosingDay = 1;
   int _paymentDueDay = 15;
   String _visibility = 'personal';
-  String _currency = 'INR';
+  late final String _currency = widget.currency;
   String? _validationError;
 
   @override
@@ -248,20 +256,6 @@ class _AccountDialogState extends State<AccountDialog> {
                           ),
                         ],
                   onChanged: null,
-                ),
-                const SizedBox(height: 12),
-                DropdownButtonFormField<String>(
-                  initialValue: _currency,
-                  decoration: const InputDecoration(labelText: 'Currency'),
-                  items: _supportedCurrencies.map((code) {
-                    return DropdownMenuItem(
-                      value: code,
-                      child: Text(currencyLabel(code)),
-                    );
-                  }).toList(),
-                  onChanged: (value) {
-                    setState(() => _currency = value ?? 'INR');
-                  },
                 ),
                 const SizedBox(height: 12),
                 TextField(
@@ -609,14 +603,3 @@ class _CreditCardSettingsDialogState extends State<CreditCardSettingsDialog> {
         ],
       );
 }
-
-const _supportedCurrencies = [
-  'INR',
-  'USD',
-  'EUR',
-  'GBP',
-  'AED',
-  'CAD',
-  'AUD',
-  'SGD'
-];

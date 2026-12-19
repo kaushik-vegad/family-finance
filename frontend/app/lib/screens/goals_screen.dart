@@ -87,20 +87,6 @@ class _GoalsScreenState extends State<GoalsScreen> {
     }
   }
 
-  List<String> get _availableCurrencies {
-    final values = <String>{
-      ...widget.accounts
-          .map((row) => row['currency_code']?.toString() ?? '')
-          .where((value) => value.isNotEmpty),
-      ..._goals
-          .map((row) => row['currency_code']?.toString() ?? '')
-          .where((value) => value.isNotEmpty),
-      widget.initialCurrency,
-    };
-    final result = values.toList()..sort();
-    return result;
-  }
-
   String get _selectedCurrency => _currency ?? widget.initialCurrency;
 
   List<Map<String, dynamic>> get _currencyGoals => _goals
@@ -238,24 +224,10 @@ class _GoalsScreenState extends State<GoalsScreen> {
 
       if (!mounted) return;
       final loadedGoals = List<Map<String, dynamic>>.from(goalRows);
-      final loadedCurrencies = <String>{
-        ...widget.accounts
-            .map((row) => row['currency_code']?.toString() ?? '')
-            .where((value) => value.isNotEmpty),
-        ...loadedGoals
-            .map((row) => row['currency_code']?.toString() ?? '')
-            .where((value) => value.isNotEmpty),
-        widget.initialCurrency,
-      };
       setState(() {
         _goals = loadedGoals;
         _milestones = List<Map<String, dynamic>>.from(milestoneRows);
         _contributions = List<Map<String, dynamic>>.from(contributionRows);
-        if (!loadedCurrencies.contains(_selectedCurrency)) {
-          _currency = loadedCurrencies.isEmpty
-              ? widget.initialCurrency
-              : loadedCurrencies.first;
-        }
         _loading = false;
       });
     } on PostgrestException catch (error) {
@@ -284,7 +256,8 @@ class _GoalsScreenState extends State<GoalsScreen> {
       _show('Viewers cannot create or edit savings goals.');
       return;
     }
-    final currencies = _availableCurrencies.toSet();
+    // One currency per workspace (an older goal keeps its own).
+    final currencies = <String>{_selectedCurrency};
     if (existing != null) {
       currencies
           .add(existing['currency_code']?.toString() ?? _selectedCurrency);
@@ -863,7 +836,6 @@ class _GoalsScreenState extends State<GoalsScreen> {
   @override
   Widget build(BuildContext context) {
     final goals = _currencyGoals;
-    final currencyOptions = _availableCurrencies;
 
     if (_loading && _goals.isEmpty && _error == null) {
       return const SkeletonPage(SkeletonLayout.cards);
@@ -927,32 +899,6 @@ class _GoalsScreenState extends State<GoalsScreen> {
                 runSpacing: 10,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  SizedBox(
-                    width: 160,
-                    child: DropdownButtonFormField<String>(
-                      initialValue: currencyOptions.contains(_selectedCurrency)
-                          ? _selectedCurrency
-                          : currencyOptions.first,
-                      isExpanded: true,
-                      decoration: const InputDecoration(
-                        labelText: 'Currency',
-                        prefixIcon: Icon(Icons.currency_exchange),
-                      ),
-                      items: currencyOptions
-                          .map((value) => DropdownMenuItem(
-                                value: value,
-                                child: Text(value),
-                              ))
-                          .toList(),
-                      onChanged: _loading
-                          ? null
-                          : (value) {
-                              if (value != null) {
-                                setState(() => _currency = value);
-                              }
-                            },
-                    ),
-                  ),
                   if (widget.workspaceType == 'family')
                     SizedBox(
                       width: 180,
@@ -1244,6 +1190,7 @@ class _GoalDialogState extends State<_GoalDialog> {
                   hintText: 'e.g. 100000',
                 ),
               ),
+              if (widget.currencies.length > 1) ...[
               const SizedBox(height: 12),
               DropdownButtonFormField<String>(
                 initialValue: _currency,
@@ -1259,6 +1206,7 @@ class _GoalDialogState extends State<_GoalDialog> {
                     ? (value) => setState(() => _currency = value ?? _currency)
                     : null,
               ),
+              ],
               if (widget.canChoosePlanScope) ...[
                 const SizedBox(height: 12),
                 DropdownButtonFormField<String>(

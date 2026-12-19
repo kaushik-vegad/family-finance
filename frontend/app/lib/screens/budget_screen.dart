@@ -86,10 +86,8 @@ class _BudgetScreenState extends State<BudgetScreen> {
     final now = DateTime.now();
     _month = DateTime(now.year, now.month);
     _planScope = widget.workspaceType == 'personal' ? 'personal' : 'family';
-    final currencies = _availableCurrencies;
-    _currency = currencies.contains(widget.initialCurrency)
-        ? widget.initialCurrency
-        : currencies.first;
+    // One currency per workspace: the one chosen when it was created.
+    _currency = widget.initialCurrency;
     _loadBudgetData();
     _loadCategories();
   }
@@ -114,18 +112,6 @@ class _BudgetScreenState extends State<BudgetScreen> {
       _loadBudgetData();
       _loadCategories();
     }
-  }
-
-  List<String> get _availableCurrencies {
-    final values = widget.accounts
-        .map((account) => account['currency_code']?.toString() ?? '')
-        .where((value) => value.isNotEmpty)
-        .toSet();
-
-    values.add(widget.initialCurrency);
-
-    final currencies = values.toList()..sort();
-    return currencies;
   }
 
   String get _monthStart => DateFormat('yyyy-MM-dd').format(_month);
@@ -558,11 +544,6 @@ class _BudgetScreenState extends State<BudgetScreen> {
       _month = DateTime(_month.year, _month.month + difference);
     });
     await _loadBudgetData();
-  }
-
-  Future<void> _changeCurrency(String? value) async {
-    if (value == null || value == _currency) return;
-    setState(() => _currency = value);
   }
 
   Future<void> _showBudgetDialog({Map<String, dynamic>? existing}) async {
@@ -1073,20 +1054,23 @@ class _BudgetScreenState extends State<BudgetScreen> {
                   children: [
                     Expanded(
                       child: Text(
-                        'Received ${_money(_incomeReceived)} of ${_money(planned)}',
-                        style: const TextStyle(
-                            color: AppColors.ink,
+                        _incomeReceived > planned
+                            ? '${_money(_incomeReceived - planned)} more than expected'
+                            : 'Received ${_money(_incomeReceived)} of ${_money(planned)}',
+                        style: TextStyle(
+                            color: _incomeReceived > planned
+                                ? _incomeColor
+                                : AppColors.ink,
                             fontSize: 13,
                             fontWeight: FontWeight.w600),
                       ),
                     ),
-                    Text(
-                      planned <= 0
-                          ? ''
-                          : '${(_incomeReceived * 100 / planned).clamp(0, 999).round()}%',
-                      style: const TextStyle(
-                          color: AppColors.inkSoft, fontSize: 12.5),
-                    ),
+                    if (planned > 0 && _incomeReceived <= planned)
+                      Text(
+                        '${(_incomeReceived * 100 / planned).round()}%',
+                        style: const TextStyle(
+                            color: AppColors.inkSoft, fontSize: 12.5),
+                      ),
                   ],
                 ),
                 const SizedBox(height: 8),
@@ -1209,14 +1193,23 @@ class _BudgetScreenState extends State<BudgetScreen> {
   Widget build(BuildContext context) {
     final monthLabel = DateFormat('MMMM yyyy').format(_month);
 
-    return RefreshIndicator(
+    return Scaffold(
+      backgroundColor: Colors.transparent,
+      floatingActionButton: _canEdit
+          ? FloatingActionButton(
+              onPressed: _loading ? null : () => _showBudgetDialog(),
+              tooltip: 'Add budget',
+              child: const Icon(Icons.add, size: 28),
+            )
+          : null,
+      body: RefreshIndicator(
       onRefresh: _loadBudgetData,
       child: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 1250),
           child: ListView(
             key: const PageStorageKey<String>('budget-page-list'),
-            padding: const EdgeInsets.fromLTRB(20, 28, 20, 40),
+            padding: const EdgeInsets.fromLTRB(20, 28, 20, 96),
             children: [
               // The heading sits on its own line: beside the buttons it was
               // squeezed down to one word a line on a phone.
@@ -1224,35 +1217,6 @@ class _BudgetScreenState extends State<BudgetScreen> {
                 title: 'Monthly Budget',
                 subtitle: 'Category limits, and how the month is going.',
               ),
-              if (_canEdit) ...[
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Expanded(
-                      child: FilledButton.icon(
-                        onPressed:
-                            _loading ? null : () => _showBudgetDialog(),
-                        icon: const Icon(Icons.add, size: 18),
-                        label: const Text('Add budget'),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed:
-                            _loading || _copying ? null : _copyLastMonth,
-                        icon: const Icon(Icons.content_copy_outlined,
-                            size: 18),
-                        label: Text(
-                          _copying ? 'Copying…' : 'Copy last month',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
               if (widget.workspaceType == 'family') ...[
                 const SizedBox(height: 14),
                 SizedBox(
@@ -1274,13 +1238,11 @@ class _BudgetScreenState extends State<BudgetScreen> {
                   ),
                 ),
               ],
-              const SizedBox(height: 18),
-              Wrap(
-                spacing: 10,
-                runSpacing: 10,
-                crossAxisAlignment: WrapCrossAlignment.center,
+              const SizedBox(height: 16),
+              Row(
                 children: [
-                  Container(
+                  Expanded(
+                    child: Container(
                     padding:
                         const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
                     decoration: BoxDecoration(
@@ -1289,7 +1251,7 @@ class _BudgetScreenState extends State<BudgetScreen> {
                       border: Border.all(color: const Color(0xFFE1E6EF)),
                     ),
                     child: Row(
-                      mainAxisSize: MainAxisSize.min,
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         IconButton(
                           tooltip: 'Previous month',
@@ -1309,24 +1271,28 @@ class _BudgetScreenState extends State<BudgetScreen> {
                       ],
                     ),
                   ),
-                  SizedBox(
-                    width: 145,
-                    child: DropdownButtonFormField<String>(
-                      initialValue: _currency,
-                      isExpanded: true,
-                      decoration: const InputDecoration(
-                        labelText: 'Currency',
-                        prefixIcon: Icon(Icons.currency_exchange),
-                      ),
-                      items: _availableCurrencies
-                          .map((value) => DropdownMenuItem(
-                                value: value,
-                                child: Text(value),
-                              ))
-                          .toList(),
-                      onChanged: _loading ? null : _changeCurrency,
-                    ),
                   ),
+                  if (_canEdit)
+                    PopupMenuButton<String>(
+                      tooltip: 'More',
+                      icon: const Icon(Icons.more_vert),
+                      enabled: !_loading && !_copying,
+                      onSelected: (value) {
+                        if (value == 'copy') _copyLastMonth();
+                      },
+                      itemBuilder: (_) => [
+                        PopupMenuItem(
+                          value: 'copy',
+                          child: ListTile(
+                            leading: const Icon(Icons.content_copy_outlined),
+                            title: Text(_copying
+                                ? 'Copying…'
+                                : 'Copy last month\'s budgets'),
+                            contentPadding: EdgeInsets.zero,
+                          ),
+                        ),
+                      ],
+                    ),
                 ],
               ),
               const SizedBox(height: 18),
@@ -1445,6 +1411,7 @@ class _BudgetScreenState extends State<BudgetScreen> {
             ],
           ),
         ),
+      ),
       ),
     );
   }
