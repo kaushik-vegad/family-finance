@@ -64,7 +64,12 @@ void main() {
 
   test('soonest first across SIPs; paused ones left out', () {
     final list = upcomingSipPayments([
-      sip(id: 'a', next: DateTime(2027, 1, 20), amount: 200000),
+      // Each SIP keeps the day it started on.
+      sip(
+          id: 'a',
+          start: DateTime(2026, 1, 20),
+          next: DateTime(2027, 1, 20),
+          amount: 200000),
       sip(id: 'b', next: DateTime(2027, 1, 5)),
       sip(id: 'c', active: false, next: DateTime(2027, 1, 1)),
     ]);
