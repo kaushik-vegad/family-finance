@@ -102,11 +102,15 @@ class LoansScreen extends StatefulWidget {
     required this.role,
     required this.onChanged,
     this.openAddOnStart = false,
+    this.openAddLent = false,
     this.openLoanId,
   });
 
   /// Opens the add form as soon as the screen shows (from Add account).
   final bool openAddOnStart;
+
+  /// With [openAddOnStart]: the form starts on "I lent".
+  final bool openAddLent;
 
   /// Opens this one's details once loaded (tapped on Accounts).
   final String? openLoanId;
@@ -143,7 +147,7 @@ class _LoansScreenState extends State<LoansScreen> {
     _load();
     if (widget.openAddOnStart && _canEdit) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _add();
+        if (mounted) _add(lent: widget.openAddLent);
       });
     }
   }
@@ -219,10 +223,10 @@ class _LoansScreenState extends State<LoansScreen> {
   // Actions
   // ---------------------------------------------------------------------
 
-  Future<void> _add() async {
+  Future<void> _add({bool lent = false}) async {
     final result = await showDialog<_NewLoanInput>(
       context: context,
-      builder: (_) => _AddLoanDialog(accounts: widget.accounts),
+      builder: (_) => _AddLoanDialog(accounts: widget.accounts, lent: lent),
     );
     if (result == null) return;
 
@@ -892,9 +896,12 @@ class _NewLoanInput {
 const _assetTypes = {'bank', 'cash', 'wallet'};
 
 class _AddLoanDialog extends StatefulWidget {
-  const _AddLoanDialog({required this.accounts});
+  const _AddLoanDialog({required this.accounts, this.lent = false});
 
   final List<Map<String, dynamic>> accounts;
+
+  /// Start on "I lent".
+  final bool lent;
 
   @override
   State<_AddLoanDialog> createState() => _AddLoanDialogState();
@@ -923,6 +930,7 @@ class _AddLoanDialogState extends State<_AddLoanDialog> {
     super.initState();
     _start = forecastDate(DateTime.now());
     _next = nextOccurrence(_start, 'monthly', 1, _start.day);
+    if (widget.lent) _kind = LoanKind.lent;
     _syncAccount();
   }
 
@@ -1082,161 +1090,324 @@ class _AddLoanDialogState extends State<_AddLoanDialog> {
     ));
   }
 
+  /// "EMI ₹12,601 · total interest ₹1,56,060 · ends Dec 2029", from what
+  /// is typed so far; null until amount, months and EMI are known.
+  String? get _summary {
+    if (!_hasInstalments) return null;
+    final amount = parseMinorUnits(_amount.text.trim());
+    final months = int.tryParse(_months.text.trim());
+    final emi = parseMinorUnits(_emi.text.trim());
+    if (amount == null || amount <= 0 || months == null || months < 1) {
+      return null;
+    }
+    if (emi == null || emi <= 0) return null;
+    final interest = emi * months - amount;
+    final end = DateTime(_next.year, _next.month + months - 1, _next.day);
+    final currency = widget.accounts.isEmpty
+        ? 'INR'
+        : widget.accounts.first['currency_code']?.toString() ?? 'INR';
+    return 'EMI ${_money(emi, currency)} · total interest '
+        '${_money(interest < 0 ? 0 : interest, currency)} · ends '
+        '${DateFormat('MMM yyyy').format(end)}';
+  }
+
+  Widget _label(String text) => Padding(
+        padding: const EdgeInsets.only(bottom: 6),
+        child: Text(text,
+            style: const TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+                color: AppColors.inkSoft)),
+      );
+
+  Widget _box(String label, TextEditingController c,
+          {bool number = false,
+          String? hint,
+          String? helper,
+          int? maxLength,
+          ValueChanged<String>? onChanged}) =>
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _label(label),
+          TextField(
+            controller: c,
+            maxLength: maxLength,
+            textCapitalization:
+                number ? TextCapitalization.none : TextCapitalization.words,
+            keyboardType: number
+                ? const TextInputType.numberWithOptions(decimal: true)
+                : TextInputType.text,
+            decoration: InputDecoration(
+                hintText: hint,
+                helperText: helper,
+                helperMaxLines: 2,
+                counterText: ''),
+            onChanged: onChanged,
+          ),
+        ],
+      );
+
+  Widget _pair(Widget a, Widget b) => Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(child: a),
+          const SizedBox(width: 10),
+          Expanded(child: b),
+        ],
+      );
+
+  Widget _dateBox(String label, DateTime value, ValueChanged<DateTime> set) =>
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _label(label),
+          InkWell(
+            borderRadius: BorderRadius.circular(14),
+            onTap: () async {
+              final picked = await _pick(value);
+              if (picked != null) setState(() => set(picked));
+            },
+            child: InputDecorator(
+              decoration: const InputDecoration(
+                  suffixIcon: Icon(Icons.event_outlined, size: 18)),
+              child: Text(_date(value)),
+            ),
+          ),
+        ],
+      );
+
   @override
   Widget build(BuildContext context) {
     final eligible = _eligible;
+    final lent = _kind == LoanKind.lent;
     final amountLabel = _isNew
-        ? (_kind == LoanKind.lent ? 'Amount lent' : 'Amount')
-        : (_kind == LoanKind.lent
-            ? 'Still owed to you'
-            : 'Outstanding now');
+        ? (lent ? 'Amount lent' : 'Amount')
+        : (lent ? 'Still owed to you' : 'Outstanding now');
+    final summary = _summary;
+    final phone = MediaQuery.sizeOf(context).width < 600;
+    void setKind(LoanKind kind) => setState(() {
+          _kind = kind;
+          _emiTouched = false;
+          _error = null;
+          _syncAccount();
+        });
 
-    return AlertDialog(
-      title: const Text('Add loan or EMI'),
-      content: SizedBox(
-        width: 440,
-        child: SingleChildScrollView(
-          // Room for the first field's label, which sits above its box.
-          padding: const EdgeInsets.only(top: 8),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
+    final body = Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(8, 8, 16, 0),
+          child: Row(
             children: [
-              _dropdown<LoanKind>(
-                label: 'What is it?',
-                value: _kind,
-                items: [
-                  for (final kind in LoanKind.values)
-                    DropdownMenuItem(
-                        value: kind, child: Text(loanKindLabel(kind))),
-                ],
-                onChanged: (value) => setState(() {
-                  _kind = value ?? LoanKind.bankLoan;
-                  _emiTouched = false;
-                  _syncAccount();
-                }),
+              IconButton(
+                tooltip: 'Close',
+                onPressed: () => Navigator.of(context).pop(),
+                icon: const Icon(Icons.close),
               ),
-              const SizedBox(height: 12),
-              _textField(_name, 'Name', maxLength: 80),
-              const SizedBox(height: 4),
-              _textField(_who, _whoLabel, maxLength: 100),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                children: [
-                  ChoiceChip(
-                    label: const Text('Already running'),
-                    selected: !_isNew,
-                    onSelected: (_) => setState(() => _isNew = false),
-                  ),
-                  ChoiceChip(
-                    label: Text(_kind == LoanKind.cardEmi
-                        ? 'Converting a purchase now'
-                        : 'Starting now'),
-                    selected: _isNew,
-                    onSelected: (_) => setState(() => _isNew = true),
-                  ),
-                ],
+              Expanded(
+                child: Text(lent ? 'Money I lent' : 'New loan',
+                    style: const TextStyle(
+                        fontSize: 18, fontWeight: FontWeight.w700)),
               ),
-              const SizedBox(height: 4),
-              Text(
-                _isNew
-                    ? (_kind == LoanKind.lent
-                        ? 'The money will be moved out of the account below.'
-                        : _kind == LoanKind.cardEmi
-                            ? 'The amount moves off your card and into this EMI, so your card balance drops by that much.'
-                            : 'The money will be added to the account below.')
-                    : 'Only the loan itself is recorded; your account balances are not changed.',
-                style: TextStyle(color: AppColors.inkSoft, fontSize: 12),
-              ),
-              const SizedBox(height: 12),
-              _textField(_amount, amountLabel, number: true,
-                  onChanged: (_) => setState(_recalcEmi)),
-              if (!_isNew) ...[
-                const SizedBox(height: 12),
-                _textField(_original, 'Original amount (optional)',
-                    number: true,
-                    helper: 'Used to show how much you have repaid so far.'),
-              ],
-              const SizedBox(height: 12),
-              _textField(_rate, 'Interest rate % per year (optional)',
-                  number: true, onChanged: (_) => setState(_recalcEmi)),
-              if (_hasInstalments) ...[
-                const SizedBox(height: 12),
-                _textField(
-                  _months,
-                  _isNew ? 'Tenure in months' : 'Months left',
-                  number: true,
-                  onChanged: (_) => setState(_recalcEmi),
-                ),
-                const SizedBox(height: 12),
-                _textField(
-                  _emi,
-                  'Monthly EMI',
-                  number: true,
-                  helper:
-                      'Worked out from the amount, rate and months. Change it to match your bank.',
-                  onChanged: (_) => setState(() => _emiTouched = true),
-                ),
-                const SizedBox(height: 12),
-                OutlinedButton.icon(
-                  onPressed: () async {
-                    final picked = await _pick(_next);
-                    if (picked != null) setState(() => _next = picked);
-                  },
-                  icon: const Icon(Icons.event_outlined, size: 18),
-                  label: Text('Next EMI date: ${_date(_next)}'),
-                ),
-              ],
-              if (_isNew) ...[
-                const SizedBox(height: 8),
-                OutlinedButton.icon(
-                  onPressed: () async {
-                    final picked = await _pick(_start);
-                    if (picked != null) setState(() => _start = picked);
-                  },
-                  icon: const Icon(Icons.event_available_outlined, size: 18),
-                  label: Text('Start date: ${_date(_start)}'),
-                ),
-              ],
-              const SizedBox(height: 12),
-              if (eligible.isEmpty)
-                Text(
-                  _kind == LoanKind.cardEmi
-                      ? 'You need a credit card account first.'
-                      : 'You need a bank, cash or wallet account first.',
-                  style: const TextStyle(color: _badColor, fontSize: 13),
-                )
-              else
-                _dropdown<String?>(
-                  label: _accountLabel,
-                  value: _accountId,
-                  items: [
-                    for (final a in eligible)
-                      DropdownMenuItem(
-                        value: a['id'].toString(),
-                        child: Text(a['name']?.toString() ?? 'Account'),
-                      ),
-                  ],
-                  onChanged: (value) => setState(() => _accountId = value),
-                ),
-              const SizedBox(height: 12),
-              _textField(_notes, 'Notes (optional)', maxLength: 500),
-              if (_error != null) ...[
-                const SizedBox(height: 8),
-                DialogErrorText(_error!),
-              ],
             ],
           ),
         ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+        Expanded(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                SegmentedButton<bool>(
+                  showSelectedIcon: false,
+                  segments: const [
+                    ButtonSegment(value: false, label: Text('I borrowed')),
+                    ButtonSegment(value: true, label: Text('I lent')),
+                  ],
+                  selected: {lent},
+                  onSelectionChanged: (v) =>
+                      setKind(v.first ? LoanKind.lent : LoanKind.bankLoan),
+                ),
+                if (!lent) ...[
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (final k in const [
+                        LoanKind.bankLoan,
+                        LoanKind.cardEmi,
+                        LoanKind.borrowed,
+                      ])
+                        _dayChip(loanKindLabel(k), _kind == k, () => setKind(k)),
+                    ],
+                  ),
+                ],
+                const SizedBox(height: 14),
+                _pair(
+                  _box('Name', _name,
+                      hint: lent ? 'e.g. Loan to Rahul' : 'e.g. Car loan',
+                      maxLength: 80),
+                  _box(lent ? 'Who' : _whoLabel.replaceAll(' (optional)', ''),
+                      _who,
+                      hint: lent ? 'Rahul' : 'HDFC Bank', maxLength: 100),
+                ),
+                const SizedBox(height: 14),
+                _pair(
+                  _box(amountLabel, _amount,
+                      number: true,
+                      hint: '0',
+                      onChanged: (_) => setState(_recalcEmi)),
+                  _box('Interest a year', _rate,
+                      number: true,
+                      hint: '0',
+                      helper: lent ? 'Leave 0 for a friend' : 'Reducing balance, %',
+                      onChanged: (_) => setState(_recalcEmi)),
+                ),
+                if (_hasInstalments) ...[
+                  const SizedBox(height: 14),
+                  _pair(
+                    _box(_isNew ? 'Months' : 'Months left', _months,
+                        number: true,
+                        hint: '60',
+                        onChanged: (_) => setState(_recalcEmi)),
+                    _box('EMI', _emi,
+                        number: true,
+                        hint: 'Worked out',
+                        onChanged: (_) => setState(() => _emiTouched = true)),
+                  ),
+                  const SizedBox(height: 14),
+                  _dateBox('Next EMI on', _next, (d) => _next = d),
+                  if (summary != null) ...[
+                    const SizedBox(height: 12),
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF7F3FF),
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: Text(
+                        '$summary\nThe EMI is worked out from amount, rate and '
+                        'months; change it to match your bank.',
+                        style: const TextStyle(fontSize: 13, height: 1.45),
+                      ),
+                    ),
+                  ],
+                ],
+                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(lent ? 'Already lent earlier' : 'Already running',
+                              style: const TextStyle(
+                                  fontWeight: FontWeight.w700, fontSize: 14.5)),
+                          Text(
+                            lent
+                                ? 'Do not move money now; only record what is owed'
+                                : 'Started earlier; some EMIs are already paid',
+                            style: const TextStyle(
+                                color: AppColors.inkSoft, fontSize: 12.5),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Switch(
+                      value: !_isNew,
+                      onChanged: (v) => setState(() => _isNew = !v),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                if (!_isNew)
+                  _box('Original amount (optional)', _original,
+                      number: true,
+                      helper: 'Shows how much has been repaid so far.')
+                else
+                  _dateBox(lent ? 'Lent on' : 'Started on', _start,
+                      (d) => _start = d),
+                const SizedBox(height: 14),
+                _label(_accountLabel),
+                if (eligible.isEmpty)
+                  Text(
+                    _kind == LoanKind.cardEmi
+                        ? 'You need a credit card account first.'
+                        : 'You need a bank, cash or wallet account first.',
+                    style: const TextStyle(color: _badColor, fontSize: 13),
+                  )
+                else
+                  DropdownButtonFormField<String?>(
+                    initialValue: _accountId,
+                    isExpanded: true,
+                    items: [
+                      for (final a in eligible)
+                        DropdownMenuItem(
+                          value: a['id'].toString(),
+                          child: Text(
+                            '${a['name']} · ${_money((a['current_balance_minor'] as num?)?.toInt() ?? 0, a['currency_code']?.toString() ?? 'INR')} available',
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                    ],
+                    onChanged: (value) => setState(() => _accountId = value),
+                  ),
+                const SizedBox(height: 6),
+                Text(
+                  _isNew
+                      ? (lent
+                          ? 'The money moves out of this account now. Lending '
+                              'is a transfer, not spending.'
+                          : _kind == LoanKind.cardEmi
+                              ? 'The amount moves off your card into this EMI.'
+                              : 'The money comes into this account now.')
+                      : 'Only the loan is recorded; account balances do not '
+                          'change. Payments come from this account.',
+                  style:
+                      const TextStyle(color: AppColors.inkSoft, fontSize: 12),
+                ),
+                const SizedBox(height: 14),
+                _box('Notes (optional)', _notes, maxLength: 500),
+                if (_error != null) ...[
+                  const SizedBox(height: 8),
+                  DialogErrorText(_error!),
+                ],
+              ],
+            ),
+          ),
         ),
-        FilledButton(onPressed: _save, child: const Text('Add')),
+        SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
+            child: SizedBox(
+              width: double.infinity,
+              height: 50,
+              child: FilledButton(
+                onPressed: _save,
+                style: FilledButton.styleFrom(
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16))),
+                child: const Text('Save',
+                    style:
+                        TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+              ),
+            ),
+          ),
+        ),
       ],
+    );
+    if (phone) {
+      return Dialog.fullscreen(
+          backgroundColor: AppColors.background, child: body);
+    }
+    return Dialog(
+      backgroundColor: AppColors.background,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 560, maxHeight: 820),
+        child: body,
+      ),
     );
   }
 }

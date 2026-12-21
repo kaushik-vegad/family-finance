@@ -95,6 +95,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
   /// A section whose add form should open as it shows (from Add account).
   FinanceSection? _openAddIn;
 
+  /// "Money I lent" was picked: the loan form opens on I lent.
+  bool _openAddLent = false;
+
   /// Money set aside for goals, by account: still in the account, but not
   /// counted as money you can spend.
   Map<String, int> _setAside = const {};
@@ -888,7 +891,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
       final section = type == 'investment'
           ? FinanceSection.investments
           : FinanceSection.loans;
-      setState(() => _openAddIn = section);
+      setState(() {
+        _openAddIn = section;
+        _openAddLent = type == 'receivable';
+      });
       _selectSection(section);
       WidgetsBinding.instance
           .addPostFrameCallback((_) => _openAddIn = null);
@@ -1904,6 +1910,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         role: _role ?? 'viewer',
         onChanged: _refresh,
         openAddOnStart: _openAddIn == FinanceSection.loans,
+        openAddLent: _openAddLent,
       );
     }
 
