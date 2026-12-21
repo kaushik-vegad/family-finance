@@ -2062,8 +2062,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
             children: [
               const ScreenTitle(
                 title: 'Accounts',
-                subtitle:
-                    'Manage the personal and shared accounts in this household.',
+                subtitle: 'Everything you own and owe.',
               ),
               const SizedBox(height: 16),
               _accountTotals(accounts, currencies),
@@ -2150,7 +2149,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
               FittedBox(
                 fit: BoxFit.scaleDown,
                 alignment: Alignment.centerLeft,
-                child: Text(_money(minor, base),
+                child: Text(_wholeMoney(minor, base),
                     style: TextStyle(
                         fontWeight: FontWeight.w800,
                         fontSize: 17,
@@ -2177,13 +2176,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   have - owe < 0 ? AppColors.negative : AppColors.ink),
             ],
           ),
-          const SizedBox(height: 8),
-          Text(
-            '${accounts.length} accounts'
-            '${shared > 0 ? ' · $shared shared' : ''}'
-            '${otherCurrencies > 0 ? ' · totals in $base only' : ''}',
-            style: const TextStyle(color: AppColors.inkSoft, fontSize: 12),
-          ),
+          if (otherCurrencies > 0 || shared > 0) ...[
+            const SizedBox(height: 8),
+            Text(
+              [
+                if (shared > 0) '$shared shared',
+                if (otherCurrencies > 0) 'totals in $base only',
+              ].join(' · '),
+              style: const TextStyle(color: AppColors.inkSoft, fontSize: 12),
+            ),
+          ],
         ],
       ),
     );
@@ -2238,7 +2240,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
           chip('All ${accounts.length}', _accountTypeFilter == 'all',
               () => setState(() => _accountTypeFilter = 'all')),
           for (final title in titles)
-            chip('$title ${counts[title]}', _accountTypeFilter == title,
+            chip('${_chipLabel(title)} ${counts[title]}',
+                _accountTypeFilter == title,
                 () => setState(() => _accountTypeFilter = title)),
           if (hasShared) ...[
             const SizedBox(width: 6),
@@ -3434,11 +3437,19 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   static const _accountGroupOrder = <(String, Set<String>)>[
     ('Bank', {'bank'}),
-    ('Cash & wallets', {'cash', 'wallet'}),
     ('Cards', {'credit_card'}),
-    ('Loans', {'loan', 'receivable'}),
+    ('Loans & lending', {'loan', 'receivable'}),
     ('Investments', {'investment'}),
+    ('Cash & wallets', {'cash', 'wallet'}),
   ];
+
+  /// Short names for the filter chips.
+  static String _chipLabel(String group) => switch (group) {
+        'Loans & lending' => 'Loans',
+        'Investments' => 'Invest',
+        'Cash & wallets' => 'Cash',
+        _ => group,
+      };
 
   /// Accounts as compact rows, grouped under Bank, Cash & wallets, Cards,
   /// Loans, Investments and Other.
@@ -3459,31 +3470,40 @@ class _DashboardScreenState extends State<DashboardScreen> {
       ];
       if (rows.isEmpty) continue;
       final mixed = rows.map((a) => a['account_type']).toSet().length > 1;
+      final (totalText, totalMinor) = _groupTotal(rows);
       children.add(Padding(
-        padding: const EdgeInsets.fromLTRB(4, 14, 4, 8),
-        child: Row(
-          children: [
-            Expanded(
-              child: Text(title,
-                  style: const TextStyle(
-                      fontWeight: FontWeight.w800, fontSize: 15)),
-            ),
-            Text(_groupTotal(rows),
-                style: const TextStyle(
-                    color: AppColors.inkSoft, fontWeight: FontWeight.w700)),
-          ],
-        ),
-      ));
-      children.add(SoftCard(
-        padding: EdgeInsets.zero,
-        child: Column(
-          children: [
-            for (var i = 0; i < rows.length; i++) ...[
-              if (i > 0)
-                const Divider(height: 1, indent: 64, color: AppColors.outline),
-              _accountRow(rows[i], showType: mixed),
+        padding: const EdgeInsets.only(top: 12),
+        child: SoftCard(
+          padding: const EdgeInsets.only(top: 6, bottom: 4),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 2),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(title,
+                          style: const TextStyle(
+                              fontWeight: FontWeight.w800, fontSize: 14.5)),
+                    ),
+                    Text(totalText,
+                        style: TextStyle(
+                            fontWeight: FontWeight.w800,
+                            color: (totalMinor ?? 0) < 0
+                                ? AppColors.negative
+                                : AppColors.ink)),
+                  ],
+                ),
+              ),
+              for (var i = 0; i < rows.length; i++) ...[
+                if (i > 0)
+                  const Divider(
+                      height: 1, indent: 64, color: AppColors.outline),
+                _accountRow(rows[i], showType: mixed),
+              ],
             ],
-          ],
+          ),
         ),
       ));
     }
@@ -3493,13 +3513,22 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
-  /// A group's total in the workspace currency; just the count when its
-  /// accounts are in several currencies.
-  String _groupTotal(List<Map<String, dynamic>> rows) {
+  /// A group's total (and its value) in the workspace currency; just the
+  /// count when its accounts are in several currencies.
+  (String, int?) _groupTotal(List<Map<String, dynamic>> rows) {
     final codes = rows.map((a) => a['currency_code']?.toString()).toSet();
-    if (codes.length != 1) return '${rows.length}';
+    if (codes.length != 1) return ('${rows.length}', null);
     final total = rows.fold<int>(0, (sum, a) => sum + _balanceOf(a));
-    return _money(total, codes.first ?? 'INR');
+    final text = _wholeMoney(total.abs(), codes.first ?? 'INR');
+    return (total < 0 ? '−$text' : text, total);
+  }
+
+  /// The next card bill or EMI for an account, from Coming up.
+  Reminder? _nextReminderFor(String accountId, ReminderKind kind) {
+    for (final r in _upcoming) {
+      if (r.kind == kind && r.accountIds.contains(accountId)) return r;
+    }
+    return null;
   }
 
   Widget _accountRow(Map<String, dynamic> account, {required bool showType}) {
@@ -3536,18 +3565,24 @@ class _DashboardScreenState extends State<DashboardScreen> {
       if (institution.isNotEmpty) institution,
       if (lastFour.isNotEmpty) '•••• $lastFour',
     ];
+    final id = account['id']?.toString() ?? '';
     Widget? subtitle;
+    Widget? usageBar;
     if (isCreditCard) {
       if (cardDetails == null || creditLimitMinor == null) {
         subtitle = Text('Card settings not set',
             style: TextStyle(color: Colors.orange.shade800, fontSize: 12));
       } else {
         final over = utilization! > 1;
+        final bill = _nextReminderFor(id, ReminderKind.cardBill);
         subtitle = Text(
           over
               ? 'Over limit · ${(utilization * 100).toStringAsFixed(0)}% used'
-              : '${_money(creditCardAvailableMinor(creditLimitMinor, balanceMinor), currency)} available · '
-                  '${(utilization * 100).toStringAsFixed(0)}% used',
+              : bill != null
+                  ? 'Due ${DateFormat('d MMM').format(bill.date)} · bill '
+                      '${_wholeMoney(bill.amountMinor, currency)}'
+                  : '${_wholeMoney(creditCardAvailableMinor(creditLimitMinor, balanceMinor), currency)} available · '
+                      '${(utilization * 100).toStringAsFixed(0)}% used',
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: TextStyle(
@@ -3560,7 +3595,40 @@ class _DashboardScreenState extends State<DashboardScreen> {
             fontWeight: over ? FontWeight.w700 : FontWeight.w400,
           ),
         );
+        // The bar shows the share used, capped only in drawing.
+        usageBar = Padding(
+          padding: const EdgeInsets.only(top: 6, right: 24),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(3),
+            child: LinearProgressIndicator(
+              value: utilization.clamp(0.0, 1.0),
+              minHeight: 5,
+              backgroundColor: AppColors.outline,
+              color: over || utilization >= 0.8
+                  ? AppColors.negative
+                  : const Color(0xFFB45309),
+            ),
+          ),
+        );
       }
+    } else if (type == 'loan') {
+      final emi = _nextReminderFor(id, ReminderKind.loanEmi);
+      subtitle = Text(
+          emi != null
+              ? 'Next EMI ${_wholeMoney(emi.amountMinor, currency)} · '
+                  '${DateFormat('d MMM').format(emi.date)}'
+              : balanceMinor == 0
+                  ? 'Paid off'
+                  : details.isEmpty
+                      ? 'Loan'
+                      : details.join(' · '),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(color: AppColors.inkSoft, fontSize: 12));
+    } else if (type == 'receivable') {
+      subtitle = Text(
+          balanceMinor > 0 ? 'They owe you' : 'Settled',
+          style: const TextStyle(color: AppColors.inkSoft, fontSize: 12));
     } else if (details.isNotEmpty) {
       subtitle = Text(details.join(' · '),
           maxLines: 1,
@@ -3573,17 +3641,27 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final Color amountColor;
     if (isCreditCard) {
       if (creditBalanceMinor > 0) {
-        amount = _money(creditBalanceMinor, currency);
+        amount = _wholeMoney(creditBalanceMinor, currency);
         amountNote = 'in credit';
         amountColor = AppColors.positive;
       } else {
-        amount = _money(outstandingMinor, currency);
-        amountNote = 'to pay';
+        amount = _wholeMoney(outstandingMinor, currency);
+        amountNote = creditLimitMinor != null && creditLimitMinor > 0
+            ? 'of ${_wholeMoney(creditLimitMinor, currency)}'
+            : 'to pay';
         amountColor =
             outstandingMinor > 0 ? AppColors.negative : AppColors.ink;
       }
+    } else if (type == 'loan') {
+      amount = _wholeMoney(balanceMinor.abs(), currency);
+      amountNote = 'to pay';
+      amountColor = balanceMinor < 0 ? AppColors.negative : AppColors.ink;
+    } else if (type == 'receivable') {
+      amount = _wholeMoney(balanceMinor, currency);
+      amountNote = null;
+      amountColor = balanceMinor > 0 ? AppColors.positive : AppColors.ink;
     } else {
-      amount = _money(balanceMinor, currency);
+      amount = _wholeMoney(balanceMinor, currency);
       amountNote = null;
       amountColor = balanceMinor < 0 ? AppColors.negative : AppColors.ink;
     }
@@ -3645,6 +3723,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     const SizedBox(height: 2),
                     subtitle,
                   ],
+                  if (usageBar != null) usageBar,
                 ],
               ),
             ),
