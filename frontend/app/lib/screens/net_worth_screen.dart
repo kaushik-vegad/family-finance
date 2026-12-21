@@ -31,6 +31,9 @@ class _NetWorthScreenState extends State<NetWorthScreen> {
   NetWorthData? _data;
   String? _currency;
   int _months = 12;
+
+  /// The month-by-month table is there on request; the chart shows the same.
+  bool _showTable = false;
   int? _picked;
 
   @override
@@ -133,12 +136,22 @@ class _NetWorthScreenState extends State<NetWorthScreen> {
       for (final v in data.valuations)
         if (ids.contains(v.accountId)) v,
     ];
-    final points = computeNetWorthSeries(
+    final series = computeNetWorthSeries(
       accounts: accounts,
       events: events,
       valuations: valuations,
       dates: historyDates(DateTime.now(), _months),
     );
+    // Start at the first month with anything in it: months before your
+    // first entry are not a net worth of zero.
+    var first = series.indexWhere(
+        (q) => q.assetsMinor != 0 || q.liabilitiesMinor != 0);
+    if (first < 0) first = series.length - 1;
+    if (series.length - first < 2 && series.length >= 2) {
+      first = series.length - 2;
+    }
+    final trimmed = first > 0;
+    final points = series.isEmpty ? series : series.sublist(first);
     final summary = summariseNetWorth(points);
     final byAccount = points.isEmpty
         ? const <(HistoryAccount, int)>[]
@@ -159,9 +172,7 @@ class _NetWorthScreenState extends State<NetWorthScreen> {
             children: [
               ScreenTitle(
                 title: 'Net Worth',
-                subtitle: 'How much you are worth, month by month: everything you own '
-                'minus everything you owe. Worked out from your accounts, '
-                'transactions and investment values.',
+                subtitle: 'Everything you own minus everything you owe.',
               ),
               const SizedBox(height: 14),
               _controls(currencies, currency),
@@ -169,13 +180,27 @@ class _NetWorthScreenState extends State<NetWorthScreen> {
               if (summary != null) ...[
                 _summaryTiles(summary, points.last, currency, byAccount),
                 const SizedBox(height: 14),
-                _chartCard(points, summary, currency),
+                _chartCard(points, summary, currency, trimmed: trimmed),
                 const SizedBox(height: 16),
                 _makeUpCard(byAccount, currency),
-                const SizedBox(height: 14),
-                _tableCard(points, currency),
+                const SizedBox(height: 10),
+                Center(
+                  child: TextButton.icon(
+                    onPressed: () => setState(() => _showTable = !_showTable),
+                    icon: Icon(_showTable
+                        ? Icons.expand_less_rounded
+                        : Icons.expand_more_rounded),
+                    label: Text(_showTable
+                        ? 'Hide month by month'
+                        : 'Show month by month'),
+                  ),
+                ),
+                if (_showTable) ...[
+                  const SizedBox(height: 6),
+                  _tableCard(points, currency, trimmed: trimmed),
+                ],
               ],
-              const SizedBox(height: 14),
+              const SizedBox(height: 10),
               _notes(),
             ],
           ),
@@ -203,10 +228,12 @@ class _NetWorthScreenState extends State<NetWorthScreen> {
           (6, '6 months'),
           (12, '1 year'),
           (24, '2 years'),
-          (36, '3 years'),
+          // Trimmed to the first entry, so "All" is everything there is.
+          (120, 'All'),
         ])
           ChoiceChip(
             label: Text(option.$2),
+            showCheckmark: false,
             selected: _months == option.$1,
             onSelected: (_) => setState(() {
               _months = option.$1;
@@ -329,43 +356,44 @@ class _NetWorthScreenState extends State<NetWorthScreen> {
                 ),
             ],
           ),
-          const SizedBox(height: 18),
-          Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: 0.7),
-              borderRadius: BorderRadius.circular(18),
-            ),
-            child: Column(
-              children: [
-                Row(
-                  children: [
-                    side('You own', own, _goodColor, true),
-                    const SizedBox(width: 12),
-                    side('You owe', owe, owe > 0 ? _badColor : AppColors.ink,
-                        false),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(99),
-                  child: SizedBox(
-                    height: 9,
-                    child: Row(
-                      children: [
-                        Expanded(
-                          flex: (ownShare * 1000).round().clamp(1, 999),
-                          child: Container(color: _goodColor),
-                        ),
-                        Expanded(
-                          flex: ((1 - ownShare) * 1000).round().clamp(1, 999),
-                          child: Container(color: _badColor),
-                        ),
-                      ],
+          const SizedBox(height: 16),
+          Row(
+            children: [
+              for (final (i, (label, value, color, owned)) in [
+                ('You own', own, _goodColor, true),
+                ('You owe', owe, owe > 0 ? _badColor : AppColors.ink, false),
+              ].indexed) ...[
+                if (i > 0) const SizedBox(width: 10),
+                Expanded(
+                  child: Container(
+                    padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.8),
+                      borderRadius: BorderRadius.circular(14),
                     ),
+                    child: Row(children: [side(label, value, color, owned)]),
                   ),
                 ),
               ],
+            ],
+          ),
+          const SizedBox(height: 12),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(4),
+            child: SizedBox(
+              height: 8,
+              child: Row(
+                children: [
+                  Expanded(
+                    flex: (ownShare * 1000).round().clamp(1, 999),
+                    child: Container(color: _goodColor),
+                  ),
+                  Expanded(
+                    flex: ((1 - ownShare) * 1000).round().clamp(1, 999),
+                    child: Container(color: const Color(0xFFFECACA)),
+                  ),
+                ],
+              ),
             ),
           ),
         ],
@@ -523,6 +551,7 @@ class _NetWorthScreenState extends State<NetWorthScreen> {
       rows.add((title, items.fold<int>(0, (t, e) => t + e.$2), items));
     }
     if (rows.isEmpty) return const SizedBox.shrink();
+    rows.sort((a, b) => b.$2.compareTo(a.$2));
     return SoftCard(
       padding: const EdgeInsets.fromLTRB(18, 14, 18, 8),
       child: Column(
@@ -561,8 +590,9 @@ class _NetWorthScreenState extends State<NetWorthScreen> {
   Widget _chartCard(
     List<NetWorthPoint> points,
     NetWorthSummary summary,
-    String currency,
-  ) {
+    String currency, {
+    bool trimmed = false,
+  }) {
     final monthFormat = DateFormat('MMM yyyy');
     final picked = _picked;
     final p = (picked != null && picked < points.length) ? points[picked] : null;
@@ -572,8 +602,20 @@ class _NetWorthScreenState extends State<NetWorthScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('Net worth over time',
-              style: TextStyle(fontWeight: FontWeight.w700, fontSize: 18)),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.baseline,
+            textBaseline: TextBaseline.alphabetic,
+            children: [
+              const Expanded(
+                child: Text('Over time',
+                    style:
+                        TextStyle(fontWeight: FontWeight.w800, fontSize: 17)),
+              ),
+              if (trimmed)
+                const Text('since your first entry',
+                    style: TextStyle(color: AppColors.inkSoft, fontSize: 12)),
+            ],
+          ),
           const SizedBox(height: 8),
           if (p == null)
             const Text(
@@ -656,153 +698,133 @@ class _NetWorthScreenState extends State<NetWorthScreen> {
     );
   }
 
-  Widget _tableCard(List<NetWorthPoint> points, String currency) {
+  Widget _tableCard(List<NetWorthPoint> points, String currency,
+      {bool trimmed = false}) {
     return LayoutBuilder(
-      builder: (context, box) =>
-          _table(points, currency, narrow: box.maxWidth < 560),
+      builder: (context, box) => _table(points, currency,
+          narrow: box.maxWidth < 560, trimmed: trimmed),
     );
   }
 
-  /// On a phone the amounts are shortened (₹5.4 L) so every column fits.
+  /// Month by month in the same style as Yearly trends: newest first, a
+  /// line between rows, whole rupees. On a phone only the change is
+  /// shortened (₹2.4K) so the columns fit.
   Widget _table(List<NetWorthPoint> points, String currency,
-      {required bool narrow}) {
-    final monthFormat = DateFormat(narrow ? 'MMM yy' : 'MMM yyyy');
-    String amount(int minor, {bool sign = false}) {
-      if (!narrow) return _money(minor, currency, sign: sign);
-      final text = _compact(minor, currency);
-      return sign && minor > 0 ? '+$text' : text;
-    }
-
-    Widget cell(String text,
-        {bool bold = false,
-        TextAlign align = TextAlign.right,
-        int flex = 2,
-        Color? color}) {
-      return Expanded(
-        flex: flex,
-        child: FittedBox(
-          fit: BoxFit.scaleDown,
-          alignment:
-              align == TextAlign.left ? Alignment.centerLeft : Alignment.centerRight,
-          child: Text(
-            text,
-            textAlign: align,
-            maxLines: 1,
-            style: TextStyle(
-              fontSize: narrow ? 12 : 13,
-              fontWeight: bold ? FontWeight.w700 : FontWeight.w400,
-              color: color ?? AppColors.ink,
-            ),
+      {required bool narrow, bool trimmed = false}) {
+    const head = TextStyle(color: AppColors.inkSoft, fontSize: 12);
+    Widget amount(String text,
+            {Color color = AppColors.ink, bool bold = false, int flex = 10}) =>
+        Expanded(
+          flex: flex,
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerRight,
+            child: Text(text,
+                style: TextStyle(
+                    fontSize: 13.5,
+                    color: color,
+                    fontWeight: bold ? FontWeight.w700 : FontWeight.w500)),
           ),
-        ),
-      );
+        );
+    String change(int minor) {
+      final text = narrow
+          ? _compact(minor.abs(), currency)
+          : _money(minor.abs(), currency);
+      return minor == 0 ? text : '${minor < 0 ? '−' : '+'}$text';
     }
 
-    final pad = EdgeInsets.symmetric(horizontal: narrow ? 10 : 14, vertical: 10);
-    final rows = <Widget>[
-      Container(
-        padding: pad,
-        decoration: const BoxDecoration(
-          color: AppColors.background,
-          borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
-        ),
-        child: Row(
-          children: [
-            cell('Month', bold: true, align: TextAlign.left, flex: narrow ? 2 : 3),
-            cell(narrow ? 'Own' : 'You own', bold: true),
-            cell(narrow ? 'Owe' : 'You owe', bold: true),
-            cell(narrow ? 'Net' : 'Net worth', bold: true),
-            cell('Change', bold: true),
-          ],
-        ),
-      ),
-    ];
-    var shade = false;
+    final rows = <Widget>[];
     for (var i = points.length - 1; i >= 0; i--) {
       final point = points[i];
-      final change = i == 0 ? null : point.netMinor - points[i - 1].netMinor;
+      final diff = i == 0 ? null : point.netMinor - points[i - 1].netMinor;
       final isLast = i == points.length - 1;
       rows.add(Container(
-        color: shade ? AppColors.background.withValues(alpha: 0.5) : Colors.white,
-        padding: pad,
+        padding: const EdgeInsets.symmetric(vertical: 12),
+        decoration: BoxDecoration(
+          border: i == 0
+              ? null
+              : const Border(bottom: BorderSide(color: AppColors.outline)),
+        ),
         child: Row(
           children: [
-            cell(isLast ? 'Today' : monthFormat.format(point.date),
-                align: TextAlign.left, flex: narrow ? 2 : 3, bold: isLast),
-            cell(amount(point.assetsMinor)),
-            cell(amount(point.liabilitiesMinor)),
-            cell(amount(point.netMinor),
+            Expanded(
+              flex: 8,
+              child: Text(
+                  isLast
+                      ? 'Today'
+                      : DateFormat(narrow ? 'MMM' : 'MMM yyyy')
+                          .format(point.date),
+                  style: const TextStyle(fontWeight: FontWeight.w800)),
+            ),
+            amount(_money(point.assetsMinor, currency),
+                color: _goodColor, flex: 11),
+            amount(_money(point.liabilitiesMinor, currency),
+                color: point.liabilitiesMinor > 0 ? _badColor : AppColors.inkSoft),
+            amount(_money(point.netMinor, currency),
                 bold: true,
-                color: point.netMinor < 0 ? _badColor : null),
-            cell(change == null ? '-' : amount(change, sign: true),
-                color: change == null ? null : _color(change)),
+                color: point.netMinor < 0 ? _badColor : AppColors.ink,
+                flex: 11),
+            amount(diff == null ? '–' : change(diff),
+                color: diff == null || diff == 0
+                    ? AppColors.inkSoft
+                    : _color(diff) ?? AppColors.ink,
+                flex: 9),
           ],
         ),
       ));
-      shade = !shade;
     }
 
+    final firstDate = points.isEmpty ? null : points.first.date;
     return SoftCard(
-      padding: EdgeInsets.all(narrow ? 14 : 20),
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('Month by month',
-              style: TextStyle(fontWeight: FontWeight.w700, fontSize: 18)),
-          const SizedBox(height: 12),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(16),
-            child: Container(
-              decoration: BoxDecoration(
-                border: Border.all(color: AppColors.outline),
-                borderRadius: BorderRadius.circular(16),
-              ),
-              child: Column(children: rows),
+          Container(
+            padding: const EdgeInsets.fromLTRB(0, 10, 0, 8),
+            decoration: const BoxDecoration(
+                border: Border(bottom: BorderSide(color: AppColors.outline))),
+            child: const Row(
+              children: [
+                Expanded(flex: 8, child: Text('Month', style: head)),
+                Expanded(
+                    flex: 11,
+                    child: Text('Own', textAlign: TextAlign.right, style: head)),
+                Expanded(
+                    flex: 10,
+                    child: Text('Owe', textAlign: TextAlign.right, style: head)),
+                Expanded(
+                    flex: 11,
+                    child: Text('Net', textAlign: TextAlign.right, style: head)),
+                Expanded(
+                    flex: 9,
+                    child:
+                        Text('Change', textAlign: TextAlign.right, style: head)),
+              ],
             ),
           ),
+          ...rows,
+          if (trimmed && firstDate != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 4, bottom: 6),
+              child: Text(
+                'Before ${DateFormat('MMM yyyy').format(firstDate)}: nothing yet.',
+                style:
+                    const TextStyle(color: AppColors.inkSoft, fontSize: 12.5),
+              ),
+            ),
         ],
       ),
     );
   }
 
   Widget _notes() {
-    const lines = [
-      'Each month shows the last day of that month; the latest row is today.',
-      'An account counts from the day it was created, or from its earliest transaction if that is older, so a new account does not change earlier months.',
-      'An investment counts at the value you typed in for that date, or at what you put in if there is no value yet.',
-      'The balance of an account is its opening balance plus everything recorded on it up to that date.',
-    ];
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.6),
-        borderRadius: BorderRadius.circular(18),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          for (final line in lines)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 5),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Padding(
-                    padding: EdgeInsets.only(top: 1),
-                    child: Icon(Icons.info_outline,
-                        size: 14, color: AppColors.inkSoft),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(line,
-                        style: const TextStyle(
-                            color: AppColors.inkSoft, fontSize: 12)),
-                  ),
-                ],
-              ),
-            ),
-        ],
+    return const Padding(
+      padding: EdgeInsets.symmetric(horizontal: 4),
+      child: Text(
+        'Each month is its last day; the latest is today. Investments count at '
+        'the value you last entered, or what you put in.',
+        style: TextStyle(color: AppColors.inkSoft, fontSize: 11.5),
       ),
     );
   }
