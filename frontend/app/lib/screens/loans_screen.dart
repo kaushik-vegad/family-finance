@@ -192,15 +192,21 @@ class _LoansScreenState extends State<LoansScreen> {
     );
   }
 
+  /// True when the last save failed, so the loan page is not opened over
+  /// the message that says why.
+  bool _lastRunFailed = false;
+
   Future<void> _run(Future<void> Function() action, {String? success}) async {
     if (_busy) return;
     setState(() => _busy = true);
+    _lastRunFailed = false;
     try {
       await action();
       await widget.onChanged();
       await _load();
       if (success != null) _toast(success);
     } catch (error) {
+      _lastRunFailed = true;
       _showProblem('Could not save: ${LoanService.describeError(error)}');
       await widget.onChanged();
       await _load();
@@ -401,17 +407,30 @@ class _LoansScreenState extends State<LoansScreen> {
     });
   }
 
+  /// The loan's own page. An action chosen there (record a payment, pay
+  /// extra, edit…) runs here as before, then the page opens again with the
+  /// fresh figures, so the person stays on the loan.
   Future<void> _openDetails(Loan loan) async {
-    final action = await showDialog<_DetailAction>(
-      context: context,
-      builder: (_) => _LoanDetailsDialog(
-        loan: loan,
-        canEdit: _canEdit,
-        accounts: widget.accounts,
-        service: _service,
+    final action = await Navigator.of(context).push<_DetailAction>(
+      MaterialPageRoute<_DetailAction>(
+        builder: (_) => _LoanDetailsDialog(
+          loan: loan,
+          canEdit: _canEdit,
+          accounts: widget.accounts,
+          service: _service,
+        ),
       ),
     );
     if (action == null || !mounted) return;
+    _lastRunFailed = false;
+    await _runDetailAction(loan, action);
+    if (!mounted || _lastRunFailed) return;
+    final fresh =
+        _loans.where((l) => l.accountId == loan.accountId).firstOrNull;
+    if (fresh != null) await _openDetails(fresh);
+  }
+
+  Future<void> _runDetailAction(Loan loan, _DetailAction action) async {
     switch (action) {
       case _DetailAction.pay:
         await _pay(loan);
@@ -1917,6 +1936,349 @@ class _LoanDetailsDialogState extends State<_LoanDetailsDialog> {
     super.dispose();
   }
 
+  @override
+  Widget build(BuildContext context) {
+    final loan = widget.loan;
+    return AlertDialog(
+      title: Text('Edit ${loan.name}'),
+      content: SizedBox(
+        width: 420,
+        child: SingleChildScrollView(
+          // Room for the first field's label, which sits above its box.
+          padding: const EdgeInsets.only(top: 8),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _textField(_who, 'Person or lender', maxLength: 100),
+              const SizedBox(height: 4),
+              _textField(_rate, 'Interest rate % per year', number: true),
+              const SizedBox(height: 12),
+              _textField(_months, 'Months', number: true),
+              const SizedBox(height: 12),
+              _textField(_emi, 'Monthly EMI (empty for none)', number: true),
+              const SizedBox(height: 12),
+              OutlinedButton.icon(
+                onPressed: () async {
+                  final today = forecastDate(DateTime.now());
+                  final picked = await showDatePicker(
+                    context: context,
+                    initialDate: _next ?? today,
+                    firstDate: DateTime(today.year - 5, 1, 1),
+                    lastDate: DateTime(today.year + 40, 12, 31),
+                  );
+                  if (picked != null) setState(() => _next = picked);
+                },
+                icon: const Icon(Icons.event_outlined, size: 18),
+                label: Text(_next == null
+                    ? 'Pick next EMI date'
+                    : 'Next EMI date: ${_date(_next!)}'),
+              ),
+              const SizedBox(height: 12),
+              _textField(_notes, 'Notes', maxLength: 500),
+              const SizedBox(height: 4),
+              Text(
+                'The amount outstanding comes from your payments and cannot be '
+                'edited here.',
+                style: TextStyle(color: AppColors.inkSoft, fontSize: 12),
+              ),
+              if (_error != null) ...[
+                const SizedBox(height: 8),
+                DialogErrorText(_error!),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(onPressed: _save, child: const Text('Save')),
+      ],
+    );
+  }
+}
+
+// ===========================================================================
+// Details, schedule and what-if
+// ===========================================================================
+
+enum _DetailAction { pay, extra, edit, rate, close, reopen }
+
+class _LoanDetailsDialog extends StatefulWidget {
+  const _LoanDetailsDialog({
+    required this.loan,
+    required this.canEdit,
+    required this.accounts,
+    required this.service,
+  });
+
+  final Loan loan;
+  final bool canEdit;
+  final List<Map<String, dynamic>> accounts;
+  final LoanService service;
+
+  @override
+  State<_LoanDetailsDialog> createState() => _LoanDetailsDialogState();
+}
+
+class _LoanDetailsDialogState extends State<_LoanDetailsDialog> {
+  final _lump = TextEditingController();
+  final _extra = TextEditingController();
+  // Upcoming EMIs shown so far: more appear as the list is scrolled.
+  int _scheduleShown = 12;
+  int _scheduleTotal = 0;
+  bool _revealQueued = false;
+
+  void _nearEnd(bool scrolling) {
+    if (_revealQueued || _scheduleShown >= _scheduleTotal) return;
+    _revealQueued = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _revealQueued = false;
+      if (mounted) setState(() => _scheduleShown += 12);
+    });
+  }
+  List<LoanMovement>? _history;
+  String? _historyError;
+  List<LoanRateChangeRecord> _rates = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    _loadHistory();
+  }
+
+  Future<void> _loadHistory() async {
+    widget.service.rateChanges(widget.loan).then((rates) {
+      if (mounted && rates.isNotEmpty) setState(() => _rates = rates);
+    });
+    try {
+      final rows = await widget.service.transactionsFor(widget.loan);
+      if (!mounted) return;
+      setState(() => _history = loanHistory(widget.loan, rows));
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _historyError = 'Could not load the history: $error');
+    }
+  }
+
+  Map<String, dynamic>? _account(String? id) => id == null
+      ? null
+      : widget.accounts.where((a) => a['id'].toString() == id).firstOrNull;
+
+  String _accountName(String? id) =>
+      _account(id)?['name']?.toString() ?? 'Account';
+
+  Future<void> _openMovement(LoanMovement movement) async {
+    final row = movement.transactions.first;
+    final to = row['transfer_account_id']?.toString();
+    await Navigator.of(context).push<TransactionDetailsOutcome>(
+      MaterialPageRoute(
+        builder: (_) => TransactionDetailsScreen(
+          transaction: row,
+          accountName: _accountName(row['account_id']?.toString()),
+          transferAccountName: to == null ? null : _accountName(to),
+          accountType:
+              _account(row['account_id']?.toString())?['account_type']?.toString(),
+          transferAccountType: _account(to)?['account_type']?.toString(),
+          householdId: widget.loan.householdId,
+          canWrite: false,
+          isReversed: false,
+          isReversal: false,
+        ),
+      ),
+    );
+  }
+
+  List<Widget> _rateHistorySection(Loan loan) {
+    final currency = loan.currencyCode;
+    return [
+      const SizedBox(height: 16),
+      const Text('Rate changes',
+          style: TextStyle(fontWeight: FontWeight.w700)),
+      const SizedBox(height: 6),
+      for (final change in _rates)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 6),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(
+                change.newRateBps > change.oldRateBps
+                    ? Icons.trending_up_rounded
+                    : Icons.trending_down_rounded,
+                size: 18,
+                color: change.newRateBps > change.oldRateBps
+                    ? _badColor
+                    : _goodColor,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  '${rateBpsLabel(change.oldRateBps)} → '
+                  '${rateBpsLabel(change.newRateBps)} from '
+                  '${_date(change.effectiveDate)}. '
+                  '${change.keptEmi ? 'EMI kept; tenure ${change.oldTenureMonths ?? '?'} → ${change.newTenureMonths ?? '?'} months.' : 'Tenure kept; EMI ${change.oldEmiMinor == null ? '?' : _money(change.oldEmiMinor!, currency)} → ${change.newEmiMinor == null ? '?' : _money(change.newEmiMinor!, currency)}.'}',
+                  style: TextStyle(color: AppColors.ink, fontSize: 12.5),
+                ),
+              ),
+            ],
+          ),
+        ),
+    ];
+  }
+
+  List<Widget> _historySection(Loan loan) {
+    final currency = loan.currencyCode;
+    final history = _history;
+    final header = <Widget>[
+      const SizedBox(height: 16),
+      Text(loan.isLiability ? 'History' : 'Money sent and received',
+          style: const TextStyle(fontWeight: FontWeight.w700)),
+      const SizedBox(height: 6),
+    ];
+    if (_historyError != null) {
+      return [
+        ...header,
+        Text(_historyError!,
+            style: const TextStyle(color: _badColor, fontSize: 12)),
+      ];
+    }
+    if (history == null) {
+      return [
+        ...header,
+        const LinearProgressIndicator(minHeight: 2),
+      ];
+    }
+    if (history.isEmpty) {
+      return [
+        ...header,
+        Text(
+          loan.isLiability
+              ? 'No payments recorded yet. Use Record payment after each EMI.'
+              : 'Nothing recorded yet.',
+          style: TextStyle(color: AppColors.inkSoft, fontSize: 12.5),
+        ),
+      ];
+    }
+
+    final out = loan.isLiability
+        ? history.where((m) =>
+            m.kind == LoanMovementKind.paid ||
+            m.kind == LoanMovementKind.paidOff)
+        : history.where((m) => m.kind == LoanMovementKind.repaid);
+    final principal = out.fold<int>(0, (sum, m) => sum + m.principalMinor);
+    final interest = out.fold<int>(0, (sum, m) => sum + m.interestMinor);
+    final shown = history;
+
+    return [
+      ...header,
+      if (out.isNotEmpty)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Text(
+            '${loan.isLiability ? 'Paid so far' : 'Received back'}: '
+            '${_money(principal + interest, currency)} '
+            '(${_money(principal, currency)} principal'
+            '${interest > 0 ? ', ${_money(interest, currency)} interest' : ''}) '
+            'in ${out.length} ${out.length == 1 ? 'payment' : 'payments'}.',
+            style: TextStyle(color: AppColors.ink, fontSize: 13),
+          ),
+        ),
+      Container(
+        decoration: BoxDecoration(
+          border: Border.all(color: AppColors.outline),
+          borderRadius: BorderRadius.circular(14),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Column(
+          children: [
+            for (var i = 0; i < shown.length; i++) ...[
+              if (i > 0) const Divider(height: 1, color: AppColors.outline),
+              _movementRow(loan, shown[i]),
+            ],
+          ],
+        ),
+      ),
+    ];
+  }
+
+  Widget _movementRow(Loan loan, LoanMovement movement) {
+    final currency = loan.currencyCode;
+    final incoming = movement.kind == LoanMovementKind.received ||
+        movement.kind == LoanMovementKind.repaid;
+    final colour = incoming ? _goodColor : AppColors.ink;
+    final other = movement.otherAccountId;
+    final where = other == null
+        ? ''
+        : ' · ${incoming ? 'into' : 'from'} ${_accountName(other)}';
+    return InkWell(
+      onTap: () => _openMovement(movement),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        child: Row(
+          children: [
+            Icon(
+              incoming ? Icons.south_west_rounded : Icons.north_east_rounded,
+              size: 18,
+              color: incoming ? _goodColor : AppColors.violet,
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(loanMovementLabel(movement.kind, loan),
+                      style: const TextStyle(
+                          fontWeight: FontWeight.w600, fontSize: 13.5)),
+                  Text('${_date(movement.date)}$where',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style:
+                          TextStyle(color: AppColors.inkSoft, fontSize: 12)),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Text(
+                  '${incoming ? '+' : ''}${_money(movement.totalMinor, currency)}',
+                  style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 13.5,
+                      color: colour),
+                ),
+                if (movement.principalMinor > 0 &&
+                    (movement.interestMinor > 0 || movement.chargesMinor > 0))
+                  Text(
+                    [
+                      _money(movement.principalMinor, currency),
+                      if (movement.interestMinor > 0)
+                        '${_money(movement.interestMinor, currency)} int.',
+                      if (movement.chargesMinor > 0)
+                        '${_money(movement.chargesMinor, currency)} charges',
+                    ].join(' + '),
+                    style: TextStyle(color: AppColors.inkSoft, fontSize: 11),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  void dispose() {
+    _lump.dispose();
+    _extra.dispose();
+    super.dispose();
+  }
+
   Widget _fact(String label, String value) {
     return SizedBox(
       width: 150,
@@ -1952,15 +2314,6 @@ class _LoanDetailsDialogState extends State<_LoanDetailsDialog> {
         ),
         if (!done && loan.isLiability && loan.hasInstalments)
           const PopupMenuItem(
-            value: _DetailAction.extra,
-            child: ListTile(
-              leading: Icon(Icons.savings_outlined),
-              title: Text('Pay extra'),
-              contentPadding: EdgeInsets.zero,
-            ),
-          ),
-        if (!done && loan.isLiability && loan.hasInstalments)
-          const PopupMenuItem(
             value: _DetailAction.rate,
             child: ListTile(
               leading: Icon(Icons.percent_rounded),
@@ -1990,102 +2343,208 @@ class _LoanDetailsDialogState extends State<_LoanDetailsDialog> {
       ],
     ];
 
-    return AlertDialog(
-      titlePadding: const EdgeInsets.fromLTRB(24, 16, 8, 0),
-      title: Row(
-        children: [
-          Expanded(child: Text(loan.name)),
-          if (menu.isNotEmpty)
-            PopupMenuButton<_DetailAction>(
-              tooltip: 'More',
-              icon: const Icon(Icons.more_vert),
-              onSelected: (action) => Navigator.of(context).pop(action),
-              itemBuilder: (_) => menu,
-            ),
-          IconButton(
-            tooltip: 'Close',
-            onPressed: () => Navigator.of(context).pop(),
-            icon: const Icon(Icons.close),
-          ),
-        ],
-      ),
-      content: SizedBox(
-        width: 560,
-        child: LoadOnScroll(
-          onNearEnd: _nearEnd,
-          ahead: 400,
-          child: SingleChildScrollView(
-          // Room for the first field's label, which sits above its box.
-          padding: const EdgeInsets.only(top: 8),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(loan.subtitle,
-                  style: const TextStyle(
-                      color: AppColors.inkSoft, fontSize: 14)),
-              const SizedBox(height: 14),
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFF6F5FF),
-                  borderRadius: BorderRadius.circular(18),
-                ),
-                child: Wrap(
-                spacing: 12,
-                runSpacing: 16,
-                children: [
-                  _fact(loan.isLiability ? 'Left to pay' : 'Left to receive',
-                      _money(loan.outstandingMinor, currency)),
-                  _fact('Original amount',
-                      _money(loan.principalMinor, currency)),
-                  _fact('Repaid', '${(loan.repaidFraction * 100).floor()}%'),
-                  _fact('Interest', loan.rateLabel),
-                  if (loan.hasInstalments)
-                    _fact('Monthly EMI', _money(loan.emiMinor!, currency)),
-                  if (loan.nextDueDate != null && !done)
-                    _fact('Next due', _date(loan.nextDueDate!)),
-                ],
-              )),
-              if (loan.notes != null && loan.notes!.isNotEmpty) ...[
-                const SizedBox(height: 12),
-                Text(loan.notes!,
-                    style: TextStyle(color: AppColors.ink, fontSize: 13)),
-              ],
-              if (_rates.isNotEmpty) ..._rateHistorySection(loan),
-              ..._historySection(loan),
-              if (loan.hasInstalments && !done) ..._scheduleSection(loan, schedule),
-              if (loan.hasInstalments && !done && schedule.paysOff)
-                ..._whatIfSection(loan, today),
-              if (!loan.hasInstalments && !done && loan.annualRateBps > 0) ...[
-                const SizedBox(height: 12),
-                Text(
-                  'No EMI is set, so there is no schedule. Add an EMI under '
-                  'Edit to see one.',
-                  style: TextStyle(color: AppColors.inkSoft, fontSize: 12),
-                ),
-              ],
-            ],
-          ),
+    final canPayExtra = !done && loan.isLiability && loan.hasInstalments;
+    final interestPaid = (_history ?? const <LoanMovement>[])
+        .fold<int>(0, (t, m) => t + m.interestMinor);
+    final subline = [
+      'of ${_money(loan.principalMinor, currency)} '
+          '${loan.isLiability ? 'borrowed' : 'lent'}',
+      if (loan.hasInstalments && !done && schedule.paysOff)
+        '${schedule.months} EMI${schedule.months == 1 ? '' : 's'} left',
+      if (!done && schedule.payoffDate != null && loan.hasInstalments)
+        'ends ${DateFormat('MMM yyyy').format(schedule.payoffDate!)}',
+      if (done) loan.isClosed ? 'closed' : 'fully repaid',
+    ].join(' · ');
+    final facts = <(String, String, Color)>[
+      if (loan.hasInstalments && !done)
+        ('Next EMI', _money(loan.emiMinor!, currency), AppColors.ink),
+      if (loan.nextDueDate != null && !done)
+        ('On', DateFormat('d MMM').format(loan.nextDueDate!), AppColors.ink),
+      ('Interest', loan.rateLabel, AppColors.ink),
+      if (interestPaid > 0)
+        ('Interest paid', _money(interestPaid, currency),
+            const Color(0xFFC026A3)),
+    ];
+
+    return GradientBackdrop(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppBar(
+          backgroundColor: Colors.transparent,
+          title: Text(loan.name),
+          actions: [
+            if (menu.isNotEmpty)
+              PopupMenuButton<_DetailAction>(
+                tooltip: 'More',
+                icon: const Icon(Icons.more_vert),
+                onSelected: (action) => Navigator.of(context).pop(action),
+                itemBuilder: (_) => menu,
+              ),
+          ],
         ),
-        ),
-      ),
-      actions: widget.canEdit && !done
-          ? [
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton.icon(
-                  onPressed: () =>
-                      Navigator.of(context).pop(_DetailAction.pay),
-                  icon: const Icon(Icons.add_card_outlined),
-                  label: Text(loan.isLiability
-                      ? 'Record payment'
-                      : 'Record repayment'),
+        body: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 680),
+            child: LoadOnScroll(
+              onNearEnd: _nearEnd,
+              ahead: 400,
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(20, 4, 20, 32),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(loan.subtitle,
+                        style: const TextStyle(
+                            color: AppColors.inkSoft, fontSize: 14)),
+                    const SizedBox(height: 14),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(18),
+                      decoration: BoxDecoration(
+                        gradient: AppGradients.heroSoft,
+                        borderRadius: BorderRadius.circular(22),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                              loan.isLiability
+                                  ? 'Left to pay'
+                                  : 'Left to receive',
+                              style: const TextStyle(
+                                  color: AppColors.inkSoft, fontSize: 13)),
+                          FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: Alignment.centerLeft,
+                            child: Text(
+                                _money(loan.outstandingMinor, currency),
+                                style: const TextStyle(
+                                    fontWeight: FontWeight.w800,
+                                    fontSize: 32)),
+                          ),
+                          Text(subline,
+                              style: const TextStyle(
+                                  color: AppColors.inkSoft, fontSize: 12.5)),
+                          const SizedBox(height: 12),
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(4),
+                            child: LinearProgressIndicator(
+                              value: loan.repaidFraction.clamp(0.0, 1.0),
+                              minHeight: 8,
+                              backgroundColor:
+                                  Colors.white.withValues(alpha: 0.8),
+                              color: const Color(0xFF15803D),
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                              '${(loan.repaidFraction * 100).floor()}% '
+                              '${loan.isLiability ? 'paid off' : 'received back'}',
+                              style: const TextStyle(
+                                  color: AppColors.inkSoft, fontSize: 12)),
+                          const SizedBox(height: 14),
+                          Wrap(
+                            spacing: 12,
+                            runSpacing: 12,
+                            children: [
+                              for (final (label, value, color) in facts)
+                                Container(
+                                  constraints:
+                                      const BoxConstraints(minWidth: 96),
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 12, vertical: 9),
+                                  decoration: BoxDecoration(
+                                    color:
+                                        Colors.white.withValues(alpha: 0.75),
+                                    borderRadius: BorderRadius.circular(14),
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(label,
+                                          style: const TextStyle(
+                                              color: AppColors.inkSoft,
+                                              fontSize: 11.5)),
+                                      Text(value,
+                                          style: TextStyle(
+                                              fontWeight: FontWeight.w800,
+                                              color: color)),
+                                    ],
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (widget.canEdit && !done) ...[
+                      const SizedBox(height: 14),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: SizedBox(
+                              height: 48,
+                              child: FilledButton.icon(
+                                onPressed: () => Navigator.of(context)
+                                    .pop(_DetailAction.pay),
+                                icon: const Icon(Icons.add_card_outlined),
+                                label: Text(loan.isLiability
+                                    ? (loan.hasInstalments
+                                        ? 'Record EMI'
+                                        : 'Record payment')
+                                    : 'Record repayment'),
+                              ),
+                            ),
+                          ),
+                          if (canPayExtra) ...[
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: SizedBox(
+                                height: 48,
+                                child: OutlinedButton.icon(
+                                  style: OutlinedButton.styleFrom(
+                                      backgroundColor: Colors.white),
+                                  onPressed: () => Navigator.of(context)
+                                      .pop(_DetailAction.extra),
+                                  icon: const Icon(Icons.savings_outlined),
+                                  label: const Text('Pay extra'),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ],
+                    if (loan.notes != null && loan.notes!.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      Text(loan.notes!,
+                          style: TextStyle(color: AppColors.ink, fontSize: 13)),
+                    ],
+                    if (_rates.isNotEmpty) ..._rateHistorySection(loan),
+                    ..._historySection(loan),
+                    if (loan.hasInstalments && !done)
+                      ..._scheduleSection(loan, schedule),
+                    if (loan.hasInstalments && !done && schedule.paysOff)
+                      ..._whatIfSection(loan, today),
+                    if (!loan.hasInstalments &&
+                        !done &&
+                        loan.annualRateBps > 0) ...[
+                      const SizedBox(height: 12),
+                      Text(
+                        'No EMI is set, so there is no schedule. Add an EMI '
+                        'under Edit to see one.',
+                        style:
+                            TextStyle(color: AppColors.inkSoft, fontSize: 12),
+                      ),
+                    ],
+                  ],
                 ),
               ),
-            ]
-          : null,
+            ),
+          ),
+        ),
+      ),
     );
   }
 
