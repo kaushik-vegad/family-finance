@@ -4,6 +4,7 @@ import '../models/money_format.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'transactions_screen.dart';
 import 'account_screen.dart';
@@ -14,6 +15,7 @@ import 'recurring_screen.dart';
 import 'categories_screen.dart';
 import 'forecast_screen.dart';
 import 'investments_screen.dart';
+import 'household_setup_screen.dart';
 import 'loans_screen.dart';
 import 'net_worth_screen.dart';
 import 'reminders_screen.dart';
@@ -256,6 +258,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         (personalWorkspace ?? _households.first)['id'] as String;
     _refresh();
     _loadProfileSummary();
+    _maybeShowWelcome();
   }
 
   @override
@@ -1493,129 +1496,61 @@ class _DashboardScreenState extends State<DashboardScreen> {
     await _refresh();
   }
 
-  Future<void> _createFamilyWorkspace() async {
-    final nameController = TextEditingController();
-    var currency = _household?['base_currency']?.toString() ?? 'INR';
-    final result = await showDialog<Map<String, String>>(
-      context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          title: const Text('Create Family Workspace'),
-          content: SizedBox(
-            width: 420,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: nameController,
-                  autofocus: true,
-                  maxLength: 80,
-                  decoration: const InputDecoration(
-                    labelText: 'Family Workspace name',
-                    hintText: 'e.g. Patel Family',
-                  ),
-                ),
-                const SizedBox(height: 12),
-                DropdownButtonFormField<String>(
-                  initialValue: currency,
-                  decoration: const InputDecoration(labelText: 'Base currency'),
-                  items: const [
-                    'INR',
-                    'USD',
-                    'EUR',
-                    'GBP',
-                    'AED',
-                    'CAD',
-                    'AUD',
-                    'SGD'
-                  ]
-                      .map((code) =>
-                          DropdownMenuItem(
-                              value: code, child: Text(currencyLabel(code))))
-                      .toList(),
-                  onChanged: (value) =>
-                      setDialogState(() => currency = value ?? 'INR'),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-                onPressed: () => Navigator.pop(dialogContext),
-                child: const Text('Cancel')),
-            FilledButton(
-              onPressed: () {
-                final name = nameController.text.trim();
-                if (name.length < 2) return;
-                Navigator.pop(
-                    dialogContext, {'name': name, 'currency': currency});
-              },
-              child: const Text('Create'),
-            ),
-          ],
-        ),
+  /// Create or join a Family Workspace on its own page. As a welcome it
+  /// also offers to carry on with just the Personal Workspace.
+  Future<void> _openWorkspaceSetup({bool welcome = false}) async {
+    final name = _profileDisplayName?.trim() ?? '';
+    var done = false;
+    await _pushPage(
+      welcome ? '' : 'Family Workspace',
+      WorkspaceSetupView(
+        title: welcome
+            ? (name.isEmpty ? 'Welcome' : 'Welcome, ${name.split(' ').first}')
+            : 'Share with family',
+        subtitle: welcome
+            ? 'Your Personal Workspace is ready. Want to share money with '
+                'family too?'
+            : 'Shared accounts, budget and goals. Your personal accounts '
+                'stay private.',
+        defaultCurrency: _household?['base_currency']?.toString() ?? 'INR',
+        onStart: welcome ? () => Navigator.of(context).pop() : null,
+        onReady: (householdId, {required created}) async {
+          if (done) return;
+          done = true;
+          Navigator.of(context).pop();
+          _show(created
+              ? 'Family Workspace created.'
+              : 'You joined the Family Workspace.');
+          await _reloadWorkspaces(selectWorkspaceId: householdId);
+          if (created && mounted) await _inviteMember();
+        },
       ),
     );
-    nameController.dispose();
-    if (!mounted || result == null) return;
-    try {
-      final householdId = await _client.rpc('create_household', params: {
-        'p_name': result['name'],
-        'p_base_currency': result['currency'],
-      });
-      _show('Family Workspace created.');
-      await _reloadWorkspaces(selectWorkspaceId: householdId.toString());
-    } on PostgrestException catch (error) {
-      _show(error.message);
-    } catch (error) {
-      _show('Could not create Family Workspace: $error');
-    }
   }
 
-  Future<void> _joinFamilyWorkspace() async {
-    final codeController = TextEditingController();
-    final code = await showDialog<String>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Join Family Workspace'),
-        content: SizedBox(
-          width: 420,
-          child: TextField(
-            controller: codeController,
-            autofocus: true,
-            decoration: const InputDecoration(
-              labelText: 'Invitation code',
-              hintText: 'Paste the one-time invitation code',
-            ),
-          ),
-        ),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(dialogContext),
-              child: const Text('Cancel')),
-          FilledButton(
-            onPressed: () =>
-                Navigator.pop(dialogContext, codeController.text.trim()),
-            child: const Text('Join'),
-          ),
-        ],
-      ),
-    );
-    codeController.dispose();
-    if (!mounted || code == null) return;
-    if (code.length < 32) {
-      _show('Enter the complete invitation code.');
+  /// New users see the welcome once: only a Personal Workspace, no accounts
+  /// yet, and not shown before on this device.
+  Future<void> _maybeShowWelcome() async {
+    final user = _client.auth.currentUser;
+    if (user == null ||
+        _households.length != 1 ||
+        _households.first['workspace_type'] != 'personal') {
       return;
     }
     try {
-      final householdId = await _client
-          .rpc('accept_household_invite', params: {'p_token': code});
-      _show('You joined the Family Workspace.');
-      await _reloadWorkspaces(selectWorkspaceId: householdId.toString());
-    } on PostgrestException catch (error) {
-      _show(error.message);
-    } catch (error) {
-      _show('Could not join Family Workspace: $error');
+      final prefs = await SharedPreferences.getInstance();
+      final key = 'welcome_seen_${user.id}';
+      if (prefs.getBool(key) == true) return;
+      final any = await _client
+          .from('accounts')
+          .select('id')
+          .eq('household_id', _households.first['id'])
+          .limit(1);
+      await prefs.setBool(key, true);
+      if (any.isNotEmpty || !mounted) return;
+      await _openWorkspaceSetup(welcome: true);
+    } catch (_) {
+      // The welcome is a nicety; the app works without it.
     }
   }
 
@@ -2480,8 +2415,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
             onOpened: () => _loadProfileSummary(),
             onSelected: (value) async {
               if (value == 'invite') await _inviteMember();
-              if (value == 'create_family') await _createFamilyWorkspace();
-              if (value == 'join_family') await _joinFamilyWorkspace();
+              if (value == 'create_family' || value == 'join_family') {
+                await _openWorkspaceSetup();
+              }
               if (value == 'members') await _manageMembers();
               if (value == 'settings') _selectSection(FinanceSection.settings);
               if (value == 'speed') await _showSpeedCheck();
