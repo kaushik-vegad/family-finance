@@ -19,12 +19,17 @@ class YearlyTrendsScreen extends StatefulWidget {
     required this.householdName,
     required this.accounts,
     required this.initialCurrency,
+    this.onOpenMonth,
   });
 
   final String householdId;
   final String householdName;
   final List<Map<String, dynamic>> accounts;
   final String initialCurrency;
+
+  /// Opens Cash flow for one month (its first day). The month rows are
+  /// tappable only when this is given.
+  final void Function(DateTime month)? onOpenMonth;
 
   @override
   State<YearlyTrendsScreen> createState() => _YearlyTrendsScreenState();
@@ -50,6 +55,27 @@ class _YearlyTrendsScreenState extends State<YearlyTrendsScreen> {
     _currency = widget.initialCurrency;
     _year = DateTime.now().year;
     _loadYear();
+    _loadFirstYear();
+  }
+
+  /// The year of the first entry: only years from then on are offered.
+  int? _firstYear;
+
+  Future<void> _loadFirstYear() async {
+    try {
+      final rows = await _client
+          .from('transactions')
+          .select('transaction_date')
+          .eq('household_id', widget.householdId)
+          .order('transaction_date', ascending: true)
+          .limit(1);
+      final first = rows.isEmpty
+          ? null
+          : DateTime.tryParse(rows.first['transaction_date'].toString());
+      if (mounted) setState(() => _firstYear = first?.year);
+    } catch (_) {
+      // Without it, the last few years are offered.
+    }
   }
 
   @override
@@ -63,7 +89,9 @@ class _YearlyTrendsScreenState extends State<YearlyTrendsScreen> {
 
   List<int> get _availableYears {
     final currentYear = DateTime.now().year;
-    return List<int>.generate(10, (index) => currentYear - index);
+    final first = math.max(
+        currentYear - 20, math.min(currentYear, _firstYear ?? currentYear - 2));
+    return [for (var y = currentYear; y >= first; y--) y];
   }
 
   DateTime get _queryStart => DateTime(_year - 1, 1, 1);
@@ -232,10 +260,10 @@ class _YearlyTrendsScreenState extends State<YearlyTrendsScreen> {
   String _money(int minor) {
     final amount = minor / 100;
     try {
-      return moneyFormat(_currency, decimalDigits: 2)
+      return moneyFormat(_currency, decimalDigits: 0)
           .format(amount);
     } catch (_) {
-      return '$_currency ${amount.toStringAsFixed(2)}';
+      return '$_currency ${amount.toStringAsFixed(0)}';
     }
   }
 
@@ -353,7 +381,7 @@ class _YearlyTrendsScreenState extends State<YearlyTrendsScreen> {
     }
 
     return _sectionCard(
-      title: 'Monthly income vs expenses',
+      title: 'Month by month',
       icon: Icons.bar_chart_rounded,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -446,7 +474,12 @@ class _YearlyTrendsScreenState extends State<YearlyTrendsScreen> {
                               Text(
                                 DateFormat('MMMMM').format(item.month),
                                 style: TextStyle(
-                                  color: AppColors.inkSoft,
+                                  color: _isThisMonth(item.month)
+                                      ? AppColors.ink
+                                      : AppColors.inkSoft,
+                                  fontWeight: _isThisMonth(item.month)
+                                      ? FontWeight.w800
+                                      : FontWeight.w400,
                                   fontSize: 11,
                                 ),
                               ),
@@ -472,7 +505,11 @@ class _YearlyTrendsScreenState extends State<YearlyTrendsScreen> {
             ),
           ] else ...[
             const SizedBox(height: 8),
-            Text('Tap a month for its figures.',
+            Text(
+                months.any((m) => m.income == 0 && m.expenses == 0)
+                    ? 'Shaded months: no entries yet, so not counted as zero. '
+                        'Tap a month for its figures.'
+                    : 'Tap a month for its figures.',
                 style: TextStyle(color: AppColors.inkSoft, fontSize: 12.5)),
           ],
         ],
@@ -647,125 +684,146 @@ class _YearlyTrendsScreenState extends State<YearlyTrendsScreen> {
       ? '1 Jan $_year – ${DateFormat('d MMM yyyy').format(_rangeEnd)}'
       : '1 Jan $_year – 31 Dec $_year';
 
-  Widget _monthlyBreakdown() {
-    final months = _monthlyTotals;
-    final activeMonths =
-        months.where((item) => item.income > 0 || item.expenses > 0).length;
-
-    return _sectionCard(
-      title: 'Month-by-month breakdown',
-      icon: Icons.calendar_month_outlined,
-      child: Column(
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  '$activeMonths active month${activeMonths == 1 ? '' : 's'} out of ${months.length}',
-                  style: TextStyle(color: AppColors.inkSoft, fontSize: 12),
-                ),
-              ),
-              Text('Net = income − expenses',
-                  style: TextStyle(color: AppColors.inkSoft, fontSize: 11)),
-            ],
-          ),
-          const SizedBox(height: 8),
-          const SizedBox(height: 4),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(16),
-            child: Container(
-              decoration: BoxDecoration(
-                border: Border.all(color: AppColors.outline),
-                borderRadius: BorderRadius.circular(16),
-              ),
-              child: Column(
-                children: [
-                  Container(
-                    color: AppColors.background,
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 14, vertical: 10),
-                    child: const Row(
-                      children: [
-                        Expanded(
-                            flex: 2,
-                            child: Text('Month',
-                                style: TextStyle(
-                                    fontWeight: FontWeight.w700,
-                                    fontSize: 13))),
-                        Expanded(
-                            flex: 3,
-                            child: Text('Income',
-                                textAlign: TextAlign.right,
-                                style: TextStyle(
-                                    fontWeight: FontWeight.w700,
-                                    fontSize: 13))),
-                        Expanded(
-                            flex: 3,
-                            child: Text('Expenses',
-                                textAlign: TextAlign.right,
-                                style: TextStyle(
-                                    fontWeight: FontWeight.w700,
-                                    fontSize: 13))),
-                        Expanded(
-                            flex: 3,
-                            child: Text('Net',
-                                textAlign: TextAlign.right,
-                                style: TextStyle(
-                                    fontWeight: FontWeight.w700,
-                                    fontSize: 13))),
-                      ],
-                    ),
-                  ),
-                  for (var i = 0; i < months.length; i++)
-                    _breakdownRow(months[i], i.isOdd),
-                ],
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
+  bool _isThisMonth(DateTime month) {
+    final now = DateTime.now();
+    return month.year == now.year && month.month == now.month;
   }
 
-  Widget _breakdownRow(_YearMonth item, bool shaded) {
-    final net = item.income - item.expenses;
-    final idle = item.income == 0 && item.expenses == 0;
-    final netColor = idle
-        ? AppColors.inkSoft
-        : (net < 0 ? _expenseColor : _incomeColor);
-    Widget cell(String text, int flex, {Color? color, bool bold = false}) =>
-        Expanded(
-          flex: flex,
-          child: Text(
-            text,
-            textAlign: TextAlign.right,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: bold ? FontWeight.w700 : FontWeight.w400,
-              color: idle ? AppColors.inkSoft.withValues(alpha: 0.6) : color,
+  /// Months with entries, newest first: in, out, net. A tap opens that
+  /// month in Cash flow. Months with no entries are named in one line.
+  Widget _monthList() {
+    final months = _monthlyTotals;
+    final active = [
+      for (final m in months)
+        if (m.income != 0 || m.expenses != 0) m,
+    ].reversed.toList();
+    final idle = [
+      for (final m in months)
+        if (m.income == 0 &&
+            m.expenses == 0 &&
+            !m.month.isAfter(DateTime.now()))
+          m.month,
+    ];
+    String idleLabel() {
+      if (idle.isEmpty) return '';
+      // Runs of empty months: "Jan – Aug", "Mar".
+      final runs = <String>[];
+      var start = idle.first;
+      var prev = idle.first;
+      void close() => runs.add(start == prev
+          ? DateFormat('MMM').format(start)
+          : '${DateFormat('MMM').format(start)} – ${DateFormat('MMM').format(prev)}');
+      for (final m in idle.skip(1)) {
+        if (m.month == prev.month + 1) {
+          prev = m;
+        } else {
+          close();
+          start = m;
+          prev = m;
+        }
+      }
+      close();
+      return '${runs.join(', ')}: no entries.';
+    }
+
+    const head = TextStyle(color: AppColors.inkSoft, fontSize: 12);
+    Widget row(List<Widget> cells, {VoidCallback? onTap, bool last = false}) =>
+        InkWell(
+          onTap: onTap,
+          child: Container(
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            decoration: BoxDecoration(
+              border: last
+                  ? null
+                  : const Border(bottom: BorderSide(color: AppColors.outline)),
             ),
+            child: Row(children: cells),
           ),
         );
-    return Container(
-      color: shaded ? AppColors.background.withValues(alpha: 0.5) : Colors.white,
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-      child: Row(
+    Widget amount(String text, Color color, {bool bold = false}) => Expanded(
+          flex: 10,
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerRight,
+            child: Text(text,
+                style: TextStyle(
+                    fontSize: 13.5,
+                    color: color,
+                    fontWeight: bold ? FontWeight.w700 : FontWeight.w500)),
+          ),
+        );
+    final tappable = widget.onOpenMonth != null;
+
+    return SoftCard(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Expanded(
-            flex: 2,
-            child: Text(
-              DateFormat('MMM').format(item.month),
-              style: TextStyle(
-                  fontWeight: FontWeight.w600,
-                  color: idle ? AppColors.inkSoft : AppColors.ink),
+          Container(
+            padding: const EdgeInsets.fromLTRB(0, 10, 0, 8),
+            decoration: const BoxDecoration(
+                border: Border(bottom: BorderSide(color: AppColors.outline))),
+            child: Row(
+              children: [
+                const Expanded(flex: 8, child: Text('Month', style: head)),
+                const Expanded(
+                    flex: 10,
+                    child: Text('In', textAlign: TextAlign.right, style: head)),
+                const Expanded(
+                    flex: 10,
+                    child:
+                        Text('Out', textAlign: TextAlign.right, style: head)),
+                const Expanded(
+                    flex: 10,
+                    child:
+                        Text('Net', textAlign: TextAlign.right, style: head)),
+                SizedBox(width: tappable ? 20 : 0),
+              ],
             ),
           ),
-          cell(_money(item.income), 3, color: _incomeColor),
-          cell(_money(item.expenses), 3, color: _expenseColor),
-          cell('${net < 0 ? '−' : '+'}${_money(net.abs())}', 3,
-              color: netColor, bold: true),
+          if (active.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 16),
+              child: Text('No entries in this year.'),
+            ),
+          for (final (i, m) in active.indexed)
+            row(
+              [
+                Expanded(
+                  flex: 8,
+                  child: Text(DateFormat('MMM').format(m.month),
+                      style: const TextStyle(fontWeight: FontWeight.w800)),
+                ),
+                amount(_money(m.income), _incomeColor),
+                amount(_money(m.expenses), _expenseColor),
+                amount(
+                    '${m.income - m.expenses < 0 ? '−' : '+'}'
+                    '${_money((m.income - m.expenses).abs())}',
+                    m.income - m.expenses < 0
+                        ? AppColors.negative
+                        : _incomeColor,
+                    bold: true),
+                if (tappable)
+                  const SizedBox(
+                    width: 20,
+                    child: Icon(Icons.chevron_right_rounded,
+                        size: 18, color: AppColors.violet),
+                  ),
+              ],
+              onTap: tappable ? () => widget.onOpenMonth!(m.month) : null,
+              last: i == active.length - 1,
+            ),
+          Padding(
+            padding: const EdgeInsets.only(top: 4, bottom: 6),
+            child: Text(
+              [
+                if (idleLabel().isNotEmpty) idleLabel(),
+                if (tappable && active.isNotEmpty)
+                  'Tap a month to open its Cash flow.',
+              ].join(' '),
+              style: TextStyle(color: AppColors.inkSoft, fontSize: 12.5),
+            ),
+          ),
         ],
       ),
     );
@@ -850,6 +908,8 @@ class _YearlyTrendsScreenState extends State<YearlyTrendsScreen> {
                 const SizedBox(height: 16),
                 _monthlyChart(),
                 const SizedBox(height: 16),
+                _monthList(),
+                const SizedBox(height: 16),
                 LayoutBuilder(builder: (context, c) {
                   if (c.maxWidth < 900) {
                     return Column(children: [
@@ -867,12 +927,11 @@ class _YearlyTrendsScreenState extends State<YearlyTrendsScreen> {
                     ],
                   );
                 }),
-                const SizedBox(height: 16),
-                _monthlyBreakdown(),
                 const SizedBox(height: 12),
                 Text(
-                  'Reporting note: transfers are excluded. Reversal entries and the original transactions they reverse are excluded from yearly totals. Data is limited to transactions visible under your household role. Currency totals are kept separate and are not converted. The current year includes activity through today only.',
-                  style: TextStyle(color: AppColors.inkSoft, fontSize: 11),
+                  'Transfers between your own accounts and entries you '
+                  'reversed are not counted.',
+                  style: TextStyle(color: AppColors.inkSoft, fontSize: 11.5),
                 ),
               ],
             ],

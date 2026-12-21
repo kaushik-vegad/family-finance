@@ -1940,6 +1940,25 @@ class _DashboardScreenState extends State<DashboardScreen> {
         householdName: household['name'] as String? ?? 'My household',
         accounts: List<Map<String, dynamic>>.from(_accounts),
         initialCurrency: currency,
+        onOpenMonth: (month) {
+          final now = DateTime.now();
+          final last = DateTime(month.year, month.month + 1, 0);
+          unawaited(_pushPage(
+            DateFormat('MMMM yyyy').format(month),
+            CashFlowScreen(
+              householdId: household['id'] as String,
+              householdName: household['name'] as String? ?? 'My household',
+              accounts: List<Map<String, dynamic>>.from(_accounts),
+              initialCurrency: currency,
+              initialRange: DateTimeRange(
+                start: month,
+                end: last.isAfter(now)
+                    ? DateTime(now.year, now.month, now.day)
+                    : last,
+              ),
+            ),
+          ));
+        },
       );
     }
 

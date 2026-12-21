@@ -24,12 +24,17 @@ class CashFlowScreen extends StatefulWidget {
     required this.householdName,
     required this.accounts,
     required this.initialCurrency,
+    this.initialRange,
   });
 
   final String householdId;
   final String householdName;
   final List<Map<String, dynamic>> accounts;
   final String initialCurrency;
+
+  /// Opens on these dates (e.g. one month from Yearly trends) instead of
+  /// this month.
+  final DateTimeRange? initialRange;
 
   @override
   State<CashFlowScreen> createState() => _CashFlowScreenState();
@@ -58,6 +63,10 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
   void initState() {
     super.initState();
     _currency = widget.initialCurrency.toUpperCase();
+    if (widget.initialRange != null) {
+      _period = 'Custom range';
+      _customRange = widget.initialRange;
+    }
     _loadReport();
   }
 
