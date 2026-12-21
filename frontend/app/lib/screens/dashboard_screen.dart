@@ -1982,10 +1982,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
             padding: const EdgeInsets.fromLTRB(20, 18, 20, 100),
             children: [
               _summarySection(currency),
-              if (_role != 'viewer') ...[
-                const SizedBox(height: 14),
-                _quickActions(),
-              ],
               ..._attentionAndComingUp(currency),
               const SizedBox(height: 14),
               _netWorthCard(currency),
@@ -2612,8 +2608,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final reversals = _monthReversalTotal(currency);
     final accounts =
         _accounts.where((row) => row['currency_code'] == currency).toList();
-    final household = _household;
-    final isFamily = household?['workspace_type'] == 'family';
 
     final hero = Container(
       padding: const EdgeInsets.all(22),
@@ -2631,36 +2625,17 @@ class _DashboardScreenState extends State<DashboardScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Expanded(
-                child: Text(
-                  household?['name'] as String? ?? 'My household',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600),
-                ),
-              ),
-              Text(isFamily ? 'Family' : 'Personal',
-                  style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 13,
-                      fontWeight: FontWeight.w500)),
-            ],
-          ),
-          const SizedBox(height: 18),
-          Text('Money you can spend · ${currencyLabel(currency)}',
-              style: const TextStyle(color: Colors.white, fontSize: 13)),
+          Text('Money you can spend',
+              style: TextStyle(
+                  color: Colors.white.withValues(alpha: 0.92),
+                  fontSize: 13.5)),
           const SizedBox(height: 4),
           FittedBox(
             fit: BoxFit.scaleDown,
             alignment: Alignment.centerLeft,
             child: Text(
-              _money(_spendableBalance(accounts) - _setAsideTotal(accounts),
+              _wholeMoney(
+                  _spendableBalance(accounts) - _setAsideTotal(accounts),
                   currency),
               style: const TextStyle(
                   color: Colors.white,
@@ -2673,7 +2648,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
           Text(
             _setAsideTotal(accounts) > 0
                 ? 'After ${_money(_setAsideTotal(accounts), currency)} set aside for goals'
-                : 'In your bank, cash and wallet accounts',
+                : 'In bank, cash and wallets',
             style: TextStyle(
                 color: Colors.white.withValues(alpha: 0.85), fontSize: 12),
           ),
@@ -2699,9 +2674,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 fit: BoxFit.scaleDown,
                 alignment: Alignment.centerLeft,
                 child: Text(
-                  _money(minor, currency),
+                  _wholeMoney(minor, currency),
                   style: TextStyle(
-                      fontSize: 20,
+                      fontSize: 17,
                       fontWeight: FontWeight.w700,
                       color: color),
                 ),
@@ -2711,16 +2686,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
         );
 
     final monthCard = SoftCard(
-      padding: const EdgeInsets.all(18),
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const CardTitle('This month'),
-          const SizedBox(height: 14),
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              figure('Money in', income, AppColors.skyText),
+              figure('Money in', income, AppColors.positive),
               const SizedBox(width: 12),
               figure('Money out', expenses, AppColors.pinkText),
               const SizedBox(width: 12),
@@ -2728,37 +2701,82 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   net < 0 ? AppColors.negative : AppColors.positive),
             ],
           ),
-          if (reversals != 0) ...[
-            const SizedBox(height: 12),
-            Text('Reversed this month: ${_money(reversals, currency)}',
-                style: const TextStyle(
-                    color: AppColors.inkSoft, fontSize: 12)),
-          ],
+          const SizedBox(height: 10),
+          const Divider(height: 1, color: AppColors.outline),
+          const SizedBox(height: 8),
+          Text(
+              reversals != 0
+                  ? 'This month · ${_wholeMoney(reversals, currency)} reversed, not counted'
+                  : 'This month',
+              style:
+                  const TextStyle(color: AppColors.inkSoft, fontSize: 12)),
         ],
       ),
     );
 
+    final greeting = Text(_greeting(),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: const TextStyle(color: AppColors.inkSoft, fontSize: 15));
+    final actions = _role != 'viewer' ? _quickActions() : null;
+
     return LayoutBuilder(builder: (context, constraints) {
       if (constraints.maxWidth > 700) {
-        return IntrinsicHeight(
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Expanded(flex: 5, child: hero),
-              const SizedBox(width: 14),
-              Expanded(flex: 6, child: monthCard),
-            ],
-          ),
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            greeting,
+            const SizedBox(height: 10),
+            IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(flex: 5, child: hero),
+                  const SizedBox(width: 14),
+                  Expanded(flex: 6, child: monthCard),
+                ],
+              ),
+            ),
+            if (actions != null) ...[const SizedBox(height: 14), actions],
+          ],
         );
       }
       return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          greeting,
+          const SizedBox(height: 10),
           hero,
+          if (actions != null) ...[const SizedBox(height: 14), actions],
           const SizedBox(height: 14),
           monthCard,
         ],
       );
     });
+  }
+
+  /// "Good evening, Asha · Personal" above the top card.
+  String _greeting() {
+    final hour = DateTime.now().hour;
+    final part = hour < 12
+        ? 'Good morning'
+        : hour < 17
+            ? 'Good afternoon'
+            : 'Good evening';
+    final first = (_profileDisplayName ?? '').trim().split(' ').first;
+    final where = _household?['workspace_type'] == 'family'
+        ? (_household?['name']?.toString() ?? 'Family')
+        : 'Personal';
+    return '${first.isEmpty ? part : '$part, $first'} · $where';
+  }
+
+  /// Rupees without paise, for the big figures on Home.
+  String _wholeMoney(int minor, String currency) {
+    try {
+      return moneyFormat(currency, decimalDigits: 0).format(minor / 100);
+    } catch (_) {
+      return _money(minor, currency);
+    }
   }
 
   Widget _netWorthCard(String currency) {
@@ -2917,7 +2935,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 Text(
                   left >= 0
                       ? '${_money(left, currency)} left · $daysLeft days'
-                      : '${_money(-left, currency)} over',
+                      : '${_wholeMoney(-left, currency)} over',
                   style: const TextStyle(
                       color: Colors.white,
                       fontWeight: FontWeight.w700,
@@ -2941,7 +2959,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     height: 8,
                     width: c.maxWidth * share,
                     decoration: BoxDecoration(
-                      color: Colors.white,
+                      // Over budget: a full rose bar, so it never reads as
+                      // empty against the light track.
+                      color: left < 0 ? const Color(0xFFFF4D8D) : Colors.white,
                       borderRadius: BorderRadius.circular(4),
                     ),
                   ),
@@ -2960,7 +2980,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
             const SizedBox(height: 6),
             Text(
               left < 0
-                  ? 'Over budget this month'
+                  ? 'Over budget · ${_wholeMoney(spent, currency)} spent of ${_wholeMoney(limit, currency)}'
                   : '${ahead ? 'Ahead of pace' : 'On track'} · about '
                       '${_money(perDay, currency)} a day',
               style: TextStyle(
