@@ -11,6 +11,7 @@ import '../models/credit_card_statement.dart'
 import '../models/investment.dart';
 import '../models/investment_auto.dart';
 import '../models/recurring_transaction.dart';
+import '../models/sip_schedule.dart';
 import '../services/investment_service.dart';
 import '../services/recurring_transaction_service.dart';
 import '../services/mutual_fund_service.dart';
@@ -19,10 +20,10 @@ import '../widgets/skeleton.dart';
 String _money(int minor, String currency) {
   final value = minor / 100;
   try {
-    return moneyFormat(currency, decimalDigits: 2)
+    return moneyFormat(currency, decimalDigits: 0)
         .format(value);
   } catch (_) {
-    return '$currency ${value.toStringAsFixed(2)}';
+    return '$currency ${value.toStringAsFixed(0)}';
   }
 }
 
@@ -39,30 +40,6 @@ const _holdingTypes = {'bank', 'cash', 'wallet'};
 Color? _gainColor(int? gain) {
   if (gain == null || gain == 0) return null;
   return gain > 0 ? _goodColor : _badColor;
-}
-
-IconData _assetIcon(String type) {
-  switch (type) {
-    case 'stocks':
-      return Icons.candlestick_chart_outlined;
-    case 'mutual_funds':
-      return Icons.pie_chart_outline_rounded;
-    case 'fixed_deposit':
-    case 'recurring_deposit':
-      return Icons.lock_clock_outlined;
-    case 'ppf_epf_nps':
-      return Icons.elderly_outlined;
-    case 'gold':
-      return Icons.diamond_outlined;
-    case 'bonds':
-      return Icons.receipt_long_outlined;
-    case 'real_estate':
-      return Icons.home_work_outlined;
-    case 'crypto':
-      return Icons.currency_bitcoin;
-    default:
-      return Icons.savings_outlined;
-  }
 }
 
 Widget _dropdown<T>({
@@ -326,8 +303,14 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
       'Account';
 
   Future<void> _addSip(_Holding holding) async {
-    final input = await showDialog<_SipInput>(
+    final input = await showModalBottomSheet<_SipInput>(
       context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(26))),
       builder: (_) => _AddSipDialog(
         fundName: holding.name,
         currency: holding.currency,
@@ -464,15 +447,20 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
     );
   }
 
+  /// True when the last save failed.
+  bool _lastRunFailed = false;
+
   Future<void> _run(Future<void> Function() action, {String? success}) async {
     if (_busy) return;
     setState(() => _busy = true);
+    _lastRunFailed = false;
     try {
       await action();
       await widget.onChanged();
       await _load();
       if (success != null) _toast(success);
     } catch (error) {
+      _lastRunFailed = true;
       _showProblem('Could not save: ${InvestmentService.describeError(error)}');
       await widget.onChanged();
       await _load();
@@ -645,17 +633,31 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
     });
   }
 
+  /// The investment's own page. An action chosen there runs here as before,
+  /// then the page opens again with the fresh figures, unless saving failed
+  /// (so the message saying why stays in view).
   Future<void> _openDetails(_Holding holding) async {
-    final outcome = await showDialog<_DetailsOutcome>(
-      context: context,
-      builder: (_) => _DetailsDialog(
-        holding: holding,
-        canEdit: _canEdit,
-        sips: _sipsOf(holding.id),
-        accountName: _accountName,
+    final outcome = await Navigator.of(context).push<_DetailsOutcome>(
+      MaterialPageRoute<_DetailsOutcome>(
+        builder: (_) => _DetailsDialog(
+          holding: holding,
+          canEdit: _canEdit,
+          sips: _sipsOf(holding.id),
+          accountName: _accountName,
+          transfers: _transfers[holding.id] ?? const [],
+        ),
       ),
     );
     if (outcome == null || !mounted) return;
+    _lastRunFailed = false;
+    await _runDetailAction(holding, outcome);
+    if (!mounted || _lastRunFailed) return;
+    final fresh = _holdings().where((h) => h.id == holding.id).firstOrNull;
+    if (fresh != null) await _openDetails(fresh);
+  }
+
+  Future<void> _runDetailAction(
+      _Holding holding, _DetailsOutcome outcome) async {
     switch (outcome.action) {
       case _DetailAction.addSip:
         await _addSip(holding);
@@ -708,10 +710,10 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
     return Scaffold(
       backgroundColor: Colors.transparent,
       floatingActionButton: _canEdit && !_loading && _error == null
-          ? FloatingActionButton.extended(
+          ? FloatingActionButton(
+              tooltip: 'Add investment',
               onPressed: _busy ? null : _add,
-              icon: const Icon(Icons.add),
-              label: const Text('Add investment'),
+              child: const Icon(Icons.add),
             )
           : null,
       body: _buildBody(),
@@ -768,8 +770,7 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
             children: [
               const ScreenTitle(
                 title: 'Investments',
-                subtitle: 'What you have put in, what it is worth, and your '
-                    'SIPs.',
+                subtitle: 'What you have put in and what it is worth.',
               ),
               const SizedBox(height: 14),
               if (_canEdit &&
@@ -808,9 +809,23 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
                 _emptyCard()
               else ...[
                 _summary(portfolio, currency),
-                const SizedBox(height: 14),
-                if (active.isNotEmpty) _allocation(active, currency),
-                const SizedBox(height: 14),
+                const SizedBox(height: 18),
+                if (active.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(4, 0, 4, 10),
+                    child: Row(
+                      children: [
+                        const Expanded(
+                          child: Text('Your investments',
+                              style: TextStyle(
+                                  fontWeight: FontWeight.w800, fontSize: 17)),
+                        ),
+                        Text('${active.length}',
+                            style: const TextStyle(
+                                color: AppColors.inkSoft, fontSize: 13)),
+                      ],
+                    ),
+                  ),
                 for (final h in active) _holdingCard(h),
                 if (closed.isNotEmpty) ...[
                   const SizedBox(height: 8),
@@ -824,6 +839,10 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
                   ),
                   if (_showClosed)
                     for (final h in closed) _holdingCard(h),
+                ],
+                if (active.length > 1) ...[
+                  const SizedBox(height: 8),
+                  _allocation(active, currency),
                 ],
               ],
             ],
@@ -982,26 +1001,6 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
     );
   }
 
-  String _valueNote(_Holding h) {
-    final rate = h.rateBps;
-    if (rate != null) {
-      return 'Worked out automatically: ${(rate / 100).toStringAsFixed(2)}% a '
-          'year, ${compoundingLabel(h.compounding).toLowerCase()}';
-    }
-    final date = h.stats.valueDate;
-    if (date == null) return 'No value yet. Showing what you put in.';
-    final age = daysBetween(date, _today);
-    final parts = <String>['Value as of ${_date(date)}'];
-    if (h.schemeCode != null && (h.units ?? 0) > 0) parts.add('NAV updates itself');
-    if (h.stats.newerFlowsCount > 0) {
-      parts.add('${h.stats.newerFlowsCount} money '
-          '${h.stats.newerFlowsCount == 1 ? 'move' : 'moves'} since');
-    } else if (age > 30) {
-      parts.add('$age days old');
-    }
-    return parts.join(' · ');
-  }
-
   bool _isStale(_Holding h) {
     final date = h.stats.valueDate;
     if (date == null) return !h.isClosed;
@@ -1009,54 +1008,51 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
         daysBetween(date, _today) > 30 && !h.isClosed;
   }
 
+  /// "SIP ₹10,000 · 5th · next 5 Jan" or with its step-up; "No SIP".
+  String _sipLine(_Holding h) {
+    final running = _sipsOf(h.id).where((r) => r.isActive).toList();
+    if (running.isEmpty) {
+      return _sipsOf(h.id).isEmpty ? 'No SIP' : 'SIP paused';
+    }
+    if (running.length > 1) {
+      final total = running.fold<int>(0, (t, r) => t + r.amountMinor);
+      return '${running.length} SIPs · ${_money(total, h.currency)} a month';
+    }
+    final sip = running.single;
+    final step = sip.stepUpBps != null
+        ? 'step-up ${(sip.stepUpBps! / 100).toStringAsFixed(sip.stepUpBps! % 100 == 0 ? 0 : 1)}% yearly'
+        : sip.stepUpMinor != null
+            ? 'step-up ${_money(sip.stepUpMinor!, h.currency)} yearly'
+            : 'next ${DateFormat('d MMM').format(sip.nextDueDate)}';
+    return 'SIP ${_money(sip.amountMinor, h.currency)} · '
+        '${ordinal(sip.nextDueDate.day)} · $step';
+  }
+
   Widget _holdingCard(_Holding h) {
     final stats = h.stats;
     final gain = stats.gainMinor;
-    final lines = <String>[
-      if (gain != null) _signedMoney(gain, h.currency),
-      if (stats.returnFraction != null) percentLabel(stats.returnFraction!),
-      if (stats.xirr != null) '${percentLabel(stats.xirr!)} a year',
-      if (_sipsOf(h.id).any((r) => r.isActive))
-        'SIP ${_money(_sipsOf(h.id).where((r) => r.isActive).fold<int>(0, (t, r) => t + r.amountMinor), h.currency)} a month',
-    ];
-
-    Widget pill(String label, VoidCallback onTap) => OutlinedButton(
-          onPressed: _busy ? null : onTap,
-          style: OutlinedButton.styleFrom(
-            visualDensity: VisualDensity.compact,
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-            side: const BorderSide(color: AppColors.outline),
-            shape: const StadiumBorder(),
-          ),
-          child: Text(label, style: const TextStyle(fontSize: 13)),
-        );
+    final hasSip = _sipsOf(h.id).any((r) => r.isActive);
+    final gainText = gain != null
+        ? _signedMoney(gain, h.currency)
+        : stats.hasValue
+            ? '—'
+            : 'No value yet';
 
     return Padding(
-      padding: const EdgeInsets.only(bottom: 14),
+      padding: const EdgeInsets.only(bottom: 12),
       child: SoftCard(
         padding: EdgeInsets.zero,
         child: InkWell(
           borderRadius: BorderRadius.circular(24),
           onTap: () => _openDetails(h),
           child: Padding(
-            padding: const EdgeInsets.all(18),
+            padding: const EdgeInsets.all(16),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Container(
-                      width: 42,
-                      height: 42,
-                      decoration: BoxDecoration(
-                        color: AppColors.background,
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                      child: Icon(_assetIcon(h.assetType),
-                          size: 22, color: AppColors.violet),
-                    ),
-                    const SizedBox(width: 12),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1064,67 +1060,69 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
                           Text(h.name,
                               style: const TextStyle(
                                   fontWeight: FontWeight.w700, fontSize: 15)),
-                          const SizedBox(height: 3),
+                          const SizedBox(height: 2),
                           Text(
                             [
                               assetTypeLabel(h.assetType),
                               if (h.institution != null) h.institution!,
                             ].join(' · '),
                             style: const TextStyle(
-                                color: AppColors.inkSoft, fontSize: 12),
+                                color: AppColors.inkSoft, fontSize: 12.5),
                           ),
                         ],
                       ),
                     ),
                     const SizedBox(width: 8),
-                    Text(
-                      _money(stats.currentMinor, h.currency),
-                      style: const TextStyle(
-                          fontWeight: FontWeight.w700, fontSize: 17),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        Text(_money(stats.currentMinor, h.currency),
+                            style: const TextStyle(
+                                fontWeight: FontWeight.w700, fontSize: 15)),
+                        const SizedBox(height: 2),
+                        Text(gainText,
+                            style: TextStyle(
+                                fontSize: 12.5,
+                                color: gain == null
+                                    ? (_isStale(h)
+                                        ? _badColor
+                                        : AppColors.inkSoft)
+                                    : _gainColor(gain))),
+                      ],
                     ),
                   ],
                 ),
-                const SizedBox(height: 14),
-                if (lines.isNotEmpty)
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 12, vertical: 6),
-                    decoration: BoxDecoration(
-                      color: AppColors.background,
-                      borderRadius: BorderRadius.circular(99),
-                    ),
-                    child: Text(
-                      lines.join(' · '),
-                      style: TextStyle(
-                        fontWeight: FontWeight.w600,
-                        fontSize: 13,
-                        color: _gainColor(gain),
-                      ),
-                    ),
+                const SizedBox(height: 10),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: hasSip
+                        ? const Color(0xFFF3EEFF)
+                        : const Color(0xFFF0EFFA),
+                    borderRadius: BorderRadius.circular(10),
                   ),
-                const SizedBox(height: 8),
-                Text(
-                  _valueNote(h),
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: _isStale(h) ? _badColor : AppColors.inkSoft,
-                  ),
-                ),
-                if (_canEdit && !h.isClosed) ...[
-                  const SizedBox(height: 12),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
                     children: [
-                      if (h.rateBps == null)
-                        pill('Update value', () => _updateValue(h)),
-                      pill('Invest', () => _moveMoney(h, moneyIn: true)),
-                      pill(
-                          _sipsOf(h.id).isEmpty ? '+ Add SIP' : '+ Another SIP',
-                          () => _addSip(h)),
+                      Icon(Icons.autorenew_rounded,
+                          size: 14,
+                          color: hasSip ? AppColors.violet : AppColors.inkSoft),
+                      const SizedBox(width: 6),
+                      Flexible(
+                        child: Text(
+                          _sipLine(h),
+                          style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                              color: hasSip
+                                  ? AppColors.violet
+                                  : AppColors.inkSoft),
+                        ),
+                      ),
                     ],
                   ),
-                ],
+                ),
               ],
             ),
           ),
@@ -1900,12 +1898,16 @@ class _DetailsDialog extends StatelessWidget {
     required this.canEdit,
     required this.sips,
     required this.accountName,
+    this.transfers = const [],
   });
 
   final _Holding holding;
   final bool canEdit;
   final List<RecurringTransaction> sips;
   final String Function(String id) accountName;
+
+  /// Money moved in (positive) and out (negative), for the history.
+  final List<HoldingTransfer> transfers;
 
   String _ordinal(int day) {
     if (day >= 11 && day <= 13) return '${day}th';
@@ -1917,15 +1919,37 @@ class _DetailsDialog extends StatelessWidget {
     };
   }
 
+  Widget _card({required Widget child}) => SoftCard(
+        padding: const EdgeInsets.all(16),
+        child: child,
+      );
+
+  Widget _badge(String text, Color fg, Color bg) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+        decoration: BoxDecoration(
+            color: bg, borderRadius: BorderRadius.circular(8)),
+        child: Text(text,
+            style: TextStyle(
+                fontSize: 12, fontWeight: FontWeight.w700, color: fg)),
+      );
+
   Widget _sipsCard(BuildContext context) {
     final currency = holding.currency;
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        border: Border.all(color: AppColors.outline),
-        borderRadius: BorderRadius.circular(16),
-      ),
+    void pop(_DetailAction a, String id) =>
+        Navigator.of(context).pop(_DetailsOutcome(a, null, id));
+    Widget small(String label, VoidCallback onTap, {Color? color}) =>
+        OutlinedButton(
+          onPressed: onTap,
+          style: OutlinedButton.styleFrom(
+            visualDensity: VisualDensity.compact,
+            foregroundColor: color ?? AppColors.ink,
+            side: const BorderSide(color: AppColors.outline),
+            shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10)),
+          ),
+          child: Text(label, style: const TextStyle(fontSize: 12.5)),
+        );
+    return _card(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -1946,15 +1970,22 @@ class _DetailsDialog extends StatelessWidget {
           ),
           if (sips.isEmpty)
             const Text(
-                'No SIP yet. Add one to invest a fixed amount every month.',
+                'No SIP yet. Add one to invest a fixed amount every month '
+                'from your bank.',
                 style: TextStyle(color: AppColors.inkSoft, fontSize: 12.5)),
           for (final sip in sips)
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
+            Container(
+              margin: const EdgeInsets.only(top: 10),
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                border: Border.all(color: AppColors.outline),
+                borderRadius: BorderRadius.circular(16),
+              ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Expanded(
                         child: Text(
@@ -1963,102 +1994,191 @@ class _DetailsDialog extends StatelessWidget {
                             style:
                                 const TextStyle(fontWeight: FontWeight.w700)),
                       ),
-                      Text(sip.isActive ? 'Active' : 'Paused',
-                          style: TextStyle(
-                              fontWeight: FontWeight.w700,
-                              fontSize: 12,
-                              color: sip.isActive
-                                  ? AppColors.positive
-                                  : const Color(0xFFB45309))),
+                      sip.isActive
+                          ? _badge('Active', const Color(0xFF15803D),
+                              const Color(0xFFDCFCE7))
+                          : _badge('Paused', const Color(0xFF92400E),
+                              const Color(0xFFFEF3C7)),
                     ],
                   ),
+                  const SizedBox(height: 4),
                   Text(
                     [
                       'From ${accountName(sip.accountId)}',
-                      'next ${DateFormat('d MMM').format(sip.nextDueDate)}',
+                      'since ${DateFormat('d MMM yyyy').format(sip.startDate)}',
                       if (sip.stepUpBps != null)
-                        '+${(sip.stepUpBps! / 100).toStringAsFixed(sip.stepUpBps! % 100 == 0 ? 0 : 1)}% a year',
+                        'goes up ${(sip.stepUpBps! / 100).toStringAsFixed(sip.stepUpBps! % 100 == 0 ? 0 : 1)}% every '
+                            '${DateFormat('MMMM').format(sip.stepUpFrom ?? sip.startDate)}',
                       if (sip.stepUpMinor != null)
-                        '+${_money(sip.stepUpMinor!, currency)} a year',
+                        'goes up ${_money(sip.stepUpMinor!, currency)} every '
+                            '${DateFormat('MMMM').format(sip.stepUpFrom ?? sip.startDate)}',
                     ].join(' · '),
                     style: const TextStyle(
                         color: AppColors.inkSoft, fontSize: 12.5),
                   ),
-                  if (canEdit)
+                  if (canEdit) ...[
+                    const SizedBox(height: 8),
                     Wrap(
-                      spacing: 4,
+                      spacing: 8,
+                      runSpacing: 6,
                       children: [
-                        TextButton(
-                          onPressed: () => Navigator.of(context).pop(
-                              _DetailsOutcome(
-                                  sip.isActive
-                                      ? _DetailAction.pauseSip
-                                      : _DetailAction.resumeSip,
-                                  null,
-                                  sip.id)),
-                          child: Text(sip.isActive ? 'Pause' : 'Resume'),
-                        ),
-                        TextButton(
-                          onPressed: () => Navigator.of(context).pop(
-                              _DetailsOutcome(
-                                  _DetailAction.changeSip, null, sip.id)),
-                          child: const Text('Change'),
-                        ),
-                        TextButton(
-                          onPressed: () => Navigator.of(context).pop(
-                              _DetailsOutcome(
-                                  _DetailAction.stopSip, null, sip.id)),
-                          style: TextButton.styleFrom(
-                              foregroundColor: AppColors.negative),
-                          child: const Text('Stop'),
-                        ),
+                        small(
+                            sip.isActive ? 'Pause' : 'Resume',
+                            () => pop(
+                                sip.isActive
+                                    ? _DetailAction.pauseSip
+                                    : _DetailAction.resumeSip,
+                                sip.id)),
+                        small('Change amount',
+                            () => pop(_DetailAction.changeSip, sip.id)),
+                        small('Stop', () => pop(_DetailAction.stopSip, sip.id),
+                            color: AppColors.negative),
                       ],
                     ),
+                  ],
                 ],
               ),
             ),
-          const SizedBox(height: 4),
-          const Text(
-            'Posted on the day from the bank. If the bank is short that '
-            'month, it is skipped and you are told.',
-            style: TextStyle(color: AppColors.inkSoft, fontSize: 11.5),
-          ),
         ],
       ),
     );
   }
 
-  Widget _fact(String label, String value, {Color? color}) {
-    return Expanded(
+  /// The next four SIP payments, with a step-up marked where it happens.
+  Widget _comingUpCard() {
+    final coming = upcomingSipPayments(sips);
+    if (coming.isEmpty) return const SizedBox.shrink();
+    return _card(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(label,
-              style: const TextStyle(color: AppColors.inkSoft, fontSize: 12)),
+          const Text('Coming up',
+              style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
           const SizedBox(height: 4),
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            alignment: Alignment.centerLeft,
-            child: Text(value,
-                style: TextStyle(
-                    fontWeight: FontWeight.w700,
-                    fontSize: 15,
-                    color: color ?? AppColors.ink)),
+          for (final (i, p) in coming.indexed)
+            Container(
+              padding: const EdgeInsets.symmetric(vertical: 9),
+              decoration: BoxDecoration(
+                border: i == coming.length - 1
+                    ? null
+                    : const Border(
+                        bottom: BorderSide(color: AppColors.outline)),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text.rich(TextSpan(
+                      style: const TextStyle(fontSize: 13.5),
+                      children: [
+                        TextSpan(
+                            text: DateFormat('d MMM yyyy').format(p.date)),
+                        TextSpan(
+                          text: p.steppedUp
+                              ? ' · step-up'
+                              : ' · ${accountName(p.fromAccountId)}',
+                          style: TextStyle(
+                              color: p.steppedUp
+                                  ? AppColors.violet
+                                  : AppColors.inkSoft),
+                        ),
+                      ],
+                    )),
+                  ),
+                  Text(_money(p.amountMinor, holding.currency),
+                      style: const TextStyle(fontWeight: FontWeight.w700)),
+                ],
+              ),
+            ),
+          const SizedBox(height: 6),
+          const Text(
+            'Posted on the day from the bank. If the bank is short that '
+            'month, it is skipped and you are told.',
+            style: TextStyle(color: AppColors.inkSoft, fontSize: 12),
           ),
         ],
       ),
     );
   }
 
-  Widget _factRow(List<Widget> children) => Row(
+  /// Values typed in and money moved, newest first.
+  Widget _historyCard(BuildContext context) {
+    final h = holding;
+    final openingMinor =
+        (h.account['opening_balance_minor'] as num?)?.toInt() ?? 0;
+    final openingDate = DateTime.tryParse(
+        h.details?['opening_date']?.toString() ??
+            h.account['created_at']?.toString() ??
+            '');
+    final rows = <(DateTime, String, int, Color, DateTime?)>[
+      if (openingMinor > 0 && openingDate != null)
+        (openingDate, 'Already in when added', openingMinor,
+            AppColors.positive, null),
+      for (final v in h.history)
+        (v.date, 'Value updated', v.valueMinor, AppColors.ink, v.date),
+      for (final t in transfers)
+        (
+          t.date,
+          t.amountMinor >= 0 ? 'Put in' : 'Taken out',
+          t.amountMinor,
+          t.amountMinor >= 0 ? AppColors.positive : AppColors.negative,
+          null,
+        ),
+    ]..sort((a, b) => b.$1.compareTo(a.$1));
+    final shown = rows.take(15).toList();
+    return _card(
+      child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          for (var i = 0; i < children.length; i++) ...[
-            if (i > 0) const SizedBox(width: 12),
-            children[i],
-          ],
+          const Text('History',
+              style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+          const SizedBox(height: 4),
+          if (shown.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 8),
+              child: Text('Nothing yet.',
+                  style: TextStyle(color: AppColors.inkSoft, fontSize: 13)),
+            ),
+          for (final (i, (date, label, amount, color, valueDate))
+              in shown.indexed)
+            Container(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              decoration: BoxDecoration(
+                border: i == shown.length - 1
+                    ? null
+                    : const Border(
+                        bottom: BorderSide(color: AppColors.outline)),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                        '${DateFormat('d MMM yyyy').format(date)} · $label',
+                        style: const TextStyle(fontSize: 13.5)),
+                  ),
+                  Text(
+                      label == 'Value updated'
+                          ? _money(amount, h.currency)
+                          : _signedMoney(amount, h.currency),
+                      style: TextStyle(
+                          fontWeight: FontWeight.w700, color: color)),
+                  if (canEdit && valueDate != null)
+                    IconButton(
+                      tooltip: 'Remove this value',
+                      visualDensity: VisualDensity.compact,
+                      icon: const Icon(Icons.delete_outline, size: 18),
+                      onPressed: () => Navigator.of(context).pop(
+                          _DetailsOutcome(
+                              _DetailAction.deleteValue, valueDate)),
+                    )
+                  else
+                    const SizedBox(width: 12, height: 40),
+                ],
+              ),
+            ),
         ],
-      );
+      ),
+    );
+  }
 
   Widget _note(String text, {Color? color}) => Container(
         width: double.infinity,
@@ -2078,221 +2198,205 @@ class _DetailsDialog extends StatelessWidget {
     final gain = s.gainMinor;
 
     void act(_DetailAction a) => Navigator.of(context).pop(_DetailsOutcome(a));
-    return AlertDialog(
-      titlePadding: const EdgeInsets.fromLTRB(8, 12, 8, 0),
-      title: Row(
-        children: [
-          IconButton(
-            tooltip: 'Close',
-            onPressed: () => Navigator.of(context).pop(),
-            icon: const Icon(Icons.close),
-          ),
-          Expanded(
-            child: Text(h.name,
-                maxLines: 2,
-                style: const TextStyle(
-                    fontSize: 20, fontWeight: FontWeight.w700)),
-          ),
-          if (canEdit)
-            PopupMenuButton<_DetailAction>(
-              tooltip: 'More',
-              onSelected: act,
-              itemBuilder: (_) => [
-                const PopupMenuItem(
-                    value: _DetailAction.edit, child: Text('Edit')),
-                if (!h.isClosed) ...[
-                  const PopupMenuItem(
-                      value: _DetailAction.invest,
-                      child: Text('Put money in')),
-                  const PopupMenuItem(
-                      value: _DetailAction.withdraw,
-                      child: Text('Take money out')),
-                ],
-                PopupMenuItem(
-                  value: h.isClosed
-                      ? _DetailAction.reopen
-                      : _DetailAction.close,
-                  child: Text(h.isClosed ? 'Reopen' : 'Mark closed'),
-                ),
-              ],
-            ),
-        ],
-      ),
-      content: SizedBox(
-        width: 520,
-        child: SingleChildScrollView(
+    final valueDate = s.valueDate;
+    Widget figure(String label, String value, {Color? color}) => Expanded(
           child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(label,
+                  style:
+                      const TextStyle(color: AppColors.inkSoft, fontSize: 12)),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(value,
+                    style: TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 15.5,
+                        color: color ?? AppColors.ink)),
+              ),
+            ],
+          ),
+        );
+
+    return GradientBackdrop(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppBar(
+          backgroundColor: Colors.transparent,
+          title: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              Text(h.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                      fontSize: 18, fontWeight: FontWeight.w700)),
               Text(
                 [
                   assetTypeLabel(h.assetType),
                   if (h.institution != null) h.institution!,
                 ].join(' · '),
-                style: const TextStyle(color: AppColors.inkSoft, fontSize: 13),
+                style: const TextStyle(color: AppColors.inkSoft, fontSize: 12.5),
               ),
-              const SizedBox(height: 16),
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(18),
-                decoration: BoxDecoration(
-                  gradient: AppGradients.heroSoft,
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text('Worth now',
-                        style: TextStyle(
-                            color: AppColors.inkSoft, fontSize: 13)),
-                    const SizedBox(height: 4),
-                    Text(_money(s.currentMinor, h.currency),
-                        style: const TextStyle(
-                            fontSize: 28,
-                            fontWeight: FontWeight.w700,
-                            color: AppColors.ink)),
-                    if (gain != null) ...[
-                      const SizedBox(height: 6),
-                      Text(
-                        [
-                          _signedMoney(gain, h.currency),
-                          if (s.returnFraction != null)
-                            percentLabel(s.returnFraction!),
-                        ].join(' · '),
-                        style: TextStyle(
-                            fontWeight: FontWeight.w700,
-                            color: _gainColor(gain)),
-                      ),
-                    ],
+            ],
+          ),
+          actions: [
+            if (canEdit)
+              PopupMenuButton<_DetailAction>(
+                tooltip: 'More',
+                icon: const Icon(Icons.more_vert),
+                onSelected: act,
+                itemBuilder: (_) => [
+                  const PopupMenuItem(
+                      value: _DetailAction.edit, child: Text('Edit')),
+                  if (!h.isClosed) ...[
+                    const PopupMenuItem(
+                        value: _DetailAction.invest,
+                        child: Text('Put money in')),
+                    const PopupMenuItem(
+                        value: _DetailAction.withdraw,
+                        child: Text('Take money out')),
                   ],
-                ),
+                  PopupMenuItem(
+                    value: h.isClosed
+                        ? _DetailAction.reopen
+                        : _DetailAction.close,
+                    child: Text(h.isClosed ? 'Reopen' : 'Mark closed'),
+                  ),
+                ],
               ),
-              const SizedBox(height: 14),
-              Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  border: Border.all(color: AppColors.outline),
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                child: _factRow([
-                  _fact('Put in', _money(s.investedMinor, h.currency)),
-                  _fact('Taken out', _money(s.withdrawnMinor, h.currency)),
-                  _fact('Yearly return',
-                      s.xirr == null ? '-' : percentLabel(s.xirr!),
-                      color: s.xirr == null
-                          ? null
-                          : _gainColor((s.xirr! * 1000).round())),
-                ]),
-              ),
-              if (s.xirr == null && s.hasValue) ...[
-                const SizedBox(height: 8),
-                const Text(
-                  'Yearly return needs money put in at least a month before the value date.',
-                  style: TextStyle(color: AppColors.inkSoft, fontSize: 12),
-                ),
-              ],
-              if (s.newerFlowsCount > 0) ...[
-                const SizedBox(height: 12),
-                _note(
-                  '${s.newerFlowsCount} money '
-                  '${s.newerFlowsCount == 1 ? 'move' : 'moves'} since the '
-                  'last value (net ${_signedMoney(s.newerNetMinor, h.currency)}). '
-                  'Update the value to include '
-                  '${s.newerFlowsCount == 1 ? 'it' : 'them'} in the returns.',
-                  color: _badColor,
-                ),
-              ],
-              if (h.rateBps != null) ...[
-                const SizedBox(height: 12),
-                _note(
-                  'The value is worked out from what you put in, at '
-                  '${(h.rateBps! / 100).toStringAsFixed(2)}% a year '
-                  '(${compoundingLabel(h.compounding).toLowerCase()})'
-                  '${h.maturityDate == null ? '' : ', until maturity on ${_date(h.maturityDate!)}'}. '
-                  'It is an estimate; the bank\'s figure may differ slightly.',
-                  color: AppColors.ink,
-                ),
-              ],
-              if (h.schemeCode != null) ...[
-                const SizedBox(height: 12),
-                _note(
-                  '${h.schemeName ?? 'Fund ${h.schemeCode}'}: '
-                  '${h.units == null ? 'no units saved' : '${h.units} units'}. '
-                  'The value is units times the latest NAV.',
-                  color: AppColors.ink,
-                ),
-              ],
-              if (h.notes != null) ...[
-                const SizedBox(height: 12),
-                _note(h.notes!, color: AppColors.ink),
-              ],
-              const SizedBox(height: 20),
-              const CardTitle('Value history'),
-              const SizedBox(height: 8),
-              if (h.history.isEmpty)
-                const Text('No values yet.',
-                    style: TextStyle(color: AppColors.inkSoft, fontSize: 13))
-              else
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(16),
-                  child: Container(
-                    decoration: BoxDecoration(
-                      border: Border.all(color: AppColors.outline),
-                      borderRadius: BorderRadius.circular(16),
-                    ),
-                    child: Column(
-                      children: [
-                        for (final e in h.history.take(12).toList().asMap().entries)
-                          Container(
-                            color: e.key.isOdd
-                                ? AppColors.background
-                                : Colors.white,
-                            padding: EdgeInsets.fromLTRB(
-                                14, 4, canEdit ? 4 : 14, 4),
-                            child: Row(
-                              children: [
-                                Expanded(child: Text(_date(e.value.date))),
-                                Text(_money(e.value.valueMinor, h.currency),
-                                    style: const TextStyle(
-                                        fontWeight: FontWeight.w600)),
-                                if (canEdit)
-                                  IconButton(
-                                    tooltip: 'Remove this value',
-                                    visualDensity: VisualDensity.compact,
-                                    icon: const Icon(Icons.delete_outline,
-                                        size: 18),
-                                    onPressed: () => Navigator.of(context)
-                                        .pop(_DetailsOutcome(
-                                            _DetailAction.deleteValue,
-                                            e.value.date)),
-                                  ),
-                              ],
-                            ),
-                          ),
-                      ],
+          ],
+        ),
+        bottomNavigationBar: canEdit && !h.isClosed && h.rateBps == null
+            ? SafeArea(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+                  child: SizedBox(
+                    height: 50,
+                    child: FilledButton(
+                      onPressed: () => act(_DetailAction.update),
+                      child: const Text('Update value'),
                     ),
                   ),
                 ),
-              const SizedBox(height: 16),
-              _sipsCard(context),
-            ],
+              )
+            : null,
+        body: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 640),
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(18),
+                  decoration: BoxDecoration(
+                    gradient: AppGradients.heroSoft,
+                    borderRadius: BorderRadius.circular(22),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                          h.rateBps != null
+                              ? 'Worth now · worked out from the rate'
+                              : valueDate == null
+                                  ? 'Worth now · no value yet, so what you put in'
+                                  : 'Worth now · updated ${DateFormat('d MMM').format(valueDate)}',
+                          style: const TextStyle(
+                              color: AppColors.inkSoft, fontSize: 13)),
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerLeft,
+                        child: Text(_money(s.currentMinor, h.currency),
+                            style: const TextStyle(
+                                fontSize: 30, fontWeight: FontWeight.w800)),
+                      ),
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          figure('Put in',
+                              _money(s.netInvestedMinor, h.currency)),
+                          figure(
+                              'Gain',
+                              gain == null
+                                  ? '—'
+                                  : _signedMoney(gain, h.currency),
+                              color: gain == null ? null : _gainColor(gain)),
+                          figure('Yearly return',
+                              s.xirr == null ? '—' : percentLabel(s.xirr!),
+                              color: s.xirr == null
+                                  ? null
+                                  : _gainColor((s.xirr! * 1000).round())),
+                        ],
+                      ),
+                      if (s.withdrawnMinor > 0) ...[
+                        const SizedBox(height: 6),
+                        Text(
+                            'Taken out so far: ${_money(s.withdrawnMinor, h.currency)}',
+                            style: const TextStyle(
+                                color: AppColors.inkSoft, fontSize: 12)),
+                      ],
+                    ],
+                  ),
+                ),
+                if (s.newerFlowsCount > 0) ...[
+                  const SizedBox(height: 12),
+                  _note(
+                    '${s.newerFlowsCount} money '
+                    '${s.newerFlowsCount == 1 ? 'move' : 'moves'} since the '
+                    'last value (net ${_signedMoney(s.newerNetMinor, h.currency)}). '
+                    'Update the value to include '
+                    '${s.newerFlowsCount == 1 ? 'it' : 'them'} in the returns.',
+                    color: _badColor,
+                  ),
+                ],
+                if (s.xirr == null && s.hasValue) ...[
+                  const SizedBox(height: 8),
+                  const Text(
+                    'Yearly return needs money put in at least a month before '
+                    'the value date.',
+                    style: TextStyle(color: AppColors.inkSoft, fontSize: 12),
+                  ),
+                ],
+                if (h.rateBps != null) ...[
+                  const SizedBox(height: 12),
+                  _note(
+                    'The value is worked out from what you put in, at '
+                    '${(h.rateBps! / 100).toStringAsFixed(2)}% a year '
+                    '(${compoundingLabel(h.compounding).toLowerCase()})'
+                    '${h.maturityDate == null ? '' : ', until maturity on ${_date(h.maturityDate!)}'}. '
+                    'It is an estimate; the bank\'s figure may differ slightly.',
+                    color: AppColors.ink,
+                  ),
+                ],
+                if (h.schemeCode != null) ...[
+                  const SizedBox(height: 12),
+                  _note(
+                    '${h.schemeName ?? 'Fund ${h.schemeCode}'}: '
+                    '${h.units == null ? 'no units saved' : '${h.units} units'}. '
+                    'The value is units times the latest NAV.',
+                    color: AppColors.ink,
+                  ),
+                ],
+                if (h.notes != null) ...[
+                  const SizedBox(height: 12),
+                  _note(h.notes!, color: AppColors.ink),
+                ],
+                const SizedBox(height: 14),
+                _sipsCard(context),
+                if (sips.any((r) => r.isActive)) ...[
+                  const SizedBox(height: 14),
+                  _comingUpCard(),
+                ],
+                const SizedBox(height: 14),
+                _historyCard(context),
+              ],
+            ),
           ),
         ),
       ),
-      actionsPadding: const EdgeInsets.fromLTRB(24, 0, 24, 20),
-      actions: [
-        if (canEdit && !h.isClosed && h.rateBps == null)
-          SizedBox(
-            width: double.infinity,
-            child: FilledButton(
-              style:
-                  FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
-              onPressed: () => act(_DetailAction.update),
-              child: const Text('Update value'),
-            ),
-          ),
-      ],
     );
   }
 }
@@ -2352,6 +2456,7 @@ class _AddSipDialogState extends State<_AddSipDialog> {
   void dispose() {
     _amount.dispose();
     _stepAmount.dispose();
+    _day.dispose();
     super.dispose();
   }
 
@@ -2404,51 +2509,172 @@ class _AddSipDialogState extends State<_AddSipDialog> {
     ));
   }
 
+  /// The day of the month the SIP is taken; changing it moves the first
+  /// SIP to the next such day.
+  late final _day = TextEditingController(text: '${_start.day}');
+
+  void _setDay(String text) {
+    final day = int.tryParse(text.trim());
+    if (day == null || day < 1 || day > 28) {
+      setState(() => _error = 'Pick a day from 1 to 28, so it falls in '
+          'every month.');
+      return;
+    }
+    final now = DateTime.now();
+    final thisMonth = DateTime(now.year, now.month, day);
+    setState(() {
+      _error = null;
+      _start = thisMonth.isAfter(DateTime(now.year, now.month, now.day))
+          ? thisMonth
+          : DateTime(now.year, now.month + 1, day);
+    });
+  }
+
+  String _accountLabel(Map<String, dynamic> a) {
+    final name = a['name']?.toString() ?? 'Account';
+    final balance = (a['current_balance_minor'] as num?)?.toInt();
+    return balance == null ? name : '$name · ${_money(balance, widget.currency)}';
+  }
+
+  /// "Each January: ₹10,000 → ₹11,000 → ₹12,100 …"
+  String? get _stepPreview {
+    final base = _amountMinor;
+    if (!_stepUp || base == null) return null;
+    final fixed = parseMinorUnits(_stepAmount.text.trim());
+    if (_stepBps == null && (fixed == null || fixed <= 0)) return null;
+    final amounts = <int>[base];
+    for (var i = 0; i < 2; i++) {
+      final last = amounts.last;
+      amounts.add(_stepBps != null
+          ? last + (last * _stepBps! + 5000) ~/ 10000
+          : last + fixed!);
+    }
+    return 'Each ${DateFormat('MMMM').format(_start)}: '
+        '${amounts.map((m) => _money(m, widget.currency)).join(' → ')} …';
+  }
+
   @override
   Widget build(BuildContext context) {
     final five = _fiveYears;
-    return AlertDialog(
-      title: Text('Add SIP · ${widget.fundName}'),
-      content: SizedBox(
-        width: 440,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              TextField(
-                controller: _amount,
-                autofocus: true,
-                keyboardType:
-                    const TextInputType.numberWithOptions(decimal: true),
-                decoration: InputDecoration(
-                  labelText: 'Amount every month',
-                  prefixText: '${currencySymbol(widget.currency).trim()} ',
-                ),
-                onChanged: (_) => setState(() => _error = null),
-              ),
-              const SizedBox(height: 12),
-              if (widget.accounts.isEmpty)
-                const Text('Add a bank account to pay the SIP from first.',
-                    style: TextStyle(color: AppColors.negative))
-              else
-                DropdownButtonFormField<String>(
-                  initialValue: _from,
-                  isExpanded: true,
-                  decoration: const InputDecoration(labelText: 'Paid from'),
-                  items: [
-                    for (final a in widget.accounts)
-                      DropdownMenuItem(
-                        value: a['id'].toString(),
-                        child: Text(a['name']?.toString() ?? 'Account',
-                            overflow: TextOverflow.ellipsis),
+    final fromName = widget.accounts
+            .where((a) => a['id'].toString() == _from)
+            .firstOrNull?['name']
+            ?.toString() ??
+        'the bank';
+    const label = TextStyle(
+        color: AppColors.inkSoft, fontSize: 12.5, fontWeight: FontWeight.w600);
+    Widget labelled(String text, Widget field) => Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(text, style: label),
+            const SizedBox(height: 6),
+            field,
+          ],
+        );
+    Widget stepButton(String text, bool selected, VoidCallback onTap) =>
+        Expanded(
+          child: SizedBox(
+            height: 38,
+            child: selected
+                ? FilledButton(
+                    onPressed: onTap,
+                    style: FilledButton.styleFrom(
+                        padding: EdgeInsets.zero,
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10))),
+                    child: Text(text,
+                        style: const TextStyle(fontWeight: FontWeight.w700)),
+                  )
+                : OutlinedButton(
+                    onPressed: onTap,
+                    style: OutlinedButton.styleFrom(
+                        padding: EdgeInsets.zero,
+                        foregroundColor: AppColors.ink,
+                        side: const BorderSide(color: AppColors.outline),
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10))),
+                    child: Text(text),
+                  ),
+          ),
+        );
+
+    return Padding(
+      padding: EdgeInsets.only(
+          bottom: MediaQuery.viewInsetsOf(context).bottom),
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Text('Add SIP',
+                style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
+            Text('Into ${widget.fundName}',
+                style:
+                    const TextStyle(color: AppColors.inkSoft, fontSize: 13.5)),
+            const SizedBox(height: 16),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  flex: 13,
+                  child: labelled(
+                    'Amount every month',
+                    TextField(
+                      controller: _amount,
+                      autofocus: true,
+                      keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true),
+                      decoration: InputDecoration(
+                        prefixText:
+                            '${currencySymbol(widget.currency).trim()} ',
                       ),
-                  ],
-                  onChanged: (v) => setState(() => _from = v),
+                      onChanged: (_) => setState(() => _error = null),
+                    ),
+                  ),
                 ),
-              const SizedBox(height: 12),
-              OutlinedButton.icon(
-                onPressed: () async {
+                const SizedBox(width: 10),
+                Expanded(
+                  flex: 8,
+                  child: labelled(
+                    'On day',
+                    TextField(
+                      controller: _day,
+                      keyboardType: TextInputType.number,
+                      maxLength: 2,
+                      decoration: const InputDecoration(counterText: ''),
+                      onChanged: _setDay,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            labelled(
+              'Paid from',
+              widget.accounts.isEmpty
+                  ? const Text('Add a bank account to pay the SIP from first.',
+                      style: TextStyle(color: AppColors.negative))
+                  : DropdownButtonFormField<String>(
+                      initialValue: _from,
+                      isExpanded: true,
+                      items: [
+                        for (final a in widget.accounts)
+                          DropdownMenuItem(
+                            value: a['id'].toString(),
+                            child: Text(_accountLabel(a),
+                                overflow: TextOverflow.ellipsis),
+                          ),
+                      ],
+                      onChanged: (v) => setState(() => _from = v),
+                    ),
+            ),
+            const SizedBox(height: 12),
+            labelled(
+              'First SIP on',
+              InkWell(
+                borderRadius: BorderRadius.circular(14),
+                onTap: () async {
                   final now = DateTime.now();
                   final picked = await showDatePicker(
                     context: context,
@@ -2457,93 +2683,142 @@ class _AddSipDialogState extends State<_AddSipDialog> {
                     lastDate: DateTime(now.year + 2),
                     helpText: 'First SIP on',
                   );
-                  if (picked != null) setState(() => _start = picked);
+                  if (picked == null) return;
+                  setState(() {
+                    // Kept to the 28th so it falls in every month.
+                    _start = DateTime(picked.year, picked.month,
+                        picked.day > 28 ? 28 : picked.day);
+                    _day.text = '${_start.day}';
+                    _error = null;
+                  });
                 },
-                icon: const Icon(Icons.event_outlined, size: 18),
-                label: Text(
-                    'First SIP on ${DateFormat('d MMM yyyy').format(_start)} '
-                    '(then every month)'),
+                child: InputDecorator(
+                  decoration: const InputDecoration(
+                      suffixIcon: Icon(Icons.event_outlined)),
+                  child: Text(DateFormat('d MMM yyyy').format(_start),
+                      style: const TextStyle(fontSize: 15)),
+                ),
               ),
-              const SizedBox(height: 8),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Step up every year'),
-                subtitle: const Text('Raise the SIP once a year'),
-                value: _stepUp,
-                onChanged: (v) => setState(() => _stepUp = v),
+            ),
+            const SizedBox(height: 14),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                border: Border.all(color: AppColors.outline),
+                borderRadius: BorderRadius.circular(16),
               ),
-              if (_stepUp) ...[
-                Wrap(
-                  spacing: 6,
-                  children: [
-                    for (final (bps, label) in const [
-                      (500, '5%'),
-                      (1000, '10%'),
-                      (1500, '15%'),
-                    ])
-                      ChoiceChip(
-                        label: Text(label),
-                        selected: _stepBps == bps,
-                        onSelected: (_) => setState(() => _stepBps = bps),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      const Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('Step up every year',
+                                style: TextStyle(
+                                    fontWeight: FontWeight.w800,
+                                    fontSize: 15)),
+                            Text('Raise the SIP each year',
+                                style: TextStyle(
+                                    color: AppColors.inkSoft,
+                                    fontSize: 12.5)),
+                          ],
+                        ),
                       ),
-                    ChoiceChip(
-                      label: const Text('₹ amount'),
-                      selected: _stepBps == null,
-                      onSelected: (_) => setState(() => _stepBps = null),
+                      Switch(
+                        value: _stepUp,
+                        onChanged: (v) => setState(() => _stepUp = v),
+                      ),
+                    ],
+                  ),
+                  if (_stepUp) ...[
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        stepButton('10%', _stepBps == 1000,
+                            () => setState(() => _stepBps = 1000)),
+                        const SizedBox(width: 6),
+                        stepButton('5%', _stepBps == 500,
+                            () => setState(() => _stepBps = 500)),
+                        const SizedBox(width: 6),
+                        stepButton('15%', _stepBps == 1500,
+                            () => setState(() => _stepBps = 1500)),
+                        const SizedBox(width: 6),
+                        stepButton('₹ amount', _stepBps == null,
+                            () => setState(() => _stepBps = null)),
+                      ],
                     ),
+                    if (_stepBps == null) ...[
+                      const SizedBox(height: 10),
+                      TextField(
+                        controller: _stepAmount,
+                        keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true),
+                        decoration: InputDecoration(
+                          labelText: 'Goes up by, each year',
+                          prefixText:
+                              '${currencySymbol(widget.currency).trim()} ',
+                        ),
+                        onChanged: (_) => setState(() => _error = null),
+                      ),
+                    ],
+                    if (_stepPreview != null) ...[
+                      const SizedBox(height: 8),
+                      Text(_stepPreview!,
+                          style: const TextStyle(
+                              color: AppColors.inkSoft, fontSize: 12.5)),
+                    ],
                   ],
+                ],
+              ),
+            ),
+            if (five != null) ...[
+              const SizedBox(height: 14),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF7F3FF),
+                  borderRadius: BorderRadius.circular(14),
                 ),
-                if (_stepBps == null)
-                  TextField(
-                    controller: _stepAmount,
-                    keyboardType:
-                        const TextInputType.numberWithOptions(decimal: true),
-                    decoration: const InputDecoration(
-                        labelText: 'Goes up by, each year'),
-                    onChanged: (_) => setState(() => _error = null),
-                  ),
-                const SizedBox(height: 4),
-                Text(
-                  'Each year from ${DateFormat('MMMM').format(_start)}.',
-                  style:
-                      const TextStyle(color: AppColors.inkSoft, fontSize: 12.5),
-                ),
-              ],
-              if (five != null) ...[
-                const SizedBox(height: 12),
-                Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFF7F3FF),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Text(
-                    'In 5 years you will have put in about '
-                    '${_money(five, widget.currency)}. It posts '
-                    'automatically; if the bank is short that month, it is '
-                    'skipped and you are told.',
-                    style: const TextStyle(fontSize: 13),
+                child: Text.rich(
+                  TextSpan(
+                    style: const TextStyle(fontSize: 13.5, height: 1.4),
+                    children: [
+                      const TextSpan(text: 'In 5 years you will have put in about '),
+                      TextSpan(
+                          text: _money(five, widget.currency),
+                          style: const TextStyle(fontWeight: FontWeight.w800)),
+                      TextSpan(
+                          text: '. It is posted automatically on the '
+                              '${ordinal(_start.day)}; if $fromName is short '
+                              'that month, it is skipped and you are told.'),
+                    ],
                   ),
                 ),
-              ],
-              if (_error != null) ...[
-                const SizedBox(height: 10),
-                Text(_error!,
-                    style: const TextStyle(color: AppColors.negative)),
-              ],
+              ),
             ],
-          ),
+            if (_error != null) ...[
+              const SizedBox(height: 10),
+              Text(_error!, style: const TextStyle(color: AppColors.negative)),
+            ],
+            const SizedBox(height: 16),
+            SizedBox(
+              height: 50,
+              child: FilledButton(
+                onPressed: widget.accounts.isEmpty ? null : _save,
+                style: FilledButton.styleFrom(
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16))),
+                child: const Text('Start SIP',
+                    style:
+                        TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+              ),
+            ),
+          ],
         ),
       ),
-      actions: [
-        TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel')),
-        FilledButton(
-          onPressed: widget.accounts.isEmpty ? null : _save,
-          child: const Text('Start SIP'),
-        ),
-      ],
     );
   }
 }

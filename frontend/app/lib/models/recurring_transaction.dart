@@ -72,6 +72,7 @@ class RecurringTransaction {
     required this.isActive,
     this.stepUpBps,
     this.stepUpMinor,
+    this.stepUpFrom,
   });
 
   factory RecurringTransaction.fromJson(Map<String, dynamic> json) {
@@ -97,6 +98,9 @@ class RecurringTransaction {
       isActive: json['is_active'] != false,
       stepUpBps: (json['step_up_bps'] as num?)?.toInt(),
       stepUpMinor: (json['step_up_minor'] as num?)?.toInt(),
+      stepUpFrom: json['step_up_from'] == null
+          ? null
+          : _parseDate(json['step_up_from']),
     );
   }
 
@@ -121,6 +125,10 @@ class RecurringTransaction {
   /// fixed amount. Null when it does not step up.
   final int? stepUpBps;
   final int? stepUpMinor;
+
+  /// When the amount last went up (or null: counted from [startDate]). The
+  /// next step-up is a year after it.
+  final DateTime? stepUpFrom;
 
   bool get isTransfer => type == 'transfer';
 
