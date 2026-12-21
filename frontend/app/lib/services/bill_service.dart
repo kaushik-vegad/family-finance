@@ -219,7 +219,7 @@ class BillService {
     required String source,
   }) async {
     final user = _client.auth.currentUser;
-    if (user == null || bill.items.length < 2) return 0;
+    if (user == null || bill.items.isEmpty) return 0;
 
     final inserted = await _client
         .from('transaction_bills')

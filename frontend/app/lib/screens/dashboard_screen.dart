@@ -22,6 +22,7 @@ import 'reminders_screen.dart';
 import '../models/cash_forecast.dart' show forecastDate;
 import '../models/reminders.dart';
 import '../services/bill_service.dart';
+import '../services/on_device_ai.dart';
 import '../models/usage_ranking.dart';
 import '../services/local_snapshot.dart';
 import '../widgets/skeleton.dart';
@@ -29,7 +30,8 @@ import '../services/perf_log.dart';
 import '../services/reminder_service.dart';
 import 'statement_import_screen.dart';
 import '../models/bill_category.dart';
-import '../models/bill_parser.dart' show ParsedBill;
+import '../models/bill_parser.dart'
+    show BillItem, ParsedBill, billItemCategory;
 import '../models/bill_review.dart';
 import 'bill_review_screen.dart';
 import '../models/credit_card_statement.dart' show minorToInputText;
@@ -1282,10 +1284,33 @@ class _DashboardScreenState extends State<DashboardScreen> {
     String? problem;
     try {
       bill = await picker.read(file);
+      // The app's own rules could not read the lines: on phones with the
+      // on-device model, it reads them instead. Its list is only used when
+      // it adds up to the bill.
+      if (bill.items.isEmpty &&
+          bill.totalMinor != null &&
+          await OnDeviceAi.instance.ready()) {
+        final answer = await OnDeviceAi.instance
+            .generate(billItemsPrompt(bill.text, totalMinor: bill.totalMinor));
+        if (answer != null) {
+          final items =
+              parseBillItemsAnswer(answer, totalMinor: bill.totalMinor);
+          if (items.isNotEmpty) {
+            bill = bill.withItems([
+              for (final item in items)
+                BillItem(
+                  description: item.description,
+                  amountMinor: item.amountMinor,
+                  category: billItemCategory(item.description),
+                ),
+            ]);
+          }
+        }
+      }
     } on BillReadException catch (error) {
       problem = error.message;
     } catch (error) {
-      problem = 'Could not read the bill: $error';
+      problem = bill == null ? 'Could not read the bill: $error' : null;
     }
     if (mounted) Navigator.of(context, rootNavigator: true).pop();
     _pendingBill = bill;
@@ -1303,7 +1328,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     // A bill with several lines is reviewed line by line: which to keep, the
     // category of each and how to record them.
     _pendingBillReview = null;
-    if (bill.items.length >= 2 && mounted) {
+    if (bill.items.isNotEmpty && mounted) {
       final memory = await BillService().loadItemMemory(householdId);
       final known = {
         for (final c in categoriesOfKind(categories, 'expense'))

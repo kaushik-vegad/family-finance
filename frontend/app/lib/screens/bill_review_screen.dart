@@ -121,8 +121,11 @@ class _BillReviewScreenState extends State<BillReviewScreen> {
       _aiWorking = false;
       for (final entry in found.entries) {
         final line = _lines[entry.key];
+        // Only guesses are replaced; anything the person picked while the
+        // model was thinking stays.
         if (line.source != LineCategorySource.none &&
-            line.source != LineCategorySource.bill) {
+            line.source != LineCategorySource.bill &&
+            line.source != LineCategorySource.billReader) {
           continue;
         }
         line
@@ -398,11 +401,7 @@ class _BillReviewScreenState extends State<BillReviewScreen> {
   Widget _lineRow(int index) {
     final line = _lines[index];
     final hasCategory = line.category.trim().isNotEmpty;
-    final hint = switch (line.source) {
-      LineCategorySource.remembered => 'Remembered',
-      LineCategorySource.ai => 'Suggested by AI',
-      _ => null,
-    };
+    final hint = lineCategorySourceLabel(line.source);
     final dim = !line.selected;
     return InkWell(
       onTap: () => setState(() => line.selected = !line.selected),

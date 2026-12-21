@@ -105,6 +105,23 @@ class ParsedBill {
   /// What was bought, when the bill lists it in a readable way.
   final List<BillItem> items;
 
+  /// The same bill with the lines read another way (by the phone's AI).
+  ParsedBill withItems(List<BillItem> newItems) => ParsedBill(
+        text: text,
+        totalMinor: totalMinor,
+        candidatesMinor: candidatesMinor,
+        date: date,
+        merchant: merchant,
+        categoryHint: categoryHint,
+        notes: notes,
+        totalIsGuess: totalIsGuess,
+        invoiceNumber: invoiceNumber,
+        sellerName: sellerName,
+        gstin: gstin,
+        taxMinor: taxMinor,
+        items: newItems,
+      );
+
   /// Text for the transaction description.
   String get suggestedDescription {
     final name = (merchant == null || merchant!.trim().isEmpty)
@@ -251,6 +268,13 @@ _TotalResult _findTotal(List<String> lines, List<String> lower) {
       if (!candidates.contains(item.minor)) candidates.add(item.minor);
     }
     _addBiggest(candidates, lines, lower);
+    final withFees = _totalAfterFees(lines, lower, found.first);
+    if (withFees != null) {
+      candidates
+        ..remove(withFees)
+        ..insert(0, withFees);
+      return _TotalResult(withFees, candidates.take(6).toList(), false);
+    }
     return _TotalResult(
         found.first.minor, candidates.take(6).toList(), false);
   }
@@ -259,6 +283,35 @@ _TotalResult _findTotal(List<String> lines, List<String> lower) {
   _addBiggest(candidates, lines, lower);
   if (candidates.isEmpty) return const _TotalResult(null, [], false);
   return _TotalResult(candidates.first, candidates.take(6).toList(), true);
+}
+
+final _feeWords = RegExp(
+    r'handling|delivery|platform|packing|packaging|convenience|small\s*cart|surge|service\s*(fee|charge)|\btip\b');
+
+/// "Invoice Value 268 / Handling Fee 11.99 / 279.99": a fee printed after
+/// the labelled total, then the amount actually paid with no label. Returns
+/// that amount when it is exactly the total plus the fees.
+int? _totalAfterFees(
+    List<String> lines, List<String> lower, _Candidate chosen) {
+  var fees = 0;
+  for (var j = chosen.line + 1;
+      j < lines.length && j <= chosen.line + 5;
+      j++) {
+    final amounts = _amountsIn(lines[j]);
+    if (amounts.isEmpty) continue;
+    if (_feeWords.hasMatch(lower[j])) {
+      fees += amounts.last.minor;
+      continue;
+    }
+    final letters = lines[j].replaceAll(RegExp(r'[^A-Za-z]'), '').length;
+    if (fees > 0 &&
+        letters <= 3 &&
+        amounts.length == 1 &&
+        amounts.first.minor == chosen.minor + fees) {
+      return amounts.first.minor;
+    }
+  }
+  return null;
 }
 
 /// Adds the biggest amounts that have paise (such as 250.50), from lines that
@@ -367,6 +420,9 @@ class _Brand {
 
 const _brands = <_Brand>[
   _Brand('instamart', 'Swiggy Instamart', 'Groceries', 2),
+  // Swiggy's grocery orders are billed by Swiggy Retail; food orders by
+  // the restaurant.
+  _Brand('swiggy retail', 'Swiggy Instamart', 'Groceries', 2),
   _Brand('swiggy', 'Swiggy', 'Food Delivery'),
   _Brand('zomato', 'Zomato', 'Food Delivery'),
   _Brand('blinkit', 'Blinkit', 'Groceries'),
@@ -475,8 +531,8 @@ final _pharmacyWords = RegExp(r'\b(pharmacy|chemist|medical\s*store|drug)\b');
 final _fuelWords = RegExp(r'\b(petrol|diesel|fuel)\b');
 final _jewelleryWords = RegExp(r'jewel|hallmark|\bgold\b');
 final _cinemaWords = RegExp(r'cinema|multiplex|\bmovie\b|\bfilm\b|\bseats?\b');
-final _groceryWords =
-    RegExp(r'supermarket|\bmart\b|grocer|provision|kirana|vegetable');
+final _groceryWords = RegExp(
+    r'supermarket|\bmart\b|grocer|provision|kirana|vegetable|masala|spices');
 
 String? _categoryFromWords(String lowerText) {
   if (_restaurantWords.hasMatch(lowerText)) return 'Food & Dining';
@@ -625,13 +681,29 @@ final _skipItemWords = RegExp(
 List<BillItem> findBillItems(List<String> lines, {int? totalMinor}) {
   for (final read in [
     _hsnPrefixedItems(lines),
+    _invoiceBlockItems(lines),
     _numberedItems(lines),
     _plainItems(lines),
   ]) {
     final checked = _sensible(read, totalMinor);
-    if (checked.length >= 2) return checked;
+    // A bill of one item is fine when that item matches the bill; without a
+    // total to check against, one line proves nothing.
+    if (checked.length >= (totalMinor == null ? 2 : 1)) return checked;
   }
   return const [];
+}
+
+/// Whether [items] can be the lines of a bill for [totalMinor]: none costs
+/// more than the bill, and together they come to about the bill (delivery,
+/// handling and rounding can add a little; they can never be most of it).
+bool billItemsFit(List<BillItem> items, int? totalMinor) {
+  if (items.isEmpty) return false;
+  if (totalMinor == null || totalMinor <= 0) return items.length >= 2;
+  if (items.any((i) => i.amountMinor <= 0 || i.amountMinor > totalMinor)) {
+    return false;
+  }
+  final sum = items.fold<int>(0, (t, i) => t + i.amountMinor);
+  return sum <= totalMinor * 1.2 && sum >= totalMinor * 0.4;
 }
 
 /// Throws out lines that cannot be right. Without this a misread address or
@@ -642,13 +714,16 @@ List<BillItem> _sensible(List<BillItem> items, int? totalMinor) {
 
   // No single line can cost more than the whole bill.
   final kept = items.where((item) => item.amountMinor <= totalMinor).toList();
-  if (kept.length < 2) return const [];
+  if (kept.isEmpty) return const [];
 
   // Together they should come to about the bill, or less: a bill often also
   // carries delivery or handling that no line accounts for. Much more than
   // the bill means the wrong numbers were read.
   final sum = kept.fold<int>(0, (total, item) => total + item.amountMinor);
   if (sum > totalMinor * 1.2) return const [];
+  // Far less than the bill means sizes or counts were read as prices
+  // ("Butter 1 pack" as ₹1). Better no lines than wrong ones.
+  if (sum < totalMinor * 0.4) return const [];
   return kept;
 }
 
@@ -666,6 +741,8 @@ final _itemHousehold = RegExp(
 
 /// What one line of a bill is, read from its own words. Null when its words
 /// say nothing useful, which leaves the line under the whole bill's category.
+String? billItemCategory(String description) => _itemCategory(description);
+
 String? _itemCategory(String description) {
   final lower = description.toLowerCase();
   if (_itemMedicine.hasMatch(lower)) return 'Medicines';
@@ -732,7 +809,10 @@ List<BillItem> _numberedItems(List<String> lines) {
         rowAmounts.isEmpty ||
         _taxGroupLine.hasMatch(line)) {
       final words = _wordsOnly(line);
-      if (words.length >= 2 && !_tableHeaderWords.hasMatch(words)) {
+      if (words.length >= 2 &&
+          !words.startsWith('/') &&
+          !_tableHeaderWords.hasMatch(words) &&
+          !_codeLine.hasMatch(line.trim())) {
         above.add(words);
         if (above.length > 4) above.removeAt(0);
       }
@@ -770,6 +850,123 @@ List<BillItem> _numberedItems(List<String> lines) {
   return items;
 }
 
+/// Product codes and the like: "FSN: DPRF7THK72GGDXRU", "ASIN B0C1234XYZ", or
+/// a line that is only such a code. Never part of a product's name.
+final _codeLine = RegExp(
+    r'^(fsn|asin|sku|imei|serial|batch|ean|upc)\b|^[A-Z0-9]*\d[A-Z0-9]*[A-Z][A-Z0-9]{6,}$|^[A-Z0-9]*[A-Z][A-Z0-9]*\d[A-Z0-9]{6,}$',
+    caseSensitive: false);
+
+final _numberToken = RegExp(r'(?<![A-Za-z\d])-?\d[\d,]*(?:\.\d+)?%?(?![A-Za-z\d])');
+final _serialOnly = RegExp(r'^(\d{1,3})[.)]?$');
+final _serialWithName = RegExp(r'^(\d{1,3})[.)]?\s+([A-Za-z].*)$');
+
+/// A line of invoice figures: at least three numbers and hardly any words
+/// ("60.00 04051000 1 57.14 18.76% 46.42 …", "1 NOS 21069099 33.33 …").
+bool _isFiguresLine(String line) =>
+    _numberToken.allMatches(line).length >= 3 &&
+    line.replaceAll(RegExp(r'[^A-Za-z]'), '').length <= 5;
+
+/// The tail of a row's figures that wrapped: "0.00%", "+ 0.00", "0.00 48.74".
+bool _isFiguresTail(String line) {
+  final count = _numberToken.allMatches(line).length;
+  return count >= 1 &&
+      count <= 2 &&
+      line.replaceAll(RegExp(r'[^A-Za-z]'), '').isEmpty;
+}
+
+/// The last money figure among [lines] (not a rate), in paise.
+int? _lastFigure(Iterable<String> lines) {
+  int? last;
+  for (final line in lines) {
+    for (final m in _numberToken.allMatches(line)) {
+      final token = m.group(0)!;
+      if (token.endsWith('%') || token.startsWith('-')) continue;
+      final value = double.tryParse(token.replaceAll(',', ''));
+      if (value == null) continue;
+      last = (value * 100).round();
+    }
+  }
+  return last;
+}
+
+/// Invoices whose rows are numbered 1, 2, 3 where the number stands on its
+/// own line (Zepto: "1", then the name over several lines, then the figures)
+/// or starts the row before the name (Swiggy: "2. Amul Buttermilk 2 NOS …
+/// 30"). The last figure of a row is what that line cost, printed with or
+/// without paise. Any row this does not understand gives up the whole read,
+/// so another reader can try.
+List<BillItem> _invoiceBlockItems(List<String> lines) {
+  final items = <BillItem>[];
+  var expected = 1;
+  var i = 0;
+  while (i < lines.length) {
+    final line = lines[i].trim();
+    final alone = _serialOnly.firstMatch(line);
+    final named = _serialWithName.firstMatch(line);
+    final serial = int.tryParse((alone ?? named)?.group(1) ?? '');
+    // "1) CGST @ 2.50%" groups lines by tax rate; nothing was bought on it.
+    if (serial != expected || _taxGroupLine.hasMatch(line)) {
+      i++;
+      continue;
+    }
+
+    final name = <String>[];
+    final figures = <String>[];
+    var j = i + 1;
+    if (named != null) {
+      // Name first, then the figures on the same line.
+      final rest = named.group(2)!;
+      final cut = RegExp(r'\s(?=-?\d[\d,]*(?:\.\d+)?%?(?:\s|$))').firstMatch(rest);
+      if (cut == null) {
+        name.add(rest);
+      } else {
+        name.add(rest.substring(0, cut.start));
+        final tail = rest.substring(cut.start);
+        if (_isFiguresLine(tail)) figures.add(tail);
+      }
+    }
+    // A name that wraps onto the next lines, until the figures.
+    while (figures.isEmpty && j < lines.length && j <= i + 8) {
+      final next = lines[j].trim();
+      if (_isFiguresLine(next)) {
+        figures.add(next);
+        j++;
+        break;
+      }
+      if (_serialOnly.hasMatch(next) || _serialWithName.hasMatch(next)) break;
+      if (!_codeLine.hasMatch(next)) name.add(next);
+      j++;
+    }
+    if (figures.isEmpty) return const [];
+    while (j < lines.length && _isFiguresTail(lines[j].trim())) {
+      if (_serialOnly.firstMatch(lines[j].trim())?.group(1) ==
+          '${expected + 1}') {
+        break;
+      }
+      figures.add(lines[j].trim());
+      j++;
+    }
+
+    final description =
+        name.join(' ').replaceAll(RegExp(r'\s+'), ' ').trim();
+    final amount = _lastFigure(figures);
+    if (description.length < 3 ||
+        amount == null ||
+        _notAProduct.hasMatch(description)) {
+      return const [];
+    }
+    items.add(BillItem(
+      description: description,
+      amountMinor: amount,
+      hsn: _hsnPattern.firstMatch(figures.first)?.group(1),
+      category: _itemCategory(description),
+    ));
+    expected++;
+    i = j;
+  }
+  return items;
+}
+
 /// The words of a line, with the numbers, percentages and rules stripped out.
 String _wordsOnly(String line) => line
     .replaceAll(RegExp(r'[\d.,%+|₹]+'), ' ')
@@ -787,7 +984,7 @@ final _notAProduct = RegExp(
     caseSensitive: false);
 
 final _tableHeaderWords = RegExp(
-    r'^(no|sr|description|mrp|rsp|rate|amt|amount|gst|cgst|sgst|cess|total|qty|hsn|disc|taxable|unit|item|product|s/ut|seller|shop|invoice|order|bill|ship|place|date|page)\b',
+    r'^(no|sr|description|mrp|rsp|rate|amt|amount|gst|cgst|sgst|cess|total|qty|hsn|disc|discounts?|coupons?|gross|value|gstin|pan|cin|fssai|sold|tax|taxable|unit|item|product|s/ut|seller|shop|invoice|order|bill|ship|place|date|page)\b',
     caseSensitive: false);
 
 // "Milk 1L            62.00", "Bananas x6   38.50": a name, then what it cost.

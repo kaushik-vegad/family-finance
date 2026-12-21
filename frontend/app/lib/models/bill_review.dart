@@ -8,6 +8,7 @@
 //
 // Pure Dart so it can be unit tested.
 
+import 'bill_parser.dart' show BillItem, billItemsFit;
 import 'statement_import.dart';
 
 /// How the kept lines are recorded.
@@ -219,14 +220,73 @@ List<PlannedEntry> planBillEntries({
   }
 }
 
-/// Lines worth asking the on-device model about: ones with no category, or
-/// only the bill's overall one. Indexes into [lines], at most [max].
+/// Lines worth asking the on-device model about: every line whose category
+/// is only a guess (from its words, the bill as a whole, or nothing). What
+/// the person chose before, their own rules and what they picked just now
+/// are never second-guessed. Indexes into [lines], at most [max].
 List<int> linesForAi(List<ReviewLine> lines, {int max = 40}) => [
       for (var i = 0; i < lines.length; i++)
         if (lines[i].source == LineCategorySource.none ||
-            lines[i].source == LineCategorySource.bill)
+            lines[i].source == LineCategorySource.bill ||
+            lines[i].source == LineCategorySource.billReader)
           i,
     ].take(max).toList();
+
+/// Where a line's category came from, in words for the review, or null.
+String? lineCategorySourceLabel(LineCategorySource source) => switch (source) {
+      LineCategorySource.remembered => 'Remembered',
+      LineCategorySource.ai => 'Suggested by AI',
+      LineCategorySource.rule => 'Your rule',
+      LineCategorySource.billReader => 'From item name',
+      LineCategorySource.bill => "Bill's category",
+      LineCategorySource.none || LineCategorySource.chosen => null,
+    };
+
+/// The question for the on-device model when the bill's lines could not be
+/// read by the app's own rules: list what was bought and what each cost.
+/// The text is cut to what the model can take in.
+String billItemsPrompt(String billText, {int? totalMinor}) {
+  var text = billText.replaceAll('\r', '').trim();
+  if (text.length > 6000) text = text.substring(0, 6000);
+  final buffer = StringBuffer()
+    ..writeln('Below is the text of an Indian shop bill or invoice.')
+    ..writeln('List every product that was bought, one per line, in the form '
+        '"name | amount", where amount is what that line cost in rupees '
+        'after discount and tax (the line total). Leave out taxes, delivery, '
+        'handling and other fees, totals, addresses and anything that is not '
+        'a product. Answer with the lines only.');
+  if (totalMinor != null) {
+    buffer.writeln(
+        'The bill total is ${(totalMinor / 100).toStringAsFixed(2)} rupees.');
+  }
+  buffer
+    ..writeln('Bill:')
+    ..writeln(text);
+  return buffer.toString();
+}
+
+/// Reads the model's list of products. Returns nothing unless the lines fit
+/// the bill (see [billItemsFit]): a wrong guess must never become lines.
+List<BillItem> parseBillItemsAnswer(String answer, {int? totalMinor}) {
+  final items = <BillItem>[];
+  final pattern = RegExp(
+      r'^\W*(?:\d+[.)]\s*)?(.+?)\s*[|:\-–]\s*(?:rs\.?|inr|₹)?\s*([\d,]+(?:\.\d{1,2})?)\s*(?:rs\.?|inr|rupees)?\W*$',
+      caseSensitive: false);
+  for (final raw in answer.split('\n')) {
+    final match = pattern.firstMatch(raw.trim());
+    if (match == null) continue;
+    final name = match.group(1)!.replaceAll(RegExp(r'[*_`"]'), '').trim();
+    final value = double.tryParse(match.group(2)!.replaceAll(',', ''));
+    if (name.length < 2 || value == null || value <= 0) continue;
+    if (RegExp(r'\b(total|tax|gst|fee|delivery|discount|round)\b',
+            caseSensitive: false)
+        .hasMatch(name)) {
+      continue;
+    }
+    items.add(BillItem(description: name, amountMinor: (value * 100).round()));
+  }
+  return billItemsFit(items, totalMinor) ? items : const [];
+}
 
 /// The question for the on-device model: number each line, give the
 /// categories, ask for one "number: category" per line.
