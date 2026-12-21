@@ -1276,7 +1276,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       builder: (_) => PopScope(
         canPop: false,
         child: _ReadingBillCard(
-          fromPhoto: choice != AddTransactionChoice.uploadPdf,
+          fromPhoto: file.photoPath != null,
         ),
       ),
     );
@@ -1315,7 +1315,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     if (mounted) Navigator.of(context, rootNavigator: true).pop();
     _pendingBill = bill;
     _pendingBillSource =
-        choice == AddTransactionChoice.uploadPdf ? 'pdf' : 'photo';
+        file.photoPath != null ? 'photo' : 'pdf';
     if (bill == null) {
       _show(problem ?? 'Could not read the bill.');
       return null;

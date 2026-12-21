@@ -355,15 +355,63 @@ class _AccountScreenState extends State<AccountScreen> {
   // ---------------------------------------------------------------------
 
   /// A card's bill: a transfer from a bank into the card for what is owed.
+  /// Pays the card from a bank, cash or wallet: a transfer, saved here. The
+  /// database links it to the card's bill by itself.
   Future<void> _payBill() async {
     final owed = _balance < 0 ? -_balance : 0;
-    await _refreshAfter(() => widget.actions.addEntry(
-          type: 'transfer',
-          targetId: _id,
-          amountMinor: owed > 0 ? owed : null,
-          notice: 'Paying ${_account['name']}: a transfer from a bank. What '
-              'you bought was counted when you used the card.',
-        ));
+    final unpaid = _bills
+        .where((b) => b.status != StatementStatus.paid && b.remainingMinor > 0)
+        .firstOrNull;
+    final sources = [
+      for (final a in widget.accounts)
+        if (const {'bank', 'cash', 'wallet'}
+                .contains(a['account_type']?.toString()) &&
+            a['currency_code']?.toString() == _currency)
+          a,
+    ];
+    final input = await showModalBottomSheet<_PayInput>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(26))),
+      builder: (_) => _PayBillSheet(
+        cardName: _account['name']?.toString() ?? 'card',
+        bill: unpaid,
+        owedMinor: owed,
+        sources: sources,
+        money: _money,
+      ),
+    );
+    if (input == null || !mounted) return;
+    await _refreshAfter(() async {
+      try {
+        await _client.from('transactions').insert({
+          'household_id': widget.householdId,
+          'transaction_type': 'transfer',
+          'account_id': input.fromId,
+          'transfer_account_id': _id,
+          'amount_minor': input.amountMinor,
+          'currency_code': _currency,
+          'category_name': 'Transfer',
+          'description': null,
+          'transaction_date': DateFormat('yyyy-MM-dd').format(input.date),
+          'created_by': _client.auth.currentUser!.id,
+        });
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+              content: Text('Paid ${_money(input.amountMinor)} to '
+                  '${_account['name']}.')));
+        }
+      } catch (error) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text('Could not save the payment: $error')));
+        }
+      }
+    });
   }
 
   /// Cash: type what is in hand; any difference becomes one entry.
@@ -1363,6 +1411,269 @@ class _AccountScreenState extends State<AccountScreen> {
               ),
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+
+class _PayInput {
+  const _PayInput(this.fromId, this.amountMinor, this.date);
+  final String fromId;
+  final int amountMinor;
+  final DateTime date;
+}
+
+/// Pay card bill, as in the mockup: how much (the bill, everything owed,
+/// or another amount), from which account, when.
+class _PayBillSheet extends StatefulWidget {
+  const _PayBillSheet({
+    required this.cardName,
+    required this.bill,
+    required this.owedMinor,
+    required this.sources,
+    required this.money,
+  });
+
+  final String cardName;
+  final CreditCardStatement? bill;
+  final int owedMinor;
+  final List<Map<String, dynamic>> sources;
+  final String Function(int) money;
+
+  @override
+  State<_PayBillSheet> createState() => _PayBillSheetState();
+}
+
+class _PayBillSheetState extends State<_PayBillSheet> {
+  late String _choice = widget.bill != null
+      ? 'bill'
+      : widget.owedMinor > 0
+          ? 'all'
+          : 'other';
+  late String? _from = widget.sources.isEmpty
+      ? null
+      : (widget.sources.toList()
+            ..sort((a, b) => ((b['current_balance_minor'] as num?) ?? 0)
+                .compareTo((a['current_balance_minor'] as num?) ?? 0)))
+          .first['id']
+          .toString();
+  final _other = TextEditingController();
+  DateTime _date = DateTime.now();
+  String? _error;
+
+  @override
+  void dispose() {
+    _other.dispose();
+    super.dispose();
+  }
+
+  int? get _amount => switch (_choice) {
+        'bill' => widget.bill?.remainingMinor,
+        'all' => widget.owedMinor,
+        _ => () {
+            final v = parseMinorUnits(_other.text.trim());
+            return v == null || v <= 0 ? null : v;
+          }(),
+      };
+
+  Widget _option(String value, String title, String subtitle, int? amount) {
+    final on = _choice == value;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(16),
+        onTap: () => setState(() {
+          _choice = value;
+          _error = null;
+        }),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+          decoration: BoxDecoration(
+            color: on ? const Color(0xFFF7F3FF) : Colors.white,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(
+                color: on ? AppColors.violet : AppColors.outline,
+                width: on ? 2 : 1),
+          ),
+          child: Row(
+            children: [
+              Icon(on ? Icons.radio_button_checked : Icons.radio_button_off,
+                  color: on ? AppColors.violet : AppColors.inkSoft, size: 20),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(title,
+                        style: const TextStyle(fontWeight: FontWeight.w700)),
+                    Text(subtitle,
+                        style: const TextStyle(
+                            color: AppColors.inkSoft, fontSize: 12.5)),
+                  ],
+                ),
+              ),
+              if (amount != null)
+                Text(widget.money(amount),
+                    style: const TextStyle(fontWeight: FontWeight.w800)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _pay() {
+    final amount = _amount;
+    if (amount == null || amount <= 0) {
+      setState(() => _error = 'Enter how much to pay.');
+      return;
+    }
+    if (_from == null) {
+      setState(() => _error = 'Add a bank, cash or wallet account to pay from.');
+      return;
+    }
+    Navigator.pop(context, _PayInput(_from!, amount, _date));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bill = widget.bill;
+    final amount = _amount;
+    const label = TextStyle(
+        color: AppColors.inkSoft, fontSize: 12.5, fontWeight: FontWeight.w700);
+    final today = DateTime.now();
+    final isToday = _date.year == today.year &&
+        _date.month == today.month &&
+        _date.day == today.day;
+    Widget chip(String text, bool on, VoidCallback onTap) => Padding(
+          padding: const EdgeInsets.only(right: 6),
+          child: ChoiceChip(
+            label: Text(text),
+            selected: on,
+            showCheckmark: false,
+            selectedColor: AppColors.violet,
+            labelStyle: TextStyle(
+                color: on ? Colors.white : AppColors.ink,
+                fontWeight: FontWeight.w600),
+            onSelected: (_) => onTap(),
+          ),
+        );
+
+    return Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text('Pay ${widget.cardName} bill',
+                style:
+                    const TextStyle(fontSize: 21, fontWeight: FontWeight.w800)),
+            if (bill != null)
+              Text(
+                  'Due ${DateFormat('d MMM').format(bill.dueDate)} · bill closed '
+                  '${DateFormat('d MMM').format(bill.statementDate)}',
+                  style: const TextStyle(
+                      color: AppColors.inkSoft, fontSize: 13.5)),
+            const SizedBox(height: 14),
+            if (bill != null)
+              _option(
+                  'bill',
+                  'Full bill',
+                  'Clears the ${DateFormat('MMMM').format(bill.statementDate)} bill',
+                  bill.remainingMinor),
+            if (widget.owedMinor > 0)
+              _option('all', 'Everything owed now',
+                  'Bill plus anything spent since', widget.owedMinor),
+            _option('other', 'Other amount', 'Part payment', null),
+            if (_choice == 'other') ...[
+              TextField(
+                controller: _other,
+                autofocus: true,
+                keyboardType:
+                    const TextInputType.numberWithOptions(decimal: true),
+                decoration: const InputDecoration(
+                    labelText: 'Amount', prefixText: '₹ '),
+                onChanged: (_) => setState(() => _error = null),
+              ),
+              const SizedBox(height: 8),
+            ],
+            const SizedBox(height: 6),
+            const Text('Pay from', style: label),
+            const SizedBox(height: 6),
+            if (widget.sources.isEmpty)
+              const Text('Add a bank, cash or wallet account first.',
+                  style: TextStyle(color: AppColors.negative))
+            else
+              DropdownButtonFormField<String>(
+                initialValue: _from,
+                isExpanded: true,
+                items: [
+                  for (final a in widget.sources)
+                    DropdownMenuItem(
+                      value: a['id'].toString(),
+                      child: Text(
+                        '${a['name']} · '
+                        '${widget.money((a['current_balance_minor'] as num?)?.toInt() ?? 0)} available',
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                ],
+                onChanged: (v) => setState(() => _from = v),
+              ),
+            const SizedBox(height: 14),
+            const Text('When', style: label),
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                chip('Today', isToday, () => setState(() => _date = today)),
+                chip(isToday ? 'Pick date' : DateFormat('d MMM').format(_date),
+                    !isToday, () async {
+                  final picked = await showDatePicker(
+                    context: context,
+                    initialDate: _date,
+                    firstDate: DateTime(today.year - 2),
+                    lastDate: today,
+                  );
+                  if (picked != null) setState(() => _date = picked);
+                }),
+              ],
+            ),
+            const SizedBox(height: 14),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF7F3FF),
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: const Text(
+                'A card payment is a transfer, not spending: what you bought '
+                'was counted when you used the card.',
+                style: TextStyle(fontSize: 13, height: 1.45),
+              ),
+            ),
+            if (_error != null) ...[
+              const SizedBox(height: 10),
+              Text(_error!, style: const TextStyle(color: AppColors.negative)),
+            ],
+            const SizedBox(height: 16),
+            SizedBox(
+              height: 50,
+              child: FilledButton(
+                onPressed: widget.sources.isEmpty ? null : _pay,
+                style: FilledButton.styleFrom(
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16))),
+                child: Text(
+                    amount == null ? 'Pay' : 'Pay ${widget.money(amount)}',
+                    style: const TextStyle(
+                        fontWeight: FontWeight.w700, fontSize: 15)),
+              ),
+            ),
+          ],
         ),
       ),
     );

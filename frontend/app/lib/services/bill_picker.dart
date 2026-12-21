@@ -5,19 +5,34 @@ import 'package:image_picker/image_picker.dart';
 
 import '../models/bill_parser.dart';
 import 'bill_text_reader.dart';
+import 'spreadsheet_reader.dart';
 import 'app_lock_service.dart';
 
-/// How a new transaction is started.
+/// How a new transaction is started. [uploadPdf] chooses any file: a
+/// photo, a PDF, or a CSV or Excel sheet.
 enum AddTransactionChoice { manual, takePhoto, choosePhoto, uploadPdf }
 
 /// A bill the person picked, before its text is read.
 class BillFile {
-  const BillFile.photo(this.photoPath) : pdfBytes = null;
-  const BillFile.pdf(this.pdfBytes) : photoPath = null;
+  const BillFile.photo(this.photoPath)
+      : pdfBytes = null,
+        sheetText = null;
+  const BillFile.pdf(this.pdfBytes)
+      : photoPath = null,
+        sheetText = null;
+
+  /// A CSV or Excel bill, already turned into lines of text.
+  const BillFile.sheet(this.sheetText)
+      : photoPath = null,
+        pdfBytes = null;
 
   final String? photoPath;
   final Uint8List? pdfBytes;
+  final String? sheetText;
 }
+
+const _photoTypes = {'jpg', 'jpeg', 'png', 'webp', 'heic', 'heif'};
+const _sheetTypes = {'csv', 'xlsx', 'xls', 'tsv', 'txt'};
 
 /// A problem that can be shown to the person as it is.
 class BillReadException implements Exception {
@@ -60,14 +75,38 @@ class BillPicker {
         final result = await AppLockService.instance.whilePicking(
           () => FilePicker.platform.pickFiles(
             type: FileType.custom,
-            allowedExtensions: const ['pdf'],
+            allowedExtensions: [
+              'pdf',
+              if (canReadPhotos) ..._photoTypes,
+              ..._sheetTypes,
+            ],
             withData: true,
           ),
         );
         if (result == null || result.files.isEmpty) return null;
-        final bytes = result.files.first.bytes;
+        final picked = result.files.first;
+        final ext = (picked.extension ?? '').toLowerCase();
+        if (_photoTypes.contains(ext)) {
+          final path = picked.path;
+          if (path == null) {
+            throw const BillReadException('Could not open that photo.');
+          }
+          return BillFile.photo(path);
+        }
+        final bytes = picked.bytes;
         if (bytes == null) {
           throw const BillReadException('Could not read that file.');
+        }
+        if (_sheetTypes.contains(ext)) {
+          try {
+            final rows = readStatementFile(bytes, picked.name);
+            return BillFile.sheet([
+              for (final row in rows)
+                row.where((c) => c.trim().isNotEmpty).join('   '),
+            ].where((l) => l.trim().isNotEmpty).join('\n'));
+          } on FormatException catch (error) {
+            throw BillReadException(error.message);
+          }
         }
         return BillFile.pdf(bytes);
     }
@@ -80,7 +119,11 @@ class BillPicker {
     final String emptyHint;
     try {
       final photoPath = file.photoPath;
-      if (photoPath != null) {
+      final sheet = file.sheetText;
+      if (sheet != null) {
+        text = sheet;
+        emptyHint = 'That sheet has no rows to read.';
+      } else if (photoPath != null) {
         text = await _reader.readPhoto(photoPath);
         emptyHint =
             'No text could be found in that photo. Try again in good light with the whole bill in view.';

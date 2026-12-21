@@ -3,51 +3,59 @@ import 'package:material_ui/material_ui.dart';
 
 import '../services/bill_picker.dart';
 
-/// Asks where the bill is: the camera, the gallery, or a PDF. Returns null if
-/// they close the dialog.
+/// Asks where the bill is: the camera, or a file (a photo from the gallery,
+/// a PDF invoice, or a CSV or Excel sheet). Returns null if they close it.
 ///
-/// [canReadPhotos] is false on the web, where only a PDF bill can be read.
+/// [canReadPhotos] is false on the web, where photos cannot be read.
 Future<AddTransactionChoice?> showBillSourceChooser(
   BuildContext context, {
   required bool canReadPhotos,
 }) {
-  return showDialog<AddTransactionChoice>(
+  return showModalBottomSheet<AddTransactionChoice>(
     context: context,
-    builder: (dialogContext) => SimpleDialog(
-      title: const Text('Read a bill'),
-      children: [
-        if (canReadPhotos) ...[
-          _option(
-            dialogContext,
-            icon: Icons.photo_camera_outlined,
-            title: 'Take a photo',
-            subtitle: 'Read on your phone, not uploaded',
-            choice: AddTransactionChoice.takePhoto,
-          ),
-          _option(
-            dialogContext,
-            icon: Icons.photo_library_outlined,
-            title: 'Choose from gallery',
-            subtitle: 'A photo you already have',
-            choice: AddTransactionChoice.choosePhoto,
-          ),
-        ],
-        _option(
-          dialogContext,
-          icon: Icons.picture_as_pdf_outlined,
-          title: 'Upload a PDF bill',
-          subtitle: 'Amazon, Flipkart, Swiggy, Zepto and other invoices',
-          choice: AddTransactionChoice.uploadPdf,
-        ),
-        if (!canReadPhotos)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(24, 8, 24, 4),
-            child: Text(
-              'Scanning a photo works in the Android app.',
-              style: TextStyle(color: AppColors.inkSoft, fontSize: 12),
+    showDragHandle: true,
+    backgroundColor: Colors.white,
+    shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(26))),
+    builder: (sheetContext) => SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Text('Scan a bill',
+                style: TextStyle(fontSize: 21, fontWeight: FontWeight.w800)),
+            const Text('Read on your phone, not uploaded anywhere',
+                style: TextStyle(color: AppColors.inkSoft, fontSize: 13.5)),
+            const SizedBox(height: 14),
+            if (canReadPhotos)
+              _option(
+                sheetContext,
+                icon: Icons.photo_camera_outlined,
+                title: 'Take a photo',
+                subtitle: 'Shop bills, restaurant bills',
+                choice: AddTransactionChoice.takePhoto,
+              ),
+            _option(
+              sheetContext,
+              icon: Icons.upload_file_outlined,
+              title: 'Choose a file',
+              subtitle: canReadPhotos
+                  ? 'A photo from your gallery, a PDF invoice, or a CSV or '
+                      'Excel sheet'
+                  : 'A PDF invoice, or a CSV or Excel sheet',
+              choice: AddTransactionChoice.uploadPdf,
             ),
-          ),
-      ],
+            if (!canReadPhotos)
+              const Padding(
+                padding: EdgeInsets.only(top: 4),
+                child: Text('Scanning a photo works in the Android app.',
+                    style: TextStyle(color: AppColors.inkSoft, fontSize: 12)),
+              ),
+          ],
+        ),
+      ),
     ),
   );
 }
@@ -59,23 +67,47 @@ Widget _option(
   required String subtitle,
   required AddTransactionChoice choice,
 }) {
-  return SimpleDialogOption(
-    onPressed: () => Navigator.pop(context, choice),
-    child: Row(
-      children: [
-        Icon(icon, color: AppColors.violet),
-        const SizedBox(width: 14),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(title, style: const TextStyle(fontWeight: FontWeight.w700)),
-              Text(subtitle,
-                  style: TextStyle(color: AppColors.inkSoft, fontSize: 12)),
-            ],
-          ),
+  return Padding(
+    padding: const EdgeInsets.only(bottom: 10),
+    child: InkWell(
+      borderRadius: BorderRadius.circular(16),
+      onTap: () => Navigator.pop(context, choice),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: AppColors.outline),
         ),
-      ],
+        child: Row(
+          children: [
+            Container(
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(
+                color: const Color(0xFFE0F2FE),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Icon(icon, color: const Color(0xFF0369A1), size: 21),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(title,
+                      style: const TextStyle(
+                          fontWeight: FontWeight.w700, fontSize: 15)),
+                  Text(subtitle,
+                      style: const TextStyle(
+                          color: AppColors.inkSoft, fontSize: 12.5)),
+                ],
+              ),
+            ),
+            const Icon(Icons.chevron_right_rounded, color: AppColors.inkSoft),
+          ],
+        ),
+      ),
     ),
   );
 }
@@ -190,7 +222,7 @@ Future<AddChoice?> showAddChooser(
                 tile(ctx, Icons.swap_horiz_rounded, 'Transfer',
                     'Between your accounts', AppColors.violet, 'transfer'),
                 tile(ctx, Icons.document_scanner_outlined, 'Scan a bill',
-                    'Photo, gallery or PDF', const Color(0xFF0369A1), 'scan'),
+                    'Photo, PDF, CSV or Excel', const Color(0xFF0369A1), 'scan'),
               ],
             ),
             if (canImport) ...[
@@ -205,7 +237,7 @@ Future<AddChoice?> showAddChooser(
                     color: AppColors.violet),
                 title: const Text('Import a bank statement',
                     style: TextStyle(fontWeight: FontWeight.w700)),
-                subtitle: const Text('PDF or CSV · many entries at once'),
+                subtitle: const Text('PDF, CSV or Excel · many entries at once'),
                 trailing: const Icon(Icons.chevron_right),
                 onTap: () => Navigator.pop(ctx, const AddChoice('import')),
               ),
