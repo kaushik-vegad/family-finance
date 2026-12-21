@@ -421,7 +421,8 @@ class _AccountScreenState extends State<AccountScreen> {
     const notes = [500, 200, 100, 50, 20, 10];
     final counts = {for (final n in notes) n: TextEditingController()};
     final coins = TextEditingController();
-    var byNotes = false;
+    // Notes are shown from the start, as in the mockup; they can be hidden.
+    var byNotes = true;
     void fromNotes() {
       var total = 0;
       for (final n in notes) {
@@ -437,6 +438,10 @@ class _AccountScreenState extends State<AccountScreen> {
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
+      useSafeArea: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(26))),
       builder: (context) => StatefulBuilder(builder: (context, setSheet) {
         final typed = double.tryParse(controller.text.replaceAll(',', ''));
         final typedMinor = typed == null ? null : (typed * 100).round();
@@ -475,7 +480,9 @@ class _AccountScreenState extends State<AccountScreen> {
                   onPressed: () => setSheet(() => byNotes = !byNotes),
                   icon: Icon(byNotes ? Icons.expand_less : Icons.grid_view,
                       size: 18),
-                  label: Text(byNotes ? 'Hide notes' : 'Count by notes'),
+                  label: Text(byNotes
+                      ? 'Or count by notes (optional) · hide'
+                      : 'Count by notes'),
                 ),
               ),
               if (byNotes)

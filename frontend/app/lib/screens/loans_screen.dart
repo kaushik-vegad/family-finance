@@ -267,10 +267,8 @@ class _LoansScreenState extends State<LoansScreen> {
   }
 
   Future<void> _pay(Loan loan) async {
-    final result = await showDialog<_PaymentInput>(
-      context: context,
-      builder: (_) => _PaymentDialog(loan: loan, accounts: widget.accounts),
-    );
+    final result = await _showSheet<_PaymentInput>(
+        context, _PaymentDialog(loan: loan, accounts: widget.accounts));
     if (result == null) return;
     await _run(
       () => _service.recordPayment(
@@ -330,10 +328,8 @@ class _LoansScreenState extends State<LoansScreen> {
   }
 
   Future<void> _payExtra(Loan loan) async {
-    final input = await showDialog<_ExtraInput>(
-      context: context,
-      builder: (_) => _PayExtraDialog(loan: loan, accounts: widget.accounts),
-    );
+    final input = await _showSheet<_ExtraInput>(
+        context, _PayExtraDialog(loan: loan, accounts: widget.accounts));
     if (input == null) return;
     await _run(
       () => _service.prepay(
@@ -1394,8 +1390,11 @@ class _PaymentDialogState extends State<_PaymentDialog> {
     }
     final eligible = _eligible;
 
-    return AlertDialog(
-      title: Text(liability ? 'Record a payment' : 'Record a repayment'),
+    final due = _loan.nextDueDate;
+    return _SheetFrame(
+      title: Text(liability
+          ? '${_loan.hasInstalments ? 'Record EMI' : 'Record a payment'} · ${_loan.name}'
+          : 'Record a repayment · ${_loan.name}'),
       content: SizedBox(
         width: 420,
         child: SingleChildScrollView(
@@ -1449,18 +1448,57 @@ class _PaymentDialogState extends State<_PaymentDialog> {
                   onChanged: (value) => setState(() => _accountId = value),
                 ),
               const SizedBox(height: 12),
-              OutlinedButton.icon(
-                onPressed: () async {
-                  final picked = await showDatePicker(
-                    context: context,
-                    initialDate: _when,
-                    firstDate: DateTime(_when.year - 10, 1, 1),
-                    lastDate: DateTime(_when.year + 2, 12, 31),
-                  );
-                  if (picked != null) setState(() => _when = picked);
-                },
-                icon: const Icon(Icons.event_outlined, size: 18),
-                label: Text('Date: ${_date(_when)}'),
+              const Text('Paid on',
+                  style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.inkSoft,
+                      fontSize: 12.5)),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  if (due != null)
+                    _dayChip('${DateFormat('d MMM').format(due)} (due date)',
+                        _sameDay(_when, due), () => setState(() => _when = due)),
+                  _dayChip(
+                      'Today',
+                      _sameDay(_when, forecastDate(DateTime.now())),
+                      () => setState(
+                          () => _when = forecastDate(DateTime.now()))),
+                  _dayChip(
+                      (due != null && _sameDay(_when, due)) ||
+                              _sameDay(_when, forecastDate(DateTime.now()))
+                          ? 'Pick date'
+                          : _date(_when),
+                      !((due != null && _sameDay(_when, due)) ||
+                          _sameDay(_when, forecastDate(DateTime.now()))),
+                      () async {
+                    final picked = await showDatePicker(
+                      context: context,
+                      initialDate: _when,
+                      firstDate: DateTime(_when.year - 10, 1, 1),
+                      lastDate: DateTime(_when.year + 2, 12, 31),
+                    );
+                    if (picked != null) setState(() => _when = picked);
+                  }),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF7F3FF),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Text(
+                  liability
+                      ? 'Principal is a transfer (it lowers the loan); interest '
+                          'counts as spending.'
+                      : 'Principal comes back as a transfer; interest counts '
+                          'as income.',
+                  style: const TextStyle(fontSize: 13, height: 1.4),
+                ),
               ),
               if (_followingDue != null)
                 CheckboxListTile(
@@ -1492,7 +1530,11 @@ class _PaymentDialogState extends State<_PaymentDialog> {
           onPressed: () => Navigator.of(context).pop(),
           child: const Text('Cancel'),
         ),
-        FilledButton(onPressed: _save, child: const Text('Save')),
+        FilledButton(
+            onPressed: _save,
+            child: Text(total == null
+                ? 'Save'
+                : 'Record ${_money(total, _loan.currencyCode)}')),
       ],
     );
   }
@@ -3287,7 +3329,7 @@ class _PayExtraDialogState extends State<_PayExtraDialog> {
         ? null
         : previewPrepayment(_loan, extra, _when);
     String when(DateTime? d) => d == null ? '' : DateFormat('MMM yyyy').format(d);
-    return AlertDialog(
+    return _SheetFrame(
       title: Text('Pay extra · ${_loan.name}'),
       content: SizedBox(
         width: 440,
@@ -3394,3 +3436,93 @@ class _PayExtraDialogState extends State<_PayExtraDialog> {
     );
   }
 }
+
+
+/// A loan form as a sheet from the bottom, as in the mockups: the title,
+/// what was the dialog's content, and the main button across the width
+/// (Cancel is dropped: the sheet closes by dragging it down or tapping
+/// outside).
+Future<T?> _showSheet<T>(BuildContext context, Widget child) =>
+    showModalBottomSheet<T>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(26))),
+      builder: (_) => child,
+    );
+
+class _SheetFrame extends StatelessWidget {
+  const _SheetFrame({
+    required this.title,
+    required this.content,
+    required this.actions,
+  });
+
+  final Widget title;
+  final Widget content;
+  final List<Widget> actions;
+
+  @override
+  Widget build(BuildContext context) {
+    final main = [
+      for (final a in actions)
+        if (a is! TextButton) a,
+    ];
+    return Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 4),
+            child: DefaultTextStyle.merge(
+              style: const TextStyle(
+                  fontSize: 21,
+                  fontWeight: FontWeight.w800,
+                  color: AppColors.ink),
+              child: title,
+            ),
+          ),
+          Flexible(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20),
+              child: content,
+            ),
+          ),
+          SafeArea(
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
+              child: Row(
+                children: [
+                  for (final (i, a) in main.indexed) ...[
+                    if (i > 0) const SizedBox(width: 8),
+                    Expanded(child: SizedBox(height: 50, child: a)),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+bool _sameDay(DateTime a, DateTime b) =>
+    a.year == b.year && a.month == b.month && a.day == b.day;
+
+Widget _dayChip(String label, bool selected, VoidCallback onTap) => ChoiceChip(
+      label: Text(label),
+      selected: selected,
+      showCheckmark: false,
+      selectedColor: AppColors.violet,
+      labelStyle: TextStyle(
+          color: selected ? Colors.white : AppColors.ink,
+          fontWeight: FontWeight.w600),
+      onSelected: (_) => onTap(),
+    );
