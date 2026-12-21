@@ -6,7 +6,7 @@ import 'package:intl/intl.dart';
 
 import '../services/report_export.dart';
 import '../widgets/app_lock_settings_card.dart';
-import '../widgets/settings_section.dart';
+import '../services/app_lock_service.dart';
 import '../widgets/skeleton.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import '../widgets/password_dialogs.dart';
@@ -18,12 +18,23 @@ class SettingsScreen extends StatefulWidget {
     required this.role,
     required this.onHouseholdUpdated,
     required this.onProfileUpdated,
+    this.onOpenMembers,
+    this.onOpenNotifications,
+    this.onOpenBudget,
+    this.onSpeedCheck,
   });
 
   final Map<String, dynamic> household;
   final String role;
   final ValueChanged<Map<String, dynamic>> onHouseholdUpdated;
   final ValueChanged<String> onProfileUpdated;
+
+  /// Rows that open other parts of the app. A row is hidden when its
+  /// callback is not given.
+  final Future<void> Function()? onOpenMembers;
+  final VoidCallback? onOpenNotifications;
+  final VoidCallback? onOpenBudget;
+  final Future<void> Function()? onSpeedCheck;
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
@@ -166,9 +177,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
-  Future<void> _saveProfile() async {
+  Future<bool> _saveProfile() async {
     final user = _client.auth.currentUser;
-    if (user == null) return;
+    if (user == null) return false;
 
     setState(() => _savingProfile = true);
 
@@ -179,21 +190,23 @@ class _SettingsScreenState extends State<SettingsScreen> {
       }).eq('id', user.id);
 
       widget.onProfileUpdated(_displayNameController.text.trim());
-      _message('Profile updated successfully.');
+      _message('Your name is saved.');
+      return true;
     } catch (error) {
       _message('Could not update profile: $error');
+      return false;
     } finally {
       if (mounted) setState(() => _savingProfile = false);
     }
   }
 
-  Future<void> _saveHousehold() async {
-    if (!_canManageHousehold) return;
+  Future<bool> _saveHousehold() async {
+    if (!_canManageHousehold) return false;
 
     final name = _householdNameController.text.trim();
     if (name.length < 2 || name.length > 80) {
-      _message('Household name must be between 2 and 80 characters.');
-      return;
+      _message('The name must be between 2 and 80 characters.');
+      return false;
     }
 
     setState(() => _savingHousehold = true);
@@ -214,9 +227,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
       };
 
       widget.onHouseholdUpdated(updatedHousehold);
-      _message('Household settings updated successfully.');
+      _message('Workspace name is saved.');
+      return true;
     } catch (error) {
-      _message('Could not update household: $error');
+      _message('Could not update workspace: $error');
+      return false;
     } finally {
       if (mounted) setState(() => _savingHousehold = false);
     }
@@ -227,19 +242,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
     ScaffoldMessenger.of(context)
         .showSnackBar(SnackBar(content: Text(message)));
   }
-
-  Widget _sectionCard({
-    required String title,
-    required String description,
-    required IconData icon,
-    required List<Widget> children,
-  }) =>
-      SettingsSection(
-        title: title,
-        description: description,
-        icon: icon,
-        children: children,
-      );
 
   static String _roleLabel(String role) => switch (role) {
         'owner' => 'Owner',
@@ -272,232 +274,414 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (yes == true) await Supabase.instance.client.auth.signOut();
   }
 
-  Widget _infoRow(IconData icon, String title, String value, {bool last = false}) {
-    return Container(
-      padding: const EdgeInsets.symmetric(vertical: 14),
-      decoration: BoxDecoration(
-        border: last
-            ? null
-            : const Border(bottom: BorderSide(color: AppColors.outline)),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Container(
-            width: 38,
-            height: 38,
-            decoration: BoxDecoration(
-              color: AppColors.background,
-              borderRadius: BorderRadius.circular(12),
+
+  /// A page on top of Settings, with a back arrow.
+  Future<void> _openPage(String title, Widget Function(BuildContext) body) =>
+      Navigator.of(context).push<void>(MaterialPageRoute<void>(
+        builder: (pageContext) => GradientBackdrop(
+          child: Scaffold(
+            backgroundColor: Colors.transparent,
+            appBar: AppBar(
+              backgroundColor: Colors.transparent,
+              title: Text(title),
             ),
-            child: Icon(icon, size: 19, color: AppColors.violet),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(title,
-                    style: const TextStyle(
-                        fontWeight: FontWeight.w600, fontSize: 15)),
-                const SizedBox(height: 3),
-                Text(value,
-                    style: const TextStyle(
-                        color: AppColors.inkSoft, fontSize: 13)),
-              ],
+            body: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 640),
+                child: body(pageContext),
+              ),
             ),
           ),
-        ],
+        ),
+      ));
+
+  Future<void> _openProfile() async {
+    await _openPage(
+      'You',
+      (pageContext) => StatefulBuilder(
+        builder: (pageContext, setPage) => ListView(
+          padding: const EdgeInsets.all(20),
+          children: [
+            SoftCard(
+              padding: const EdgeInsets.all(18),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  TextField(
+                    controller: _displayNameController,
+                    textCapitalization: TextCapitalization.words,
+                    decoration: const InputDecoration(
+                      labelText: 'Your name',
+                      hintText: 'What family members see',
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  TextField(
+                    readOnly: true,
+                    controller: TextEditingController(text: _email ?? ''),
+                    decoration: const InputDecoration(
+                      labelText: 'Email',
+                      helperText: 'You sign in with this. It cannot be changed here.',
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 18),
+            SizedBox(
+              height: 50,
+              child: FilledButton(
+                onPressed: _savingProfile
+                    ? null
+                    : () async {
+                        setPage(() {});
+                        final ok = await _saveProfile();
+                        if (ok && pageContext.mounted) {
+                          Navigator.of(pageContext).pop();
+                        } else if (pageContext.mounted) {
+                          setPage(() {});
+                        }
+                      },
+                child: Text(_savingProfile ? 'Saving…' : 'Save'),
+              ),
+            ),
+          ],
+        ),
       ),
+    );
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _openWorkspace() async {
+    await _openPage(
+      'Workspace',
+      (pageContext) => StatefulBuilder(
+        builder: (pageContext, setPage) => ListView(
+          padding: const EdgeInsets.all(20),
+          children: [
+            SoftCard(
+              padding: const EdgeInsets.all(18),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  TextField(
+                    controller: _householdNameController,
+                    readOnly: !_canManageHousehold,
+                    textCapitalization: TextCapitalization.words,
+                    decoration: const InputDecoration(labelText: 'Name'),
+                  ),
+                  const SizedBox(height: 14),
+                  InputDecorator(
+                    decoration: const InputDecoration(
+                      labelText: 'Currency',
+                      helperText: 'Set when the workspace was created. Every '
+                          'account, budget and report uses it.',
+                    ),
+                    child: Text(_currencies[_currency] ?? _currency),
+                  ),
+                  const SizedBox(height: 14),
+                  InputDecorator(
+                    decoration: const InputDecoration(labelText: 'Your role'),
+                    child: Text(_roleLabel(widget.role)),
+                  ),
+                  if (!_canManageHousehold) ...[
+                    const SizedBox(height: 12),
+                    const Text(
+                      'Only owners and admins can rename the workspace.',
+                      style: TextStyle(color: AppColors.inkSoft, fontSize: 12.5),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            if (widget.onOpenMembers != null) ...[
+              const SizedBox(height: 14),
+              SoftCard(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+                child: _row(
+                  Icons.group_outlined,
+                  'Members',
+                  'Who shares this workspace',
+                  onTap: () => widget.onOpenMembers!(),
+                  last: true,
+                ),
+              ),
+            ],
+            if (_canManageHousehold) ...[
+              const SizedBox(height: 18),
+              SizedBox(
+                height: 50,
+                child: FilledButton(
+                  onPressed: _savingHousehold
+                      ? null
+                      : () async {
+                          setPage(() {});
+                          final ok = await _saveHousehold();
+                          if (ok && pageContext.mounted) {
+                            Navigator.of(pageContext).pop();
+                          } else if (pageContext.mounted) {
+                            setPage(() {});
+                          }
+                        },
+                  child: Text(_savingHousehold ? 'Saving…' : 'Save'),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _openAppLock() => _openPage(
+        'App lock',
+        (_) => ListView(
+          padding: const EdgeInsets.all(20),
+          children: const [AppLockSettingsCard()],
+        ),
+      );
+
+  /// One row in a settings group: icon, title, a short line, and what is on
+  /// the right (a chevron unless something else is given).
+  Widget _row(
+    IconData icon,
+    String title,
+    String subtitle, {
+    VoidCallback? onTap,
+    Widget? trailing,
+    bool last = false,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(12),
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 12),
+        decoration: BoxDecoration(
+          border: last
+              ? null
+              : const Border(bottom: BorderSide(color: AppColors.outline)),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 36,
+              height: 36,
+              decoration: BoxDecoration(
+                color: const Color(0xFFF3EEFF),
+                borderRadius: BorderRadius.circular(11),
+              ),
+              child: Icon(icon, size: 19, color: AppColors.violet),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(title,
+                      style: const TextStyle(
+                          fontWeight: FontWeight.w600, fontSize: 15)),
+                  const SizedBox(height: 2),
+                  Text(subtitle,
+                      style: const TextStyle(
+                          color: AppColors.inkSoft, fontSize: 12.5)),
+                ],
+              ),
+            ),
+            trailing ??
+                const Icon(Icons.chevron_right_rounded,
+                    color: AppColors.inkSoft),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// A titled group of rows.
+  Widget _group(String title, List<Widget> rows) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(6, 0, 6, 8),
+          child: Text(title,
+              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+        ),
+        SoftCard(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+          child: Column(children: rows),
+        ),
+      ],
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    final user = _client.auth.currentUser;
-
     if (_loading) {
       return const SkeletonPage(SkeletonLayout.form);
     }
 
+    final name = _displayNameController.text.trim();
+    final initial = (name.isNotEmpty ? name : (_email ?? '?'))
+        .substring(0, 1)
+        .toUpperCase();
+    final workspaceName = widget.household['name']?.toString() ?? 'Workspace';
+
+    final workspaceItems = <(IconData, String, String, VoidCallback)>[
+      (Icons.home_work_outlined, 'Workspace', '$workspaceName · $_currency',
+          _openWorkspace),
+      if (widget.onOpenMembers != null)
+        (Icons.group_outlined, 'Members', 'Who shares this workspace',
+            () => widget.onOpenMembers!()),
+      if (widget.onOpenNotifications != null)
+        (Icons.notifications_none_rounded, 'Notifications',
+            'EMIs, bills, budget alerts', widget.onOpenNotifications!),
+      if (widget.onOpenBudget != null)
+        (Icons.pie_chart_outline_rounded, 'Budget',
+            'Monthly limits by category', widget.onOpenBudget!),
+    ];
+
+    final appRows = <Widget>[
+      if (widget.onSpeedCheck != null)
+        _row(Icons.speed_rounded, 'Speed check', 'How fast the app loads',
+            onTap: () => widget.onSpeedCheck!()),
+      FutureBuilder<PackageInfo>(
+        future: PackageInfo.fromPlatform(),
+        builder: (context, snapshot) {
+          final info = snapshot.data;
+          return _row(
+            Icons.info_outline_rounded,
+            'About',
+            info == null
+                ? 'Family Finance'
+                : 'Family Finance ${info.version} (build ${info.buildNumber})',
+            trailing: const SizedBox.shrink(),
+            last: true,
+          );
+        },
+      ),
+    ];
+
     return Center(
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 1000),
+        constraints: const BoxConstraints(maxWidth: 720),
         child: ListView(
-          padding: const EdgeInsets.all(24),
+          padding: const EdgeInsets.all(20),
           children: [
             const ScreenTitle(
               title: 'Settings',
               subtitle: 'You, this workspace and the app.',
             ),
-            const SizedBox(height: 22),
-            _sectionCard(
-              title: 'You',
-              description: 'Your name and email.',
-              icon: Icons.person_outline,
-              children: [
-                TextField(
-                  controller: _displayNameController,
-                  decoration: const InputDecoration(
-                    labelText: 'Display name',
-                    hintText: 'Enter your name',
-                  ),
-                ),
-                const SizedBox(height: 14),
-                TextField(
-                  readOnly: true,
-                  controller: TextEditingController(text: _email ?? ''),
-                  decoration: const InputDecoration(
-                    labelText: 'Email address',
-                  ),
-                ),
-                const SizedBox(height: 16),
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: FilledButton.icon(
-                    onPressed: _savingProfile ? null : _saveProfile,
-                    icon: const Icon(Icons.save_outlined),
-                    label: Text(
-                      _savingProfile ? 'Saving...' : 'Save profile',
-                    ),
-                  ),
-                ),
-              ],
-            ),
             const SizedBox(height: 18),
-            const AppLockSettingsCard(),
-            const SizedBox(height: 18),
-            _sectionCard(
-              title: 'Your data',
-              description: 'Every entry in this workspace, as one CSV file '
-                  'that opens in Excel or Google Sheets.',
-              icon: Icons.download_outlined,
-              children: [
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: OutlinedButton.icon(
-                    onPressed: _exporting ? null : _downloadAll,
-                    icon: _exporting
-                        ? const SizedBox(
-                            width: 16,
-                            height: 16,
-                            child: CircularProgressIndicator(strokeWidth: 2))
-                        : const Icon(Icons.download_rounded),
-                    label: Text(_exporting
-                        ? 'Gathering entries…'
-                        : 'Download all my data'),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 18),
-            _sectionCard(
-              title: 'This workspace',
-              description: 'The name of this workspace.',
-              icon: Icons.home_work_outlined,
-              children: [
-                TextField(
-                  controller: _householdNameController,
-                  readOnly: !_canManageHousehold,
-                  decoration: const InputDecoration(
-                    labelText: 'Household name',
-                  ),
-                ),
-                const SizedBox(height: 14),
-                DropdownButtonFormField<String>(
-                  initialValue: _currency,
-                  decoration: const InputDecoration(
-                    labelText: 'Currency',
-                    helperText: 'Set when the workspace was created',
-                  ),
-                  items: _currencies.entries.map((entry) {
-                    return DropdownMenuItem(
-                      value: entry.key,
-                      child: Text(entry.value),
-                    );
-                  }).toList(),
-                  // Fixed when the workspace was created: every account,
-                  // budget and report uses it.
-                  onChanged: null,
-                ),
-                const SizedBox(height: 12),
-                if (!_canManageHousehold)
-                  Text(
-                    'Only household owners and admins can change these settings.',
-                    style: TextStyle(
-                      color: AppColors.inkSoft,
-                      fontSize: 12,
-                    ),
-                  ),
-                const SizedBox(height: 8),
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: FilledButton.icon(
-                    onPressed: !_canManageHousehold || _savingHousehold
-                        ? null
-                        : _saveHousehold,
-                    icon: const Icon(Icons.save_outlined),
-                    label: Text(
-                      _savingHousehold ? 'Saving...' : 'Save household',
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 18),
-            _sectionCard(
-              title: 'Password and sign out',
-              description: 'Sign-in, password and your role.',
-              icon: Icons.shield_outlined,
-              children: [
-                if (user != null)
-                  _infoRow(Icons.alternate_email, 'Signed in as',
-                      user.email ?? 'Email unavailable'),
-                _infoRow(Icons.groups_outlined, 'Your role here',
-                    _roleLabel(widget.role),
-                    last: true),
-                const SizedBox(height: 14),
-                Wrap(
-                  spacing: 10,
-                  runSpacing: 10,
+            SoftCard(
+              padding: const EdgeInsets.all(16),
+              child: InkWell(
+                onTap: _openProfile,
+                child: Row(
                   children: [
-                    OutlinedButton.icon(
-                      onPressed: () => showChangePasswordDialog(context),
-                      icon: const Icon(Icons.password_rounded, size: 18),
-                      label: const Text('Change password'),
-                    ),
-                    OutlinedButton.icon(
-                      onPressed: _confirmSignOut,
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: AppColors.negative,
-                        side: BorderSide(
-                            color: AppColors.negative.withValues(alpha: 0.4)),
+                    Container(
+                      width: 52,
+                      height: 52,
+                      alignment: Alignment.center,
+                      decoration: const BoxDecoration(
+                        shape: BoxShape.circle,
+                        gradient: LinearGradient(
+                          colors: [Color(0xFF8B5CF6), Color(0xFF38BDF8)],
+                        ),
                       ),
-                      icon: const Icon(Icons.logout_rounded, size: 18),
-                      label: const Text('Sign out'),
+                      child: Text(initial,
+                          style: const TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.w800,
+                              fontSize: 20)),
                     ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(name.isEmpty ? 'Add your name' : name,
+                              style: const TextStyle(
+                                  fontWeight: FontWeight.w800, fontSize: 16)),
+                          Text(_email ?? '',
+                              style: const TextStyle(
+                                  color: AppColors.inkSoft, fontSize: 12.5)),
+                        ],
+                      ),
+                    ),
+                    TextButton(
+                        onPressed: _openProfile, child: const Text('Edit')),
                   ],
                 ),
-              ],
-            ),
-            const SizedBox(height: 22),
-            Center(
-              child: FutureBuilder<PackageInfo>(
-                future: PackageInfo.fromPlatform(),
-                builder: (context, snapshot) {
-                  final info = snapshot.data;
-                  return Text(
-                    info == null
-                        ? 'Family Finance'
-                        : 'Family Finance ${info.version} '
-                            '(build ${info.buildNumber})',
-                    style: const TextStyle(
-                        color: AppColors.inkSoft, fontSize: 12.5),
-                  );
-                },
               ),
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 20),
+            _group('This workspace', [
+              for (final (i, (icon, title, subtitle, onTap))
+                  in workspaceItems.indexed)
+                _row(icon, title, subtitle,
+                    onTap: onTap, last: i == workspaceItems.length - 1),
+            ]),
+            const SizedBox(height: 20),
+            _group('Security & data', [
+              ValueListenableBuilder(
+                valueListenable: AppLockService.instance.settings,
+                builder: (context, lock, _) => _row(
+                  Icons.lock_outline_rounded,
+                  'App lock',
+                  lock == null ? 'Off' : 'PIN is on',
+                  onTap: _openAppLock,
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(lock == null ? 'Off' : 'On',
+                          style: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              color: lock == null
+                                  ? AppColors.inkSoft
+                                  : AppColors.violet)),
+                      const Icon(Icons.chevron_right_rounded,
+                          color: AppColors.inkSoft),
+                    ],
+                  ),
+                ),
+              ),
+              _row(Icons.password_rounded, 'Password', 'Change it',
+                  onTap: () => showChangePasswordDialog(context)),
+              _row(
+                Icons.download_outlined,
+                'Download all my data',
+                _exporting ? 'Gathering entries…' : 'CSV of every entry',
+                onTap: _exporting ? null : _downloadAll,
+                trailing: _exporting
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2))
+                    : null,
+                last: true,
+              ),
+            ]),
+            const SizedBox(height: 20),
+            _group('App', appRows),
+            const SizedBox(height: 22),
+            SizedBox(
+              height: 50,
+              child: OutlinedButton.icon(
+                onPressed: _confirmSignOut,
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: AppColors.negative,
+                  backgroundColor: Colors.white,
+                  side: const BorderSide(color: AppColors.outline),
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14)),
+                ),
+                icon: const Icon(Icons.logout_rounded, size: 18),
+                label: const Text('Sign out',
+                    style: TextStyle(fontWeight: FontWeight.w700)),
+              ),
+            ),
+            const SizedBox(height: 12),
           ],
         ),
       ),

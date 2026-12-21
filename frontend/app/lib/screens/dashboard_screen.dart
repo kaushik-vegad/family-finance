@@ -2023,6 +2023,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
         role: _role ?? 'viewer',
         onHouseholdUpdated: _updateHousehold,
         onProfileUpdated: _updateProfileDisplayName,
+        onOpenMembers: household['workspace_type'] == 'family' &&
+                (_role == 'owner' || _role == 'admin')
+            ? _manageMembers
+            : null,
+        onOpenNotifications: () => _selectSection(FinanceSection.reminders),
+        onOpenBudget: () => _selectSection(FinanceSection.budget),
+        onSpeedCheck: _showSpeedCheck,
       );
     }
 
