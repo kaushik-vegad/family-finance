@@ -1985,7 +1985,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
               ..._attentionAndComingUp(currency),
               const SizedBox(height: 14),
               _netWorthCard(currency),
-              const SizedBox(height: 14),
+              _homeHeading('Spending this month',
+                  link: 'Cash flow',
+                  onLink: () => _selectSection(FinanceSection.cashFlow)),
               _spendingCard(currency),
               ..._recentEntries(currency),
             ],
@@ -2770,6 +2772,17 @@ class _DashboardScreenState extends State<DashboardScreen> {
     return '${first.isEmpty ? part : '$part, $first'} · $where';
   }
 
+  /// 1st, 2nd, 3rd, 4th … 21st, 22nd.
+  static String _ordinal(int n) {
+    if (n % 100 >= 11 && n % 100 <= 13) return '${n}th';
+    return switch (n % 10) {
+      1 => '${n}st',
+      2 => '${n}nd',
+      3 => '${n}rd',
+      _ => '${n}th',
+    };
+  }
+
   /// Rupees without paise, for the big figures on Home.
   String _wholeMoney(int minor, String currency) {
     try {
@@ -2811,7 +2824,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   if (_netWorthChange != null && _netWorthChange != 0)
                     Text(
                       '${_netWorthChange! < 0 ? '−' : '+'}'
-                      '${_money(_netWorthChange!.abs(), currency)} this month',
+                      '${_wholeMoney(_netWorthChange!.abs(), currency)} this month',
                       style: TextStyle(
                         fontSize: 12.5,
                         fontWeight: FontWeight.w700,
@@ -2827,7 +2840,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 fit: BoxFit.scaleDown,
                 alignment: Alignment.centerLeft,
                 child: Text(
-                  _money(netWorth, currency),
+                  _wholeMoney(netWorth, currency),
                   style: TextStyle(
                     fontSize: 28,
                     fontWeight: FontWeight.w800,
@@ -2845,13 +2858,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     children: [
                       Expanded(
                         flex: (assetShare * 1000).round().clamp(1, 1000),
-                        child: const ColoredBox(color: AppColors.violetSoft),
+                        child: const ColoredBox(color: Color(0xFF8B5CF6)),
                       ),
                       if (liabilities > 0)
                         Expanded(
                           flex:
                               ((1 - assetShare) * 1000).round().clamp(1, 1000),
-                          child: const ColoredBox(color: AppColors.pink),
+                          child: const ColoredBox(color: Color(0xFFFBCFE8)),
                         ),
                     ],
                   ),
@@ -2866,7 +2879,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           text: 'Own ',
                           style: TextStyle(color: AppColors.inkSoft)),
                       TextSpan(
-                          text: _money(assets, currency),
+                          text: _wholeMoney(assets, currency),
                           style: const TextStyle(fontWeight: FontWeight.w700)),
                     ]), style: const TextStyle(fontSize: 13)),
                   ),
@@ -2875,7 +2888,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         text: 'Owe ',
                         style: TextStyle(color: AppColors.inkSoft)),
                     TextSpan(
-                        text: _money(liabilities, currency),
+                        text: _wholeMoney(liabilities, currency),
                         style: const TextStyle(
                             fontWeight: FontWeight.w700,
                             color: AppColors.negative)),
@@ -3152,7 +3165,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
           _whenLabel(r.daysUntil),
           if ((r.detail ?? '').isNotEmpty) r.detail!,
         ].join(' · '),
-        trailing: _money(r.amountMinor, r.currencyCode),
+        trailing: _wholeMoney(r.amountMinor, r.currencyCode),
         trailingColor: r.isOverdue ? AppColors.negative : null,
         onTap: () => _selectSection(FinanceSection.reminders),
       );
@@ -3185,7 +3198,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         icon: Icons.sell_outlined,
         color: const Color(0xFFBE185D),
         title: '$unsorted entries in Miscellaneous',
-        subtitle: '${_money(unsortedMinor, currency)} this month · give them '
+        subtitle: '${_wholeMoney(unsortedMinor, currency)} this month · give them '
             'a category',
         trailing: 'Sort',
         trailingColor: AppColors.violet,
@@ -3233,9 +3246,19 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 DateTime.tryParse(row['transaction_date']?.toString() ?? '');
             final amount = (row['amount_minor'] as num?)?.toInt() ?? 0;
             final code = row['currency_code']?.toString() ?? currency;
+            final today = DateTime.now();
+            final day = date == null
+                ? null
+                : DateTime(date.year, date.month, date.day)
+                    .difference(DateTime(today.year, today.month, today.day))
+                    .inDays;
             final when = date == null
                 ? ''
-                : DateFormat('d MMM').format(date);
+                : day == 0
+                    ? 'today'
+                    : day == -1
+                        ? 'yesterday'
+                        : DateFormat('d MMM').format(date);
             final where = type == 'transfer'
                 ? '${accountName(row['account_id']?.toString())} → '
                     '${accountName(row['transfer_account_id']?.toString())}'
@@ -3256,7 +3279,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
               subtitle: [where, when].where((t) => t.isNotEmpty).join(' · '),
               trailing: reversed
                   ? 'Reversed'
-                  : '${type == 'income' ? '+' : ''}${_money(amount, code)}',
+                  : '${type == 'income' ? '+' : ''}${_wholeMoney(amount, code)}',
               trailingColor: reversed
                   ? AppColors.inkSoft
                   : type == 'income'
@@ -3306,15 +3329,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              const Expanded(child: CardTitle('Spending this month')),
-              TextButton(
-                onPressed: () => _selectSection(FinanceSection.cashFlow),
-                child: const Text('Cash flow'),
-              ),
-            ],
-          ),
           Wrap(
             spacing: 14,
             children: [
@@ -3364,9 +3378,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
           Text(
             thisValue == null
                 ? '$selected ${DateFormat('MMM').format(now)}: still to come'
-                    '${lastValue == null ? '' : ' · $lastName by then: ${_money(lastValue, currency)}'}'
-                : '${_money(thisValue, currency)} by the $selected'
-                    '${diff == null ? '' : ' · ${_money(diff.abs(), currency)} ${diff >= 0 ? 'more' : 'less'} than $lastName by then'}',
+                    '${lastValue == null ? '' : ' · $lastName by then: ${_wholeMoney(lastValue, currency)}'}'
+                : '${_wholeMoney(thisValue, currency)} by the ${_ordinal(selected)}'
+                    '${diff == null ? '' : ' · ${_wholeMoney(diff.abs(), currency)} ${diff >= 0 ? 'more' : 'less'} than $lastName by then'}',
             style: const TextStyle(color: AppColors.inkSoft, fontSize: 12.5),
           ),
         ],
