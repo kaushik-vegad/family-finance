@@ -47,22 +47,32 @@ class _AccountDialogState extends State<AccountDialog> {
   final _name = TextEditingController();
   final _institution = TextEditingController();
   final _lastFour = TextEditingController();
-  final _balance = TextEditingController(text: '0');
+  final _balance = TextEditingController();
   final _creditLimit = TextEditingController();
 
   String _type = 'bank';
   int _statementClosingDay = 1;
   int _paymentDueDay = 15;
   String _visibility = 'personal';
+  String? _wallet;
   late final String _currency = widget.currency;
   String? _validationError;
+
+  static const _types = [
+    ('bank', 'Bank', Icons.account_balance_outlined),
+    ('credit_card', 'Credit card', Icons.credit_card_outlined),
+    ('cash', 'Cash', Icons.payments_outlined),
+    ('wallet', 'Wallet', Icons.account_balance_wallet_outlined),
+    ('other', 'Other', Icons.more_horiz_rounded),
+  ];
+  static const _wallets = ['Paytm', 'Amazon Pay', 'PhonePe', 'Mobikwik', 'Other'];
 
   @override
   void initState() {
     super.initState();
     if (widget.workspaceType == 'family') _visibility = 'shared';
     final initial = widget.initialType;
-    if (initial != null) _type = initial;
+    if (initial != null && _types.any((t) => t.$1 == initial)) _type = initial;
   }
 
   @override
@@ -75,34 +85,47 @@ class _AccountDialogState extends State<AccountDialog> {
     super.dispose();
   }
 
+  String get _title => switch (_type) {
+        'bank' => 'New bank account',
+        'credit_card' => 'New credit card',
+        'cash' => 'New cash',
+        'wallet' => 'New wallet',
+        _ => 'New account',
+      };
+
   void _saveAccount() {
     final name = _name.text.trim();
     final institution = _institution.text.trim();
     final lastFour = _lastFour.text.trim();
-    final amount = double.tryParse(_balance.text.trim());
-    final creditLimit = double.tryParse(_creditLimit.text.trim());
+    final balanceText = _balance.text.trim().replaceAll(',', '');
+    final amount = balanceText.isEmpty ? 0.0 : double.tryParse(balanceText);
+    final creditLimit =
+        double.tryParse(_creditLimit.text.trim().replaceAll(',', ''));
 
-    if (name.isEmpty || amount == null) {
-      setState(() {
-        _validationError = 'Enter an account name and valid opening balance.';
-      });
+    String? fail;
+    if (name.isEmpty) {
+      fail = 'Give the account a name.';
+    } else if (amount == null) {
+      fail = _type == 'credit_card'
+          ? 'Enter what is owed right now, or 0.'
+          : 'Enter the balance as a number, or leave it empty for 0.';
+    } else if (_type == 'credit_card' &&
+        (creditLimit == null || creditLimit <= 0)) {
+      fail = 'Enter the credit limit.';
+    } else if (_type == 'credit_card' && amount < 0) {
+      fail = 'Enter what is owed as a positive amount.';
+    } else if (lastFour.isNotEmpty && !RegExp(r'^[0-9]{4}$').hasMatch(lastFour)) {
+      fail = 'Last 4 digits must be exactly 4 numbers.';
+    }
+    if (fail != null) {
+      setState(() => _validationError = fail);
       return;
     }
 
-    if (_type == 'credit_card' && (creditLimit == null || creditLimit <= 0)) {
-      setState(() {
-        _validationError = 'Enter a valid credit limit greater than zero.';
-      });
-      return;
-    }
-
-    if (lastFour.isNotEmpty && !RegExp(r'^[0-9]{4}$').hasMatch(lastFour)) {
-      setState(() {
-        _validationError = 'Last four digits must contain exactly 4 numbers.';
-      });
-      return;
-    }
-
+    // A card's "owed right now" is money owed, so its balance is negative.
+    final balanceMinor = (amount! * 100).round();
+    final opening = _type == 'credit_card' ? -balanceMinor : balanceMinor;
+    final usesInstitution = _type != 'cash';
     Navigator.pop(
       context,
       AccountInput(
@@ -110,8 +133,14 @@ class _AccountDialogState extends State<AccountDialog> {
         type: _type,
         visibility: _visibility,
         currency: _currency,
-        openingBalanceMinor: (amount * 100).round(),
-        institutionName: institution.isEmpty ? null : institution,
+        openingBalanceMinor: opening,
+        institutionName: !usesInstitution
+            ? null
+            : _type == 'wallet'
+                ? (_wallet == null || _wallet == 'Other' ? null : _wallet)
+                : institution.isEmpty
+                    ? null
+                    : institution,
         lastFour: lastFour.isEmpty ? null : lastFour,
         creditLimitMinor:
             _type == 'credit_card' ? (creditLimit! * 100).round() : null,
@@ -122,159 +151,305 @@ class _AccountDialogState extends State<AccountDialog> {
     );
   }
 
+  static String _ordinal(int day) {
+    if (day >= 11 && day <= 13) return '${day}th';
+    return switch (day % 10) {
+      1 => '${day}st',
+      2 => '${day}nd',
+      3 => '${day}rd',
+      _ => '${day}th',
+    };
+  }
+
+  Widget _label(String text) => Padding(
+        padding: const EdgeInsets.only(bottom: 6),
+        child: Text(text,
+            style: const TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+                color: AppColors.inkSoft)),
+      );
+
+  Widget _field(String label, TextEditingController controller,
+          {String? hint,
+          String? helper,
+          bool number = false,
+          bool signed = false,
+          int? maxLength,
+          bool words = false}) =>
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _label(label),
+          TextField(
+            controller: controller,
+            maxLength: maxLength,
+            textCapitalization:
+                words ? TextCapitalization.words : TextCapitalization.none,
+            keyboardType: number
+                ? TextInputType.numberWithOptions(decimal: true, signed: signed)
+                : TextInputType.text,
+            decoration: InputDecoration(
+              hintText: hint,
+              helperText: helper,
+              helperMaxLines: 2,
+              counterText: '',
+              prefixText: number ? '${currencySymbol(_currency).trim()} ' : null,
+            ),
+            onChanged: (_) {
+              if (_validationError != null) {
+                setState(() => _validationError = null);
+              }
+            },
+          ),
+        ],
+      );
+
+  Widget _pair(Widget a, Widget b) => Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(child: a),
+          const SizedBox(width: 10),
+          Expanded(child: b),
+        ],
+      );
+
+  Widget _dayPicker(String label, int value, ValueChanged<int> onChanged) =>
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _label(label),
+          DropdownButtonFormField<int>(
+            initialValue: value,
+            isExpanded: true,
+            items: [
+              for (var d = 1; d <= 31; d++)
+                DropdownMenuItem(value: d, child: Text(_ordinal(d))),
+            ],
+            onChanged: (v) => onChanged(v ?? value),
+          ),
+        ],
+      );
+
+  Widget _chips(List<String> options, String? selected,
+          ValueChanged<String> onPick) =>
+      Wrap(
+        spacing: 6,
+        runSpacing: 6,
+        children: [
+          for (final o in options)
+            ChoiceChip(
+              label: Text(o),
+              selected: selected == o,
+              showCheckmark: false,
+              selectedColor: AppColors.violet,
+              labelStyle: TextStyle(
+                  color: selected == o ? Colors.white : AppColors.ink,
+                  fontWeight: FontWeight.w600),
+              onSelected: (_) => onPick(o),
+            ),
+        ],
+      );
+
+  Widget _note(String text) => Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: const Color(0xFFF7F3FF),
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Text(text, style: const TextStyle(fontSize: 13, height: 1.45)),
+      );
+
+  List<Widget> _fields() {
+    const gap = SizedBox(height: 14);
+    switch (_type) {
+      case 'credit_card':
+        return [
+          _field('Name', _name, hint: 'e.g. Amazon Pay ICICI', words: true),
+          gap,
+          _pair(
+            _field('Bank', _institution,
+                hint: 'e.g. ICICI Bank', words: true, maxLength: 100),
+            _field('Last 4 digits', _lastFour,
+                hint: '4021', number: true, maxLength: 4),
+          ),
+          gap,
+          _pair(
+            _field('Credit limit', _creditLimit, hint: '1,00,000', number: true),
+            _field('Owed right now', _balance,
+                hint: '0', helper: 'Leave 0 if paid off', number: true),
+          ),
+          gap,
+          _pair(
+            _dayPicker('Bill closes on', _statementClosingDay,
+                (v) => setState(() => _statementClosingDay = v)),
+            _dayPicker('Pay by', _paymentDueDay,
+                (v) => setState(() => _paymentDueDay = v)),
+          ),
+          gap,
+          _note('Reminder 4 days before the due date. Card spends count in '
+              'the month you spend; paying the bill is a transfer.'),
+        ];
+      case 'cash':
+        return [
+          _field('Name', _name, hint: 'e.g. Cash at home', words: true),
+          gap,
+          _field('Cash in hand now', _balance,
+              hint: '0',
+              helper: 'Count it once; later, Count cash fixes small gaps.',
+              number: true),
+          gap,
+          _note('Money comes in from a bank page (Transfer → Cash '
+              'withdrawal). Spending from it is Spent cash.'),
+        ];
+      case 'wallet':
+        return [
+          _label('Which wallet'),
+          _chips(_wallets, _wallet, (w) {
+            setState(() {
+              _wallet = w;
+              if (_name.text.trim().isEmpty ||
+                  _wallets.any((x) => _name.text.trim() == '$x wallet')) {
+                _name.text = w == 'Other' ? '' : '$w wallet';
+              }
+            });
+          }),
+          gap,
+          _field('Name', _name, hint: 'e.g. Paytm wallet', words: true),
+          gap,
+          _field('Balance now', _balance,
+              hint: '0', helper: 'Shown in the wallet app.', number: true),
+          gap,
+          _note('Top up from a bank is a transfer, not spending. Spending '
+              'from the wallet counts as usual.'),
+        ];
+      case 'other':
+        return [
+          _field('Name', _name, hint: 'e.g. Office petty cash', words: true),
+          gap,
+          _field('What is it (optional)', _institution,
+              hint: 'Gift card, prepaid card, deposit…', maxLength: 100),
+          gap,
+          _field('Balance now', _balance,
+              hint: '0',
+              helper: 'Negative if it is money you owe.',
+              number: true,
+              signed: true),
+          gap,
+          _note('For anything that holds money but is not a bank, card, '
+              'cash, wallet, loan or investment.'),
+        ];
+      default:
+        return [
+          _field('Name', _name, hint: 'e.g. HDFC Savings', words: true),
+          gap,
+          _pair(
+            _field('Bank', _institution,
+                hint: 'e.g. HDFC Bank', words: true, maxLength: 100),
+            _field('Last 4 digits', _lastFour,
+                hint: '0804',
+                helper: 'Never the full number.',
+                number: true,
+                maxLength: 4),
+          ),
+          gap,
+          _field('Balance today', _balance,
+              hint: '0',
+              helper:
+                  'From your bank app. Everything from today on is added to it.',
+              number: true,
+              signed: true),
+          gap,
+          _note('Next: add entries by hand, or import a statement from net '
+              'banking to fill in the past.'),
+        ];
+    }
+  }
+
   @override
-  Widget build(BuildContext context) => AlertDialog(
-        scrollable: true,
-        title: const Text('Add account'),
-        content: SizedBox(
-          width: 440,
-          child: Column(
-              mainAxisSize: MainAxisSize.min,
+  Widget build(BuildContext context) {
+    final phone = MediaQuery.sizeOf(context).width < 600;
+    final body = Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(8, 8, 16, 0),
+          child: Row(
+            children: [
+              IconButton(
+                tooltip: 'Close',
+                onPressed: () => Navigator.pop(context),
+                icon: const Icon(Icons.close),
+              ),
+              Expanded(
+                child: Text(_title,
+                    style: const TextStyle(
+                        fontSize: 18, fontWeight: FontWeight.w700)),
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                TextField(
-                  controller: _name,
-                  textCapitalization: TextCapitalization.words,
-                  decoration: const InputDecoration(
-                    labelText: 'Account nickname',
-                    hintText: 'e.g. Personal Savings',
-                  ),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: _institution,
-                  textCapitalization: TextCapitalization.words,
-                  maxLength: 100,
-                  decoration: const InputDecoration(
-                    labelText: 'Bank / institution name',
-                    hintText: 'e.g. HDFC Bank',
-                    helperText: 'Optional for cash and wallet accounts.',
-                  ),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: _lastFour,
-                  keyboardType: TextInputType.number,
-                  maxLength: 4,
-                  decoration: const InputDecoration(
-                    labelText: 'Last 4 digits',
-                    hintText: 'e.g. 1234',
-                    helperText: 'Never enter your full account number.',
-                  ),
-                ),
-                const SizedBox(height: 8),
-                DropdownButtonFormField<String>(
-                  initialValue: _type,
-                  decoration: const InputDecoration(
-                    labelText: 'Account type',
-                  ),
-                  items: const [
-                    DropdownMenuItem(
-                      value: 'bank',
-                      child: Text('Bank account'),
-                    ),
-                    DropdownMenuItem(value: 'cash', child: Text('Cash')),
-                    DropdownMenuItem(value: 'wallet', child: Text('Wallet')),
-                    DropdownMenuItem(
-                      value: 'credit_card',
-                      child: Text('Credit card'),
-                    ),
-                    DropdownMenuItem(
-                      value: 'investment',
-                      child: Text('Investment'),
-                    ),
-                    DropdownMenuItem(value: 'other', child: Text('Other')),
-                  ],
-                  onChanged: (value) {
-                    setState(() => _type = value ?? 'bank');
-                  },
-                ),
-                if (_type == 'credit_card') ...[
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: _creditLimit,
-                    keyboardType:
-                        const TextInputType.numberWithOptions(decimal: true),
-                    decoration: const InputDecoration(
-                      labelText: 'Credit limit',
-                      helperText: 'Enter the total approved card limit.',
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  Row(
+                if (widget.initialType == null) ...[
+                  _label('Kind'),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
                     children: [
-                      Expanded(
-                        child: DropdownButtonFormField<int>(
-                          initialValue: _statementClosingDay,
-                          decoration: const InputDecoration(
-                            labelText: 'Statement closing day',
-                          ),
-                          items: List.generate(
-                            31,
-                            (index) => DropdownMenuItem(
-                              value: index + 1,
-                              child: Text('${index + 1}'),
-                            ),
-                          ),
-                          onChanged: (value) => setState(
-                            () => _statementClosingDay = value ?? 1,
-                          ),
+                      for (final (value, label, icon) in _types)
+                        ChoiceChip(
+                          avatar: Icon(icon,
+                              size: 16,
+                              color: _type == value
+                                  ? Colors.white
+                                  : AppColors.violet),
+                          label: Text(label),
+                          selected: _type == value,
+                          showCheckmark: false,
+                          selectedColor: AppColors.violet,
+                          labelStyle: TextStyle(
+                              color: _type == value
+                                  ? Colors.white
+                                  : AppColors.ink,
+                              fontWeight: FontWeight.w600),
+                          onSelected: (_) => setState(() {
+                            _type = value;
+                            _validationError = null;
+                          }),
                         ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: DropdownButtonFormField<int>(
-                          initialValue: _paymentDueDay,
-                          decoration: const InputDecoration(
-                            labelText: 'Payment due day',
-                          ),
-                          items: List.generate(
-                            31,
-                            (index) => DropdownMenuItem(
-                              value: index + 1,
-                              child: Text('${index + 1}'),
-                            ),
-                          ),
-                          onChanged: (value) => setState(
-                            () => _paymentDueDay = value ?? 15,
-                          ),
-                        ),
-                      ),
                     ],
                   ),
+                  const SizedBox(height: 16),
                 ],
-                const SizedBox(height: 12),
-                DropdownButtonFormField<String>(
-                  initialValue: _visibility,
-                  decoration: const InputDecoration(
-                    labelText: 'Who can see this account?',
-                  ),
-                  items: widget.workspaceType == 'personal'
-                      ? const [
-                          DropdownMenuItem(
-                            value: 'personal',
-                            child: Text('Personal – only me'),
-                          ),
-                        ]
-                      : const [
-                          DropdownMenuItem(
-                            value: 'shared',
-                            child: Text('Shared – Family Workspace members'),
-                          ),
-                        ],
-                  onChanged: null,
+                ..._fields(),
+                const SizedBox(height: 14),
+                _label('Who can see it'),
+                SegmentedButton<String>(
+                  showSelectedIcon: false,
+                  segments: [
+                    ButtonSegment(
+                        value: 'personal',
+                        label: const Text('Only me'),
+                        enabled: widget.workspaceType == 'personal'),
+                    ButtonSegment(
+                        value: 'shared',
+                        label: const Text('Family workspace'),
+                        enabled: widget.workspaceType == 'family'),
+                  ],
+                  selected: {_visibility},
+                  onSelectionChanged: (_) {},
                 ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: _balance,
-                  keyboardType: const TextInputType.numberWithOptions(
-                    decimal: true,
-                    signed: true,
-                  ),
-                  decoration: const InputDecoration(
-                    labelText: 'Opening balance',
-                    helperText:
-                        'Use a negative amount for a credit-card balance owed.',
-                  ),
+                const SizedBox(height: 4),
+                Text(
+                  widget.workspaceType == 'personal'
+                      ? 'Accounts in your Personal Workspace are only yours.'
+                      : 'Everyone in this Family Workspace can see it.',
+                  style:
+                      const TextStyle(color: AppColors.inkSoft, fontSize: 12),
                 ),
                 if (_validationError != null) ...[
                   const SizedBox(height: 12),
@@ -282,18 +457,41 @@ class _AccountDialogState extends State<AccountDialog> {
                 ],
               ],
             ),
+          ),
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel'),
+        SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
+            child: SizedBox(
+              width: double.infinity,
+              height: 50,
+              child: FilledButton(
+                onPressed: _saveAccount,
+                style: FilledButton.styleFrom(
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16))),
+                child: const Text('Save',
+                    style:
+                        TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+              ),
+            ),
           ),
-          FilledButton(
-            onPressed: _saveAccount,
-            child: const Text('Save account'),
-          ),
-        ],
-      );
+        ),
+      ],
+    );
+    if (phone) {
+      return Dialog.fullscreen(
+          backgroundColor: AppColors.background, child: body);
+    }
+    return Dialog(
+      backgroundColor: AppColors.background,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 520, maxHeight: 760),
+        child: body,
+      ),
+    );
+  }
 }
 
 class EditAccountInput {
