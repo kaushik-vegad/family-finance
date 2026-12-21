@@ -14,6 +14,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../widgets/finance_sidebar.dart';
 import 'transaction_details_screen.dart';
+import '../services/category_service.dart';
 import '../widgets/category_field.dart';
 import '../widgets/skeleton.dart';
 import '../services/local_snapshot.dart';
@@ -85,6 +86,66 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
     super.initState();
     _showKept();
     _loadTransactions(reset: true);
+    _loadCategoryGroups();
+  }
+
+  /// Each category's main category, for filtering by a whole group.
+  Map<String, String> _groupOfCategory = const {};
+
+  Future<void> _loadCategoryGroups() async {
+    try {
+      final list = await CategoryService().load(widget.householdId);
+      if (!mounted) return;
+      setState(() => _groupOfCategory = {
+            for (final c in list)
+              if ((c.groupName ?? '').trim().isNotEmpty)
+                c.name: c.groupName!.trim(),
+          });
+    } catch (_) {
+      // Without groups the lists are still searchable, just not grouped.
+    }
+  }
+
+  /// Account groups, in the order of the Accounts page.
+  static const _accountGroups = <(String, Set<String>, IconData)>[
+    ('Bank', {'bank'}, Icons.account_balance_outlined),
+    ('Cards', {'credit_card'}, Icons.credit_card_outlined),
+    ('Loans & lending', {'loan', 'receivable'}, Icons.request_quote_outlined),
+    ('Investments', {'investment'}, Icons.show_chart),
+    ('Cash & wallets', {'cash', 'wallet'}, Icons.account_balance_wallet_outlined),
+  ];
+
+  String _accountGroupOf(String? id) {
+    final type = _accountsById[id]?['account_type']?.toString() ?? 'other';
+    for (final (title, types, _) in _accountGroups) {
+      if (types.contains(type)) return title;
+    }
+    return 'Other';
+  }
+
+  /// The category filter in words: a category, or "Food · all".
+  String _categoryLabel(String value) => value.startsWith('group:')
+      ? '${value.substring(6)} · all'
+      : value;
+
+  bool _categoryMatches(String category) {
+    if (_categoryFilter == 'all') return true;
+    if (_categoryFilter.startsWith('group:')) {
+      final group = _categoryFilter.substring(6);
+      return category == group || _groupOfCategory[category] == group;
+    }
+    return category == _categoryFilter;
+  }
+
+  bool _accountMatches(String? accountId, String? transferAccountId) {
+    if (_accountFilter == 'all') return true;
+    if (_accountFilter.startsWith('type:')) {
+      final group = _accountFilter.substring(5);
+      return (accountId != null && _accountGroupOf(accountId) == group) ||
+          (transferAccountId != null &&
+              _accountGroupOf(transferAccountId) == group);
+    }
+    return accountId == _accountFilter || transferAccountId == _accountFilter;
   }
 
   String get _keptName => 'spend.${widget.householdId}';
@@ -332,12 +393,8 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
       final date = DateTime.tryParse(row['transaction_date']?.toString() ?? '');
 
       if (_typeFilter != 'all' && type != _typeFilter) return false;
-      if (_accountFilter != 'all' &&
-          accountId != _accountFilter &&
-          transferAccountId != _accountFilter) {
-        return false;
-      }
-      if (_categoryFilter != 'all' && category != _categoryFilter) return false;
+      if (!_accountMatches(accountId, transferAccountId)) return false;
+      if (!_categoryMatches(category)) return false;
       if (_currencyFilter != 'all' && currency != _currencyFilter) return false;
 
       if (periodStart != null && (date == null || date.isBefore(periodStart))) {
@@ -404,6 +461,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
 
   String _accountName(String? id) {
     if (id == null) return 'Account';
+    if (id.startsWith('type:')) return '${id.substring(5)} · all';
     return _accountsById[id]?['name']?.toString() ?? 'Account';
   }
 
@@ -1332,7 +1390,10 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
           chip(_periodLabel, _periodFilter != 'all'),
           chip(_accountLabel, _accountFilter != 'all'),
           chip(_typeLabel, _typeFilter != 'all'),
-          chip(_categoryFilter == 'all' ? 'Category' : _categoryFilter,
+          chip(
+              _categoryFilter == 'all'
+                  ? 'Category'
+                  : _categoryLabel(_categoryFilter),
               _categoryFilter != 'all'),
           if (_amountFilter != 'any' || _statusFilter != 'all')
             chip('More filters', true),
@@ -1422,53 +1483,59 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
     );
   }
 
-  /// A searchable list, for when there are too many accounts or categories
-  /// to show as chips.
-  Future<String?> _searchPick(
-      String title, List<(String, String)> options) async {
-    var query = '';
-    return showDialog<String>(
+  /// Accounts by kind, for the grouped picker.
+  List<_PickGroup> _accountPickGroups() {
+    final groups = <_PickGroup>[];
+    for (final (title, types, icon) in [
+      ..._accountGroups,
+      ('Other', <String>{}, Icons.savings_outlined),
+    ]) {
+      final items = [
+        for (final a in widget.accounts)
+          if (_accountGroupOf(a['id']?.toString()) == title)
+            (a['id'].toString(), a['name']?.toString() ?? 'Account'),
+      ]..sort((x, y) => x.$2.toLowerCase().compareTo(y.$2.toLowerCase()));
+      if (items.isEmpty) continue;
+      groups.add(_PickGroup(title, icon, items,
+          allValue: items.length > 1 ? 'type:$title' : null));
+    }
+    return groups;
+  }
+
+  /// Categories under their main category.
+  List<_PickGroup> _categoryPickGroups() {
+    final byGroup = <String, List<(String, String)>>{};
+    for (final name in _categories) {
+      final group = _groupOfCategory[name] ?? name;
+      (byGroup[group] ??= []).add((name, name));
+    }
+    final titles = byGroup.keys.toList()
+      ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    return [
+      for (final title in titles)
+        _PickGroup(
+          title,
+          Icons.label_outline_rounded,
+          byGroup[title]!
+            ..sort((x, y) => x.$2.toLowerCase().compareTo(y.$2.toLowerCase())),
+          allValue: byGroup[title]!.length > 1 ? 'group:$title' : null,
+        ),
+    ];
+  }
+
+  /// Main groups first, then what is in one; a search looks through all.
+  Future<String?> _pickGrouped(
+      String title, List<_PickGroup> groups, String selected) {
+    return showModalBottomSheet<String>(
       context: context,
-      builder: (context) => StatefulBuilder(builder: (context, setDialog) {
-        final shown = [
-          for (final o in options)
-            if (o.$2.toLowerCase().contains(query.toLowerCase())) o,
-        ];
-        return AlertDialog(
-          title: Text(title),
-          content: SizedBox(
-            width: 400,
-            height: 420,
-            child: Column(
-              children: [
-                TextField(
-                  autofocus: true,
-                  decoration: const InputDecoration(
-                      prefixIcon: Icon(Icons.search), hintText: 'Search'),
-                  onChanged: (v) => setDialog(() => query = v),
-                ),
-                Expanded(
-                  child: ListView(
-                    children: [
-                      for (final (value, label) in shown)
-                        ListTile(
-                          dense: true,
-                          title: Text(label),
-                          onTap: () => Navigator.pop(context, value),
-                        ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-                onPressed: () => Navigator.pop(context),
-                child: const Text('Cancel')),
-          ],
-        );
-      }),
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(26))),
+      builder: (_) =>
+          _GroupedPicker(title: title, groups: groups, selected: selected),
     );
   }
 
@@ -1634,7 +1701,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                                       .take(6)
                                       .any((a) => a['id'].toString() == account))
                                 (account, _accountName(account)),
-                              if (widget.accounts.length > 6)
+                              if (widget.accounts.length > 3)
                                 ('__more_accounts__', 'More… (${widget.accounts.length})'),
                             ],
                             account,
@@ -1643,13 +1710,8 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                                 account = value;
                                 return;
                               }
-                              final picked = await _searchPick('Account', [
-                                for (final a in widget.accounts)
-                                  (
-                                    a['id'].toString(),
-                                    a['name']?.toString() ?? 'Account'
-                                  ),
-                              ]);
+                              final picked = await _pickGrouped(
+                                  'Account', _accountPickGroups(), account);
                               if (picked != null) {
                                 setSheet(() => account = picked);
                               }
@@ -1662,8 +1724,9 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                               for (final c in shownCategories) (c, c),
                               if (category != 'all' &&
                                   !shownCategories.contains(category))
-                                (category, category),
-                              if (categories.length > shownCategories.length)
+                                (category, _categoryLabel(category)),
+                              if (categories.length > shownCategories.length ||
+                                  _groupOfCategory.isNotEmpty)
                                 ('__more_categories__',
                                     'More… (${categories.length})'),
                             ],
@@ -1673,9 +1736,8 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                                 category = value;
                                 return;
                               }
-                              final picked = await _searchPick('Category', [
-                                for (final c in categories) (c, c),
-                              ]);
+                              final picked = await _pickGrouped(
+                                  'Category', _categoryPickGroups(), category);
                               if (picked != null) {
                                 setSheet(() => category = picked);
                               }
@@ -2016,5 +2078,241 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
         },
       ),
     ));
+  }
+}
+
+
+/// One main group in the grouped picker: an account kind or a main
+/// category, with what is in it. [allValue] picks the whole group.
+class _PickGroup {
+  const _PickGroup(this.title, this.icon, this.items, {this.allValue});
+
+  final String title;
+  final IconData icon;
+  final List<(String, String)> items;
+  final String? allValue;
+}
+
+/// Picks an account or a category in two steps: the main groups with how
+/// many are in each, then the group's own list with "All …" at the top.
+/// Typing searches everything at once.
+class _GroupedPicker extends StatefulWidget {
+  const _GroupedPicker({
+    required this.title,
+    required this.groups,
+    required this.selected,
+  });
+
+  final String title;
+  final List<_PickGroup> groups;
+  final String selected;
+
+  @override
+  State<_GroupedPicker> createState() => _GroupedPickerState();
+}
+
+class _GroupedPickerState extends State<_GroupedPicker> {
+  _PickGroup? _open;
+  String _query = '';
+
+  bool _groupHasSelected(_PickGroup g) =>
+      g.allValue == widget.selected ||
+      g.items.any((i) => i.$1 == widget.selected);
+
+  Widget _iconBox(IconData icon, {bool on = false}) => Container(
+        width: 38,
+        height: 38,
+        decoration: BoxDecoration(
+          color: on ? AppColors.violet : const Color(0xFFF3EEFF),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Icon(icon, size: 19, color: on ? Colors.white : AppColors.violet),
+      );
+
+  Widget _row({
+    required Widget leading,
+    required String title,
+    String? subtitle,
+    bool selected = false,
+    bool chevron = false,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(14),
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 9),
+        decoration: BoxDecoration(
+          color: selected ? const Color(0xFFF7F3FF) : null,
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Row(
+          children: [
+            leading,
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(title,
+                      style: TextStyle(
+                          fontSize: 15,
+                          fontWeight:
+                              selected ? FontWeight.w800 : FontWeight.w600)),
+                  if (subtitle != null)
+                    Text(subtitle,
+                        style: const TextStyle(
+                            color: AppColors.inkSoft, fontSize: 12.5)),
+                ],
+              ),
+            ),
+            if (selected)
+              const Icon(Icons.check_rounded, color: AppColors.violet)
+            else if (chevron)
+              const Icon(Icons.chevron_right_rounded,
+                  color: AppColors.inkSoft),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final query = _query.trim().toLowerCase();
+    final open = _open;
+    final rows = <Widget>[];
+
+    if (query.isNotEmpty) {
+      // Everything that matches, each with the group it is in.
+      for (final g in widget.groups) {
+        if (g.allValue != null && g.title.toLowerCase().contains(query)) {
+          rows.add(_row(
+            leading: _iconBox(g.icon),
+            title: 'All ${g.title}',
+            subtitle: '${g.items.length} in this group',
+            selected: widget.selected == g.allValue,
+            onTap: () => Navigator.pop(context, g.allValue),
+          ));
+        }
+        for (final (value, label) in g.items) {
+          if (!label.toLowerCase().contains(query)) continue;
+          rows.add(_row(
+            leading: _iconBox(g.icon),
+            title: label,
+            subtitle: g.title == label ? null : g.title,
+            selected: widget.selected == value,
+            onTap: () => Navigator.pop(context, value),
+          ));
+        }
+      }
+      if (rows.isEmpty) {
+        rows.add(const Padding(
+          padding: EdgeInsets.all(20),
+          child: Text('Nothing matches.',
+              style: TextStyle(color: AppColors.inkSoft)),
+        ));
+      }
+    } else if (open == null) {
+      for (final g in widget.groups) {
+        final single = g.items.length == 1;
+        rows.add(_row(
+          leading: _iconBox(g.icon, on: _groupHasSelected(g)),
+          title: single ? g.items.single.$2 : g.title,
+          subtitle: single
+              ? (g.items.single.$2 == g.title ? null : g.title)
+              : '${g.items.length} ${widget.title == 'Account' ? 'accounts' : 'categories'}',
+          selected: single && widget.selected == g.items.single.$1,
+          chevron: !single,
+          onTap: () => single
+              ? Navigator.pop(context, g.items.single.$1)
+              : setState(() => _open = g),
+        ));
+      }
+    } else {
+      if (open.allValue != null) {
+        rows.add(_row(
+          leading: _iconBox(open.icon, on: true),
+          title: 'All ${open.title}',
+          subtitle: 'Everything in this group',
+          selected: widget.selected == open.allValue,
+          onTap: () => Navigator.pop(context, open.allValue),
+        ));
+      }
+      for (final (value, label) in open.items) {
+        rows.add(_row(
+          leading: const SizedBox(width: 38),
+          title: label,
+          selected: widget.selected == value,
+          onTap: () => Navigator.pop(context, value),
+        ));
+      }
+    }
+
+    return Padding(
+      padding:
+          EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      child: SizedBox(
+        height: MediaQuery.sizeOf(context).height * 0.75,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 20, 8),
+              child: Row(
+                children: [
+                  if (open != null && query.isEmpty)
+                    IconButton(
+                      tooltip: 'Back',
+                      onPressed: () => setState(() => _open = null),
+                      icon: const Icon(Icons.arrow_back_rounded),
+                    )
+                  else
+                    const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      open != null && query.isEmpty ? open.title : widget.title,
+                      style: const TextStyle(
+                          fontSize: 20, fontWeight: FontWeight.w800),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: () => Navigator.pop(context, 'all'),
+                    child: Text(widget.title == 'Account'
+                        ? 'All accounts'
+                        : 'All categories'),
+                  ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20),
+              child: TextField(
+                onChanged: (v) => setState(() => _query = v),
+                decoration: InputDecoration(
+                  hintText: widget.title == 'Account'
+                      ? 'Search accounts'
+                      : 'Search categories',
+                  prefixIcon: const Icon(Icons.search_rounded),
+                  filled: true,
+                  fillColor: const Color(0xFFF7F6FD),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide: BorderSide.none,
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(12, 0, 12, 16),
+                children: rows,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }
