@@ -20,10 +20,10 @@ import '../widgets/load_on_scroll.dart';
 String _money(int minor, String currency) {
   final value = minor / 100;
   try {
-    return moneyFormat(currency, decimalDigits: 2)
+    return moneyFormat(currency, decimalDigits: 0)
         .format(value);
   } catch (_) {
-    return '$currency ${value.toStringAsFixed(2)}';
+    return '$currency ${value.toStringAsFixed(0)}';
   }
 }
 
@@ -2013,7 +2013,23 @@ class _LoanDetailsDialogState extends State<_LoanDetailsDialog> {
         backgroundColor: Colors.transparent,
         appBar: AppBar(
           backgroundColor: Colors.transparent,
-          title: Text(loan.name),
+          titleSpacing: 0,
+          title: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(loan.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                      fontWeight: FontWeight.w700, fontSize: 18)),
+              Text(loan.subtitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                      color: AppColors.inkSoft, fontSize: 12.5)),
+            ],
+          ),
           actions: [
             if (menu.isNotEmpty)
               PopupMenuButton<_DetailAction>(
@@ -2024,7 +2040,9 @@ class _LoanDetailsDialogState extends State<_LoanDetailsDialog> {
               ),
           ],
         ),
-        body: Center(
+        // Top-aligned: a short page must not float in the middle.
+        body: Align(
+          alignment: Alignment.topCenter,
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 680),
             child: LoadOnScroll(
@@ -2035,10 +2053,7 @@ class _LoanDetailsDialogState extends State<_LoanDetailsDialog> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(loan.subtitle,
-                        style: const TextStyle(
-                            color: AppColors.inkSoft, fontSize: 14)),
-                    const SizedBox(height: 14),
+                    const SizedBox(height: 4),
                     Container(
                       width: double.infinity,
                       padding: const EdgeInsets.all(18),

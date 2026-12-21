@@ -205,9 +205,9 @@ class _AccountScreenState extends State<AccountScreen> {
 
   String _money(int minor) {
     try {
-      return moneyFormat(_currency, decimalDigits: 2).format(minor / 100);
+      return moneyFormat(_currency, decimalDigits: 0).format(minor / 100);
     } catch (_) {
-      return '$_currency ${(minor / 100).toStringAsFixed(2)}';
+      return '$_currency ${(minor / 100).toStringAsFixed(0)}';
     }
   }
 
@@ -599,18 +599,58 @@ class _AccountScreenState extends State<AccountScreen> {
       final dueDay = (cardDetails?['payment_due_day'] as num?)?.toInt();
       final closeDay = (cardDetails?['statement_closing_day'] as num?)?.toInt();
       final used = limit == null || limit <= 0 ? null : owed / limit;
+      final bill = _cardBillReminder;
       top = [
-        Text(credit > 0 ? 'In credit' : 'You owe',
-            style: TextStyle(color: AppColors.inkSoft, fontSize: 13)),
-        Text(_money(credit > 0 ? credit : owed),
-            style: TextStyle(
-                fontSize: 30,
-                fontWeight: FontWeight.w800,
-                color: credit > 0
-                    ? AppColors.positive
-                    : owed > 0
-                        ? AppColors.negative
-                        : AppColors.ink)),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(credit > 0 ? 'In credit' : 'You owe',
+                      style: TextStyle(color: AppColors.inkSoft, fontSize: 13)),
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Text(_money(credit > 0 ? credit : owed),
+                        style: TextStyle(
+                            fontSize: 32,
+                            fontWeight: FontWeight.w800,
+                            color: credit > 0
+                                ? AppColors.positive
+                                : owed > 0
+                                    ? AppColors.negative
+                                    : AppColors.ink)),
+                  ),
+                ],
+              ),
+            ),
+            if (bill != null && owed > 0)
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: bill.isOverdue
+                      ? const Color(0xFFFEE2E2)
+                      : const Color(0xFFFEF3C7),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(
+                    bill.isOverdue
+                        ? 'Overdue'
+                        : bill.daysUntil == 0
+                            ? 'Due today'
+                            : 'Due in ${bill.daysUntil} day${bill.daysUntil == 1 ? '' : 's'}',
+                    style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        color: bill.isOverdue
+                            ? AppColors.negative
+                            : const Color(0xFFB45309))),
+              ),
+          ],
+        ),
         if (used != null) ...[
           const SizedBox(height: 10),
           Row(
@@ -653,14 +693,38 @@ class _AccountScreenState extends State<AccountScreen> {
         ],
       ];
     } else {
+      final counted = _lastCounted;
       top = [
         Text(_type == 'cash' ? 'In hand' : 'Balance',
             style: TextStyle(color: AppColors.inkSoft, fontSize: 13)),
-        Text(_money(_balance),
-            style: TextStyle(
-                fontSize: 30,
-                fontWeight: FontWeight.w800,
-                color: _balance < 0 ? AppColors.negative : AppColors.ink)),
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerLeft,
+          child: Text(_money(_balance),
+              style: TextStyle(
+                  fontSize: 32,
+                  fontWeight: FontWeight.w800,
+                  color: _balance < 0 ? AppColors.negative : AppColors.ink)),
+        ),
+        if (_type == 'cash')
+          Row(
+            children: [
+              Text(
+                  counted == null
+                      ? 'Not counted yet · '
+                      : 'Counted on ${DateFormat('d MMM').format(counted)} · ',
+                  style: TextStyle(color: AppColors.inkSoft, fontSize: 12.5)),
+              if (_canWrite)
+                InkWell(
+                  onTap: _busy ? null : _countCash,
+                  child: Text(counted == null ? 'Count now' : 'Count again',
+                      style: const TextStyle(
+                          color: AppColors.violet,
+                          fontWeight: FontWeight.w700,
+                          fontSize: 12.5)),
+                ),
+            ],
+          ),
       ];
     }
     Widget figure(String label, String value, Color color) => Expanded(
@@ -692,18 +756,94 @@ class _AccountScreenState extends State<AccountScreen> {
         children: [
           ...top,
           const SizedBox(height: 14),
-          Row(
-            children: [
-              figure(_type == 'credit_card' ? 'Paid in this month' : 'In this month',
-                  _money(_monthIn), AppColors.positive),
-              figure(_type == 'credit_card' ? 'Spent this month' : 'Out this month',
-                  _money(_monthOut), AppColors.pinkText),
-              figure('Entries', '$_monthCount', AppColors.ink),
-            ],
-          ),
+          if (_type == 'credit_card' && _bills.isNotEmpty)
+            Row(
+              children: [
+                figure(
+                    'Bill (closed ${DateFormat('d MMM').format(_bills.first.statementDate)})',
+                    _money(_bills.first.totalMinor),
+                    AppColors.ink),
+                figure(
+                    'Pay by',
+                    DateFormat('d MMM').format(_bills.first.dueDate),
+                    AppColors.ink),
+                figure('Since the bill', _money(_spentSinceBill),
+                    AppColors.ink),
+              ],
+            )
+          else
+            Row(
+              children: [
+                figure(
+                    _type == 'credit_card'
+                        ? 'Paid in this month'
+                        : _type == 'cash' || _type == 'wallet'
+                            ? 'Added this month'
+                            : 'In this month',
+                    _money(_monthIn),
+                    AppColors.positive),
+                figure(
+                    _type == 'credit_card' || _type == 'cash' || _type == 'wallet'
+                        ? 'Spent this month'
+                        : 'Out this month',
+                    _money(_monthOut),
+                    AppColors.pinkText),
+                figure('Entries', '$_monthCount', AppColors.ink),
+              ],
+            ),
         ],
       ),
     );
+  }
+
+  String get _cardCycleNote {
+    final details = _account['credit_card_details'] is Map
+        ? Map<String, dynamic>.from(_account['credit_card_details'] as Map)
+        : null;
+    final close = (details?['statement_closing_day'] as num?)?.toInt();
+    final due = (details?['payment_due_day'] as num?)?.toInt();
+    return [
+      if (close != null && due != null)
+        'Bill closes on the ${_ordinal(close)}, payment due on the ${_ordinal(due)}.',
+      'Paying it from a bank is a transfer, not spending.',
+    ].join(' ');
+  }
+
+  /// The card's next bill from Coming up.
+  Reminder? get _cardBillReminder {
+    for (final r in widget.upcoming) {
+      if (r.kind == ReminderKind.cardBill && r.accountIds.contains(_id)) {
+        return r;
+      }
+    }
+    return null;
+  }
+
+  /// Spent on the card since its latest bill closed (from loaded entries).
+  int get _spentSinceBill {
+    if (_bills.isEmpty) return 0;
+    final closed = _bills.first.statementDate;
+    var total = 0;
+    for (final r in _rows) {
+      final date = DateTime.tryParse(r['transaction_date']?.toString() ?? '');
+      if (date == null || !date.isAfter(closed)) continue;
+      if (r['transaction_type'] != 'expense' || r['reversal_of_id'] != null) {
+        continue;
+      }
+      if (_reversed.contains(r['id']?.toString())) continue;
+      total += (r['amount_minor'] as num?)?.toInt() ?? 0;
+    }
+    return total;
+  }
+
+  /// When cash was last counted: the newest "Cash difference" entry.
+  DateTime? get _lastCounted {
+    for (final r in _rows) {
+      if ((r['description'] ?? '').toString().startsWith('Cash difference')) {
+        return DateTime.tryParse(r['transaction_date']?.toString() ?? '');
+      }
+    }
+    return null;
   }
 
   String _ordinal(int day) {
@@ -767,6 +907,13 @@ class _AccountScreenState extends State<AccountScreen> {
               () => widget.actions.addEntry(type: 'transfer', accountId: _id)),
           false
         ),
+        if (widget.actions.statements != null)
+          (
+            Icons.document_scanner_outlined,
+            'Statement',
+            () => _refreshAfter(widget.actions.statements!),
+            false
+          ),
       ],
     ];
     return Row(
@@ -777,17 +924,30 @@ class _AccountScreenState extends State<AccountScreen> {
             child: buttons[i].$4
                 ? FilledButton.icon(
                     onPressed: _busy ? null : buttons[i].$3,
-                    icon: Icon(buttons[i].$1, size: 18),
-                    label: Text(buttons[i].$2),
+                    icon: Icon(buttons[i].$1, size: 17),
+                    label: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(buttons[i].$2, maxLines: 1)),
                     style: FilledButton.styleFrom(
-                        minimumSize: const Size.fromHeight(46)),
+                        minimumSize: const Size.fromHeight(46),
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14))),
                   )
                 : OutlinedButton.icon(
                     onPressed: _busy ? null : buttons[i].$3,
-                    icon: Icon(buttons[i].$1, size: 18),
-                    label: Text(buttons[i].$2),
+                    icon: Icon(buttons[i].$1, size: 17),
+                    label: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(buttons[i].$2, maxLines: 1)),
                     style: OutlinedButton.styleFrom(
-                        minimumSize: const Size.fromHeight(46)),
+                        minimumSize: const Size.fromHeight(46),
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        foregroundColor: AppColors.ink,
+                        backgroundColor: Colors.white,
+                        side: const BorderSide(color: AppColors.outline),
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14))),
                   ),
           ),
         ],
@@ -810,7 +970,7 @@ class _AccountScreenState extends State<AccountScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('Coming up',
+            const Text('Coming up from this account',
                 style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
             for (final r in items)
               Padding(
@@ -879,24 +1039,74 @@ class _AccountScreenState extends State<AccountScreen> {
         ),
       );
     }
+    // Each day's net for this account: what came in less what went out,
+    // leaving reversed entries and reversals out.
+    final dayTotal = <String, int>{};
+    String dayOf(Map<String, dynamic> r) {
+      final date = DateTime.tryParse(r['transaction_date']?.toString() ?? '');
+      if (date == null) return '';
+      final today = DateTime.now();
+      final label = DateFormat('EEE d MMM').format(date);
+      return date.year == today.year &&
+              date.month == today.month &&
+              date.day == today.day
+          ? 'Today, $label'
+          : label;
+    }
+
+    for (final r in rows) {
+      if (r['reversal_of_id'] != null || _reversed.contains(r['id']?.toString())) {
+        continue;
+      }
+      final type = r['transaction_type']?.toString() ?? '';
+      final into = type == 'income' ||
+          (type == 'transfer' && r['transfer_account_id']?.toString() == _id);
+      final amount = (r['amount_minor'] as num?)?.toInt() ?? 0;
+      dayTotal[dayOf(r)] = (dayTotal[dayOf(r)] ?? 0) + (into ? amount : -amount);
+    }
     final children = <Widget>[];
     String? day;
     for (final r in rows) {
-      final date = DateTime.tryParse(r['transaction_date']?.toString() ?? '');
-      final label = date == null ? '' : DateFormat('EEE d MMM').format(date);
+      final label = dayOf(r);
       if (label != day) {
+        final total = dayTotal[label] ?? 0;
+        if (day != null) {
+          children.add(const Divider(height: 1, color: AppColors.outline));
+        }
         day = label;
         children.add(Padding(
-          padding: const EdgeInsets.fromLTRB(4, 14, 4, 4),
-          child: Text(label,
-              style: const TextStyle(fontWeight: FontWeight.w700)),
+          padding: const EdgeInsets.fromLTRB(4, 12, 4, 2),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(label,
+                    style: const TextStyle(
+                        fontWeight: FontWeight.w800, fontSize: 13)),
+              ),
+              Text(
+                  total == 0
+                      ? ''
+                      : '${total > 0 ? '+' : '−'}${_money(total.abs())}',
+                  style: TextStyle(color: AppColors.inkSoft, fontSize: 12.5)),
+            ],
+          ),
         ));
       }
       children.add(_entryRow(r));
     }
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: children,
+    return SoftCard(
+      padding: const EdgeInsets.fromLTRB(12, 6, 12, 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Padding(
+            padding: EdgeInsets.fromLTRB(4, 6, 4, 0),
+            child: Text('Entries',
+                style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+          ),
+          ...children,
+        ],
+      ),
     );
   }
 
@@ -1074,6 +1284,25 @@ class _AccountScreenState extends State<AccountScreen> {
                     ],
                     _billsCard(),
                     _comingUp(),
+                    if (_type == 'credit_card' || _type == 'cash')
+                      Padding(
+                        padding: const EdgeInsets.only(top: 14),
+                        child: SoftCard(
+                          padding: const EdgeInsets.all(14),
+                          child: Text(
+                            _type == 'cash'
+                                ? 'Count: type what is actually in hand. If it '
+                                    'differs, the app adds one "Cash difference" '
+                                    'entry so the balance matches, instead of you '
+                                    'hunting for every small spend.'
+                                : _cardCycleNote,
+                            style: TextStyle(
+                                color: AppColors.inkSoft,
+                                fontSize: 13,
+                                height: 1.45),
+                          ),
+                        ),
+                      ),
                     const SizedBox(height: 14),
                     TextField(
                       controller: _search,
@@ -1104,6 +1333,14 @@ class _AccountScreenState extends State<AccountScreen> {
                                 height: 18,
                                 child:
                                     CircularProgressIndicator(strokeWidth: 2))),
+                      )
+                    else if (_hasMore && _rows.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 12),
+                        child: Text('Older entries load as you scroll',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                                color: AppColors.inkSoft, fontSize: 12)),
                       )
                     else if (!_hasMore && _rows.isNotEmpty)
                       Padding(
