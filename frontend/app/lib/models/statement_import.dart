@@ -794,7 +794,15 @@ bool looksLikeCardBillDebit(String description) => RegExp(
 // Preview drafts
 // ---------------------------------------------------------------------------
 
-enum DraftStatus { ready, duplicate, error, cardPayment }
+enum DraftStatus { ready, duplicate, error, cardPayment, sweep }
+
+/// "SWEEP TO FD", "Rev Sweep From 0000…", "AUTO SWEEP", "FD SWEEP-IN": the
+/// bank moving the person's own money to a linked deposit and back.
+final _sweepWords = RegExp(
+    r'\bsweep\b|sweep[- ]?(in|out)|\bswp\b|flexi ?deposit|auto ?fd|fd ?(break|closure|premat)',
+    caseSensitive: false);
+
+bool looksLikeSweep(String description) => _sweepWords.hasMatch(description);
 
 /// One row in the preview, with the choices the person can change.
 class ImportDraft {
@@ -813,8 +821,12 @@ class ImportDraft {
   DraftStatus status;
   bool include;
 
-  /// 'expense' or 'income'.
+  /// 'expense' or 'income', or 'transfer' when [transferAccountId] is set.
   String type;
+
+  /// For a row that is the person's own money moving (a sweep): the other
+  /// account. Money out goes to it; money in comes from it.
+  String? transferAccountId;
   String category;
   CategorySource source;
   String? ruleId;
@@ -875,6 +887,13 @@ List<ImportDraft> buildDrafts({
       status = DraftStatus.cardPayment;
       include = false;
       note = 'Looks like a bill payment. Record it as a transfer from your bank account instead.';
+    } else if (!isCreditCard && looksLikeSweep(row.description)) {
+      // Own money to a linked deposit and back: not income or spending.
+      status = DraftStatus.sweep;
+      include = false;
+      note = row.moneyOut
+          ? 'Sweep to a linked deposit: your own money moving, not spending.'
+          : 'Sweep back from a linked deposit: your own money, not income.';
     } else if (!isCreditCard &&
         row.moneyOut &&
         looksLikeCardBillDebit(row.description)) {
@@ -901,12 +920,16 @@ class ImportSummary {
     required this.expenseMinor,
     required this.incomeMinor,
     required this.uncategorised,
+    this.transfers = 0,
   });
 
   final int count;
   final int expenseMinor;
   final int incomeMinor;
   final int uncategorised;
+
+  /// Rows imported as transfers (sweeps): neither money in nor out.
+  final int transfers;
 }
 
 ImportSummary summariseDrafts(Iterable<ImportDraft> drafts) {
@@ -914,9 +937,14 @@ ImportSummary summariseDrafts(Iterable<ImportDraft> drafts) {
   var expense = 0;
   var income = 0;
   var uncategorised = 0;
+  var transfers = 0;
   for (final draft in drafts) {
     if (!draft.include || !draft.row.isValid) continue;
     count++;
+    if (draft.transferAccountId != null) {
+      transfers++;
+      continue;
+    }
     if (draft.type == 'expense') {
       expense += draft.row.amountMinor;
     } else {
@@ -929,6 +957,7 @@ ImportSummary summariseDrafts(Iterable<ImportDraft> drafts) {
     expenseMinor: expense,
     incomeMinor: income,
     uncategorised: uncategorised,
+    transfers: transfers,
   );
 }
 

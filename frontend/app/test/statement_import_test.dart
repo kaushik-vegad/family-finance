@@ -377,6 +377,54 @@ Date,Narration,Withdrawal Amt.,Deposit Amt.
       expect(summary.uncategorised, 2);
     });
 
+    test('sweeps to and from a linked deposit are left out', () {
+      final drafts = buildDrafts(
+        rows: [
+          r('UPI/SAMPLE STORE/store@upi/Manchurian', amount: 11000),
+          r('000000000123: Rev Sweep From', out: false, amount: 11000),
+          r('SWEEP TO FD 0000123', amount: 500000),
+        ],
+        existing: const [],
+        rules: const [],
+        isCreditCard: false,
+      );
+      // The payment itself is real spending.
+      expect(drafts[0].status, DraftStatus.ready);
+      expect(drafts[1].status, DraftStatus.sweep);
+      expect(drafts[1].include, isFalse);
+      expect(drafts[2].status, DraftStatus.sweep);
+      final summary = summariseDrafts(drafts);
+      expect(summary.expenseMinor, 11000);
+      expect(summary.incomeMinor, 0);
+    });
+
+    test('sweeps recorded as transfers are not money in or out', () {
+      final drafts = buildDrafts(
+        rows: [
+          r('A', amount: 1000),
+          r('Rev Sweep From', out: false, amount: 5000),
+        ],
+        existing: const [],
+        rules: const [],
+        isCreditCard: false,
+      );
+      drafts[1]
+        ..include = true
+        ..transferAccountId = 'fd'
+        ..type = 'transfer';
+      final summary = summariseDrafts(drafts);
+      expect(summary.count, 2);
+      expect(summary.transfers, 1);
+      expect(summary.incomeMinor, 0);
+      expect(summary.expenseMinor, 1000);
+    });
+
+    test('ordinary words are not sweeps', () {
+      expect(looksLikeSweep('SWEETS AND SNACKS'), isFalse);
+      expect(looksLikeSweep('NEFT/SWEEPER SALARY'), isFalse);
+      expect(looksLikeSweep('AUTO SWEEP-IN'), isTrue);
+    });
+
     test('errors are never included', () {
       final drafts = buildDrafts(
         rows: const [

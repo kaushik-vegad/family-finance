@@ -3,6 +3,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:intl/intl.dart';
 import '../theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../models/csv_parser.dart';
 import '../models/finance_category.dart';
@@ -59,6 +60,11 @@ class _StatementImportScreenState extends State<StatementImportScreen> {
 
   bool _busy = false;
   bool _showPaste = false;
+  bool _showColumns = false;
+
+  /// Where sweep rows go: null leaves them out; an account id records them
+  /// as transfers with it.
+  String? _sweepAccountId;
   bool _importing = false;
   double _progress = 0;
   String? _error;
@@ -78,21 +84,61 @@ class _StatementImportScreenState extends State<StatementImportScreen> {
   String get _currency => _account?['currency_code']?.toString() ?? 'INR';
   bool get _isCreditCard => _account?['account_type']?.toString() == 'credit_card';
 
+  /// Accounts a bank or card statement can be imported into: not loans,
+  /// money lent or investments.
+  List<Map<String, dynamic>> get _importable => [
+        for (final a in widget.accounts)
+          if (!const {'loan', 'receivable', 'investment'}
+              .contains(a['account_type']?.toString()))
+            a,
+      ];
+
+  /// A bank account first, then a card, then anything else that fits.
+  String? get _defaultAccountId {
+    for (final type in const ['bank', 'credit_card', 'wallet', 'cash']) {
+      for (final a in _importable) {
+        if (a['account_type']?.toString() == type) return a['id']?.toString();
+      }
+    }
+    return _importable.isEmpty ? null : _importable.first['id']?.toString();
+  }
+
+  /// The newest entry already in the chosen account, shown under it.
+  DateTime? _lastEntry;
+
+  Future<void> _loadLastEntry() async {
+    final id = _accountId;
+    if (id == null) return;
+    try {
+      final rows = await Supabase.instance.client
+          .from('transactions')
+          .select('transaction_date')
+          .eq('household_id', widget.householdId)
+          .or('account_id.eq.$id,transfer_account_id.eq.$id')
+          .order('transaction_date', ascending: false)
+          .limit(1);
+      if (!mounted || _accountId != id) return;
+      setState(() => _lastEntry = rows.isEmpty
+          ? null
+          : DateTime.tryParse(rows.first['transaction_date'].toString()));
+    } catch (_) {
+      // Only a hint; the import works without it.
+    }
+  }
+
   @override
   void initState() {
     super.initState();
-    _accountId =
-        widget.accounts.isEmpty ? null : widget.accounts.first['id']?.toString();
+    _accountId = _defaultAccountId;
     _loadSupportData();
+    _loadLastEntry();
   }
 
   @override
   void didUpdateWidget(covariant StatementImportScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.householdId != widget.householdId) {
-      _accountId = widget.accounts.isEmpty
-          ? null
-          : widget.accounts.first['id']?.toString();
+      _accountId = _defaultAccountId;
       _reset();
       _loadSupportData();
     }
@@ -186,6 +232,8 @@ class _StatementImportScreenState extends State<StatementImportScreen> {
       _mapping = mapping;
       _outcome = null;
       _error = note.isEmpty ? null : note;
+      // Found by themselves: shown as one line with Change.
+      _showColumns = note.isNotEmpty;
     });
     await _rebuild();
   }
@@ -222,6 +270,17 @@ class _StatementImportScreenState extends State<StatementImportScreen> {
             : {for (final c in _categories) c.name.trim().toLowerCase()},
       );
       if (!mounted) return;
+      // Keep the sweep choice when the drafts are built again.
+      final sweepTo = _sweepAccountId;
+      if (sweepTo != null) {
+        for (final d in drafts) {
+          if (d.status != DraftStatus.sweep) continue;
+          d
+            ..transferAccountId = sweepTo
+            ..include = true
+            ..type = 'transfer';
+        }
+      }
       setState(() {
         _parsed = parsed;
         _drafts = drafts;
@@ -270,7 +329,11 @@ class _StatementImportScreenState extends State<StatementImportScreen> {
 
   void _changeAccount(String? id) {
     if (id == null || id == _accountId) return;
-    setState(() => _accountId = id);
+    setState(() {
+      _accountId = id;
+      _lastEntry = null;
+    });
+    _loadLastEntry();
     final header = _header;
     if (header != null && _mapping != null) {
       // A card statement lists purchases as positive amounts.
@@ -324,6 +387,54 @@ class _StatementImportScreenState extends State<StatementImportScreen> {
       draft.source = CategorySource.manual;
       draft.ruleId = null;
     });
+    // The same shop or person elsewhere in the file: offer to set them too.
+    final key = _payeeKey(draft.row.description);
+    if (key.isEmpty) return;
+    final similar = [
+      for (final d in _drafts)
+        if (!identical(d, draft) &&
+            d.include &&
+            d.needsCategory &&
+            d.type == draft.type &&
+            d.transferAccountId == null &&
+            _payeeKey(d.row.description) == key)
+          d,
+    ];
+    if (similar.isEmpty || !mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      duration: const Duration(seconds: 8),
+      content: Text('${similar.length} more from the same payee. '
+          'Set them to $name too?'),
+      action: SnackBarAction(
+        label: 'Set all',
+        onPressed: () => setState(() {
+          for (final d in similar) {
+            d
+              ..category = name
+              ..source = CategorySource.manual
+              ..ruleId = null;
+          }
+        }),
+      ),
+    ));
+  }
+
+  /// Who a bank line is with, for finding the same payee: the name part of
+  /// "UPI/SAMPLE STORE/store@upi/…", or the first words of anything else.
+  static String _payeeKey(String description) {
+    final text = description.toUpperCase();
+    final parts = text.split('/');
+    if (parts.length > 2 &&
+        RegExp(r'^(UPI|IMPS|NEFT|RTGS|POS|ACH)').hasMatch(parts.first.trim())) {
+      return parts[1].replaceAll(RegExp(r'[^A-Z ]'), '').trim();
+    }
+    final words = text
+        .replaceAll(RegExp(r'[^A-Z ]'), ' ')
+        .split(RegExp(r'\s+'))
+        .where((w) => w.length > 2)
+        .take(2)
+        .join(' ');
+    return words;
   }
 
   void _toggleType(ImportDraft draft) {
@@ -572,7 +683,7 @@ class _StatementImportScreenState extends State<StatementImportScreen> {
                 ],
                 if (_header != null && _mapping != null) ...[
                   const SizedBox(height: 14),
-                  _mappingCard(),
+                  _showColumns ? _mappingCard() : _columnsFound(),
                 ],
                 if (_drafts.isNotEmpty) ...[
                   const SizedBox(height: 14),
@@ -688,7 +799,7 @@ class _StatementImportScreenState extends State<StatementImportScreen> {
                   decoration: const InputDecoration(
                       labelText: 'Import into this account'),
                   items: [
-                    for (final account in widget.accounts)
+                    for (final account in _importable)
                       DropdownMenuItem(
                         value: account['id'].toString(),
                         child: Text(
@@ -706,6 +817,15 @@ class _StatementImportScreenState extends State<StatementImportScreen> {
               ),
             ],
           ),
+          if (_lastEntry != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 6, left: 4),
+              child: Text(
+                'Last entry in this account: '
+                '${DateFormat('d MMM yyyy').format(_lastEntry!)}',
+                style: TextStyle(color: AppColors.inkSoft, fontSize: 12.5),
+              ),
+            ),
           const SizedBox(height: 12),
           InkWell(
             borderRadius: BorderRadius.circular(16),
@@ -802,6 +922,51 @@ class _StatementImportScreenState extends State<StatementImportScreen> {
             ),
         ],
         onChanged: _busy ? null : (value) => _updateColumn(role, value),
+      ),
+    );
+  }
+
+  /// The columns, found by themselves, as one line.
+  Widget _columnsFound() {
+    final c = _mapping!.columns;
+    final headers = _header!.headers;
+    String name(int? i) =>
+        i == null || i >= headers.length || headers[i].trim().isEmpty
+            ? ''
+            : headers[i].trim();
+    final found = [
+      name(c.date),
+      name(c.description),
+      if (c.debit != null) name(c.debit),
+      if (c.credit != null) name(c.credit),
+      if (c.amount != null) name(c.amount),
+    ].where((t) => t.isNotEmpty).join(' · ');
+    return SoftCard(
+      padding: const EdgeInsets.fromLTRB(16, 10, 8, 10),
+      child: Row(
+        children: [
+          const Icon(Icons.check_circle_outline,
+              color: AppColors.positive, size: 20),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('Columns found',
+                    style: TextStyle(fontWeight: FontWeight.w700)),
+                Text(found,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style:
+                        TextStyle(color: AppColors.inkSoft, fontSize: 12.5)),
+              ],
+            ),
+          ),
+          TextButton(
+            onPressed: () => setState(() => _showColumns = true),
+            child: const Text('Change'),
+          ),
+        ],
       ),
     );
   }
@@ -912,9 +1077,94 @@ class _StatementImportScreenState extends State<StatementImportScreen> {
                 d.status == DraftStatus.error ||
                 d.status == DraftStatus.cardPayment)
             .toList();
+      case 'sweeps':
+        return _drafts.where((d) => d.status == DraftStatus.sweep).toList();
       default:
         return _drafts;
     }
+  }
+
+  /// Sweeps found in the file: left out, or recorded as transfers with an
+  /// account the person picks (the linked deposit).
+  Widget _sweepCard(List<ImportDraft> sweeps) {
+    var out = 0;
+    var back = 0;
+    for (final d in sweeps) {
+      if (d.row.moneyOut) {
+        out += d.row.amountMinor;
+      } else {
+        back += d.row.amountMinor;
+      }
+    }
+    final targets = [
+      for (final a in widget.accounts)
+        if (a['id']?.toString() != _accountId &&
+            const {'bank', 'investment', 'other', 'wallet', 'cash'}
+                .contains(a['account_type']?.toString()))
+          a,
+    ];
+    final drift = back - out;
+    void apply(String? accountId) => setState(() {
+          _sweepAccountId = accountId;
+          for (final d in sweeps) {
+            d.transferAccountId = accountId;
+            d.include = accountId != null;
+            d.type = accountId != null
+                ? 'transfer'
+                : (d.row.moneyOut ? 'expense' : 'income');
+          }
+        });
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF7F3FF),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            '${sweeps.length} sweep${sweeps.length == 1 ? '' : 's'} found: '
+            '${_money(out)} to a linked deposit, ${_money(back)} back.',
+            style: const TextStyle(fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 4),
+          const Text(
+            'Your own money moving, not income or spending, so they are not '
+            'counted either way.',
+            style: TextStyle(fontSize: 12.5),
+          ),
+          const SizedBox(height: 8),
+          DropdownButtonFormField<String?>(
+            key: ValueKey('sweep-$_sweepAccountId'),
+            initialValue: _sweepAccountId,
+            isExpanded: true,
+            decoration: const InputDecoration(labelText: 'Sweeps'),
+            items: [
+              const DropdownMenuItem<String?>(
+                  value: null, child: Text('Leave them out')),
+              for (final a in targets)
+                DropdownMenuItem<String?>(
+                  value: a['id'].toString(),
+                  child: Text('Transfers with ${a['name']}',
+                      overflow: TextOverflow.ellipsis),
+                ),
+            ],
+            onChanged: apply,
+          ),
+          if (_sweepAccountId == null && drift != 0) ...[
+            const SizedBox(height: 6),
+            Text(
+              'Left out, this account will show ${_money(drift.abs())} '
+              '${drift > 0 ? 'less' : 'more'} than your bank. Record them as '
+              'transfers with your deposit (add it as an Investment or Other '
+              'account) to match exactly.',
+              style: TextStyle(color: AppColors.inkSoft, fontSize: 12),
+            ),
+          ],
+        ],
+      ),
+    );
   }
 
   Widget _filterChip(String id, String label, int count) {
@@ -934,6 +1184,8 @@ class _StatementImportScreenState extends State<StatementImportScreen> {
             d.status == DraftStatus.error || d.status == DraftStatus.cardPayment)
         .length;
     final visible = _visible;
+    final sweeps =
+        _drafts.where((d) => d.status == DraftStatus.sweep).toList();
 
     return _card(
       title: '3. Review and import',
@@ -973,11 +1225,17 @@ class _StatementImportScreenState extends State<StatementImportScreen> {
               _filterChip('import', 'To import', summary.count),
               _filterChip('duplicates', 'Already in app', duplicates),
               _filterChip('uncategorised', 'Need a category', summary.uncategorised),
+              if (sweeps.isNotEmpty)
+                _filterChip('sweeps', 'Sweeps', sweeps.length),
               _filterChip('attention', 'Skipped or unreadable', attention),
               _filterChip('all', 'All rows', _drafts.length),
             ],
           ),
           const SizedBox(height: 10),
+          if (sweeps.isNotEmpty) ...[
+            _sweepCard(sweeps),
+            const SizedBox(height: 10),
+          ],
           Wrap(
             spacing: 22,
             runSpacing: 6,
@@ -992,8 +1250,9 @@ class _StatementImportScreenState extends State<StatementImportScreen> {
           ),
           const SizedBox(height: 6),
           Text(
-            'Rows already in your transactions (same date, amount and direction) are left out. '
-            'Untick any row you do not want.',
+            'Transfers are not counted as money in or out. Rows already in '
+            'your transactions (same date, amount and direction) are left '
+            'out. Untick any row you do not want.',
             style: TextStyle(color: AppColors.inkSoft, fontSize: 12),
           ),
           const SizedBox(height: 12),
@@ -1028,7 +1287,7 @@ class _StatementImportScreenState extends State<StatementImportScreen> {
                   icon: const Icon(Icons.download_done_outlined, size: 18),
                   label: Text(summary.count == 0
                       ? 'Nothing to import'
-                      : 'Import ${summary.count} transactions'),
+                      : 'Import ${summary.count} entries'),
                 ),
                 const SizedBox(height: 8),
                 if (summary.uncategorised > 0)
@@ -1048,32 +1307,67 @@ class _StatementImportScreenState extends State<StatementImportScreen> {
   Widget _draftTile(ImportDraft draft) {
     final row = draft.row;
     final isError = draft.status == DraftStatus.error;
-    final amountColor = draft.type == 'expense' ? _expenseColor : _incomeColor;
+    final amountColor = draft.transferAccountId != null ||
+            draft.status == DraftStatus.sweep
+        ? AppColors.inkSoft
+        : draft.type == 'expense'
+            ? _expenseColor
+            : _incomeColor;
     final amountText = isError
         ? ''
-        : '${draft.type == 'expense' ? '-' : '+'}${_money(row.amountMinor)}';
+        : '${row.moneyOut ? '-' : '+'}${_money(row.amountMinor)}';
 
     final dateText =
         row.date == null ? 'Line ${row.lineNumber}' : DateFormat('d MMM yy').format(row.date!);
 
-    final categoryButton = OutlinedButton(
-      onPressed: isError ? null : () => _chooseCategory(draft),
-      style: OutlinedButton.styleFrom(
-        foregroundColor: draft.needsCategory ? _warningColor : null,
-      ),
-      child: Text(
-        draft.needsCategory ? 'Choose category' : draft.category,
-        overflow: TextOverflow.ellipsis,
-      ),
-    );
+    final isTransfer = draft.transferAccountId != null;
+    Widget pill(String text,
+            {VoidCallback? onTap, Color? color, Color? border, IconData? icon}) =>
+        InkWell(
+          borderRadius: BorderRadius.circular(10),
+          onTap: onTap,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: border ?? AppColors.outline),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (icon != null) ...[
+                  Icon(icon, size: 14, color: color ?? AppColors.ink),
+                  const SizedBox(width: 4),
+                ],
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 170),
+                  child: Text(text,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                          color: color ?? AppColors.ink)),
+                ),
+              ],
+            ),
+          ),
+        );
 
     final controls = <Widget>[
-      if (!isError)
-        TextButton(
-          onPressed: () => _toggleType(draft),
-          child: Text(draft.type == 'expense' ? 'Expense' : 'Income'),
-        ),
-      if (!isError) SizedBox(width: 190, child: categoryButton),
+      if (!isError && isTransfer)
+        pill('Transfer',
+            icon: Icons.swap_horiz_rounded, color: AppColors.violet),
+      if (!isError && !isTransfer && draft.status != DraftStatus.sweep) ...[
+        pill(draft.type == 'expense' ? 'Expense' : 'Income',
+            onTap: () => _toggleType(draft),
+            color: draft.type == 'expense' ? _expenseColor : _incomeColor),
+        pill(draft.needsCategory ? 'Choose category' : draft.category,
+            onTap: () => _chooseCategory(draft),
+            icon: Icons.label_outline_rounded,
+            color: draft.needsCategory ? _warningColor : AppColors.ink,
+            border: draft.needsCategory ? _warningColor : null),
+      ],
       if (!isError &&
           _rulesAvailable &&
           !draft.needsCategory &&
@@ -1159,9 +1453,10 @@ class _StatementImportScreenState extends State<StatementImportScreen> {
               ),
               if (controls.isNotEmpty)
                 Padding(
-                  padding: const EdgeInsets.only(left: 12),
+                  padding: const EdgeInsets.only(left: 48, top: 2),
                   child: Wrap(
-                    spacing: 8,
+                    spacing: 6,
+                    runSpacing: 6,
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: controls,
                   ),

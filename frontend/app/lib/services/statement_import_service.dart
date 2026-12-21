@@ -191,6 +191,24 @@ class StatementImportService {
     final userId = _client.auth.currentUser!.id;
     final rows = <Map<String, dynamic>>[
       for (final draft in drafts)
+        if (draft.transferAccountId != null)
+          // The person's own money moving (a sweep): out of this account to
+          // the other one, or back from it.
+          {
+            'household_id': householdId,
+            'transaction_type': 'transfer',
+            'account_id':
+                draft.row.moneyOut ? accountId : draft.transferAccountId,
+            'transfer_account_id':
+                draft.row.moneyOut ? draft.transferAccountId : accountId,
+            'amount_minor': draft.row.amountMinor,
+            'currency_code': currency,
+            'category_name': 'Transfer',
+            'description': _description(draft.row.description),
+            'transaction_date': _dateFormat.format(draft.row.date!),
+            'created_by': userId,
+          }
+        else
         {
           'household_id': householdId,
           'transaction_type': draft.type,
