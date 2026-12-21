@@ -1235,6 +1235,32 @@ class _DashboardScreenState extends State<DashboardScreen> {
       // The entry is stored: say so now, and let Home catch up in the
       // background rather than holding the person on a reload.
       if (bill == null || review == null) _show('Saved.');
+      if (result.repeatMonthly) {
+        // The same entry, every month from a month on; each one waits for
+        // the person to confirm it under Recurring.
+        final day = result.date.day > 28 ? 28 : result.date.day;
+        try {
+          await RecurringTransactionService().create(
+            householdId: householdId,
+            type: result.type,
+            accountId: result.accountId,
+            transferAccountId: result.transferAccountId,
+            amountMinor: result.amountMinor,
+            currencyCode: result.currency,
+            category: result.category,
+            description: result.description,
+            frequency: 'monthly',
+            intervalCount: 1,
+            startDate:
+                DateTime(result.date.year, result.date.month + 1, day),
+            endDate: null,
+            autoPost: false,
+          );
+          _show('Saved. It repeats monthly: see Recurring.');
+        } catch (error) {
+          _show('Saved, but the monthly repeat could not be set up: $error');
+        }
+      }
       unawaited(_refresh());
       // The new entry counts towards what is used most.
       unawaited(_loadUsage(householdId));

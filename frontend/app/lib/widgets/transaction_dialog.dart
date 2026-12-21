@@ -20,7 +20,8 @@ class TransactionInput {
       required this.category,
       required this.description,
       required this.date,
-      this.addAnother = false});
+      this.addAnother = false,
+      this.repeatMonthly = false});
   final String type, accountId, currency, category, description;
   final String? transferAccountId;
   final int amountMinor;
@@ -28,6 +29,10 @@ class TransactionInput {
 
   /// Saved with "Save & add another": the form opens again, empty.
   final bool addAnother;
+
+  /// "Repeat monthly" was on: the same entry is set up to come back every
+  /// month, from a month after [date].
+  final bool repeatMonthly;
 }
 
 /// What was read from a bill, to fill the form with.
@@ -447,6 +452,9 @@ class _TransactionDialogState extends State<TransactionDialog> {
     );
   }
 
+  /// "Repeat monthly" under the note.
+  bool _repeatMonthly = false;
+
   void _save({bool addAnother = false}) {
     final source = _source;
     final transfer = _type == 'transfer';
@@ -487,7 +495,8 @@ class _TransactionDialogState extends State<TransactionDialog> {
                     : _category.text.trim(),
             description: _description.text.trim(),
             date: _date,
-            addAnother: addAnother));
+            addAnother: addAnother,
+            repeatMonthly: _repeatMonthly));
   }
 
   @override
@@ -712,6 +721,66 @@ class _TransactionDialogState extends State<TransactionDialog> {
           textCapitalization: TextCapitalization.sentences,
           decoration: const InputDecoration(labelText: 'Note (optional)'),
         ),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            if (widget.canScanBill && !transfer) ...[
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: () =>
+                      Navigator.pop(context, kScanBillRequested),
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size.fromHeight(42),
+                    foregroundColor: AppColors.ink,
+                    backgroundColor: Colors.white,
+                    side: const BorderSide(color: AppColors.outline),
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12)),
+                  ),
+                  icon: const Icon(Icons.receipt_long_outlined, size: 17),
+                  label: const Text('Attach bill'),
+                ),
+              ),
+              const SizedBox(width: 8),
+            ],
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: () =>
+                    setState(() => _repeatMonthly = !_repeatMonthly),
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size.fromHeight(42),
+                  foregroundColor:
+                      _repeatMonthly ? AppColors.violet : AppColors.ink,
+                  backgroundColor: _repeatMonthly
+                      ? const Color(0xFFF7F3FF)
+                      : Colors.white,
+                  side: BorderSide(
+                      color: _repeatMonthly
+                          ? AppColors.violet
+                          : AppColors.outline),
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12)),
+                ),
+                icon: Icon(
+                    _repeatMonthly
+                        ? Icons.check_circle_rounded
+                        : Icons.autorenew_rounded,
+                    size: 17),
+                label: Text(
+                    _repeatMonthly ? 'Repeats monthly' : 'Repeat monthly'),
+              ),
+            ),
+          ],
+        ),
+        if (_repeatMonthly)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text(
+              'From ${DateFormat('d MMM').format(DateTime(_date.year, _date.month + 1, _date.day > 28 ? 28 : _date.day))}, '
+              'every month. You confirm each one under Recurring.',
+              style: const TextStyle(color: AppColors.inkSoft, fontSize: 12),
+            ),
+          ),
         if (_error != null) ...[
           const SizedBox(height: 12),
           Text(_error!,
