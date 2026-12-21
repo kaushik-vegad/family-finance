@@ -1486,7 +1486,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
   /// Accounts by kind, for the grouped picker.
   List<_PickGroup> _accountPickGroups() {
     final groups = <_PickGroup>[];
-    for (final (title, types, icon) in [
+    for (final (title, _, icon) in [
       ..._accountGroups,
       ('Other', <String>{}, Icons.savings_outlined),
     ]) {
