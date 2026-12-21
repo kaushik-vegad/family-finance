@@ -1269,6 +1269,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       return null;
     }
     if (file == null || !mounted) return null;
+    final fromPhoto = file.photoPath != null;
 
     showDialog<void>(
       context: context,
@@ -1276,7 +1277,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       builder: (_) => PopScope(
         canPop: false,
         child: _ReadingBillCard(
-          fromPhoto: file.photoPath != null,
+          fromPhoto: fromPhoto,
         ),
       ),
     );
@@ -1315,7 +1316,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     if (mounted) Navigator.of(context, rootNavigator: true).pop();
     _pendingBill = bill;
     _pendingBillSource =
-        file.photoPath != null ? 'photo' : 'pdf';
+        fromPhoto ? 'photo' : 'pdf';
     if (bill == null) {
       _show(problem ?? 'Could not read the bill.');
       return null;
