@@ -536,9 +536,10 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
       builder: (_) => _AddInvestmentDialog(accounts: widget.accounts),
     );
     if (result == null) return;
+    String? createdId;
     await _run(
       () async {
-        await _service.create(
+        createdId = await _service.create(
           householdId: widget.householdId,
           name: result.name,
           assetType: result.assetType,
@@ -553,6 +554,13 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
       },
       success: '${result.name} added.',
     );
+    if (!mounted || createdId == null) return;
+    final holding =
+        _holdings().where((h) => h.id == createdId).firstOrNull;
+    if (holding == null) return;
+    if (result.moneyInNow) await _moveMoney(holding, moneyIn: true);
+    if (!mounted) return;
+    if (result.addSip) await _addSip(holding);
   }
 
   Future<void> _updateValue(_Holding holding) async {
@@ -1147,7 +1155,15 @@ class _NewInvestmentInput {
     required this.notes,
     required this.valueMinor,
     required this.valueDate,
+    this.moneyInNow = false,
+    this.addSip = false,
   });
+
+  /// After saving, open Put money in (new money from an account today).
+  final bool moneyInNow;
+
+  /// After saving, open Add SIP.
+  final bool addSip;
 
   final String name;
   final String assetType;
@@ -1231,8 +1247,95 @@ class _AddInvestmentDialogState extends State<_AddInvestmentDialog> {
       notes: _notes.text.trim().isEmpty ? null : _notes.text.trim(),
       valueMinor: value,
       valueDate: _valueDate,
+      moneyInNow: _moneyInNow,
+      addSip: _addSipAfter && !_fixedRate,
     ));
   }
+
+  bool _moneyInNow = false;
+  bool _addSipAfter = false;
+
+  bool get _fixedRate =>
+      _type == 'fixed_deposit' || _type == 'recurring_deposit';
+
+  Widget _label(String text) => Padding(
+        padding: const EdgeInsets.only(bottom: 6),
+        child: Text(text,
+            style: const TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+                color: AppColors.inkSoft)),
+      );
+
+  Widget _box(String label, TextEditingController c,
+          {bool number = false, String? hint, String? helper, int? maxLength}) =>
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _label(label),
+          TextField(
+            controller: c,
+            maxLength: maxLength,
+            textCapitalization:
+                number ? TextCapitalization.none : TextCapitalization.words,
+            keyboardType: number
+                ? const TextInputType.numberWithOptions(decimal: true)
+                : TextInputType.text,
+            decoration: InputDecoration(
+              hintText: hint,
+              helperText: helper,
+              helperMaxLines: 2,
+              counterText: '',
+              prefixText:
+                  number ? '${currencySymbol(_currency).trim()} ' : null,
+            ),
+            onChanged: (_) {
+              if (_error != null) setState(() => _error = null);
+            },
+          ),
+        ],
+      );
+
+  Widget _toggle(String title, String subtitle, bool value,
+          ValueChanged<bool> onChanged) =>
+      Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title,
+                    style: const TextStyle(
+                        fontWeight: FontWeight.w700, fontSize: 14.5)),
+                Text(subtitle,
+                    style: const TextStyle(
+                        color: AppColors.inkSoft, fontSize: 12.5)),
+              ],
+            ),
+          ),
+          Switch(value: value, onChanged: onChanged),
+        ],
+      );
+
+  Widget _dateBox(String label, DateTime value, ValueChanged<DateTime> set) =>
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _label(label),
+          InkWell(
+            borderRadius: BorderRadius.circular(14),
+            onTap: () async {
+              final picked = await _pickDate(context, value);
+              if (picked != null) setState(() => set(picked));
+            },
+            child: InputDecorator(
+              decoration: const InputDecoration(
+                  suffixIcon: Icon(Icons.event_outlined, size: 18)),
+              child: Text(DateFormat('MMM yyyy').format(value)),
+            ),
+          ),
+        ],
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -1241,88 +1344,167 @@ class _AddInvestmentDialogState extends State<_AddInvestmentDialog> {
       'INR',
     }.toList()
       ..sort();
+    final phone = MediaQuery.sizeOf(context).width < 600;
+    const gap = SizedBox(height: 14);
 
-    return AlertDialog(
-      title: const Text('Add investment'),
-      content: SizedBox(
-        width: 440,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
+    final body = Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(8, 8, 16, 0),
+          child: Row(
             children: [
-              _textField(_name, 'Name', maxLength: 80),
-              const SizedBox(height: 4),
-              _dropdown<String>(
-                label: 'Type',
-                value: _type,
-                items: [
-                  for (final t in assetTypes)
-                    DropdownMenuItem(value: t, child: Text(assetTypeLabel(t))),
-                ],
-                onChanged: (value) => setState(() => _type = value ?? _type),
+              IconButton(
+                tooltip: 'Close',
+                onPressed: () => Navigator.of(context).pop(),
+                icon: const Icon(Icons.close),
               ),
-              const SizedBox(height: 12),
-              _textField(_institution, 'Broker, bank or fund house (optional)',
-                  maxLength: 100),
-              const SizedBox(height: 4),
-              if (currencies.length > 1)
-                _dropdown<String>(
-                  label: 'Currency',
-                  value: _currency,
-                  items: [
-                    for (final c in currencies)
-                      DropdownMenuItem(value: c, child: Text(c)),
-                  ],
-                  onChanged: (value) =>
-                      setState(() => _currency = value ?? _currency),
-                ),
-              if (currencies.length > 1) const SizedBox(height: 12),
-              _textField(
-                _invested,
-                'Put in so far',
-                number: true,
-                helper:
-                    'Total you have invested till now. Later money you move in or out is added on its own.',
+              const Expanded(
+                child: Text('New investment',
+                    style:
+                        TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
               ),
-              const SizedBox(height: 8),
-              OutlinedButton.icon(
-                onPressed: () async {
-                  final picked = await _pickDate(context, _since);
-                  if (picked != null) setState(() => _since = picked);
-                },
-                icon: const Icon(Icons.event_outlined, size: 18),
-                label: Text('First invested around: ${_date(_since)}'),
-              ),
-              const SizedBox(height: 12),
-              _textField(_value, 'Worth today', number: true,
-                  helper: 'From your app or statement. You can update it later.'),
-              const SizedBox(height: 8),
-              OutlinedButton.icon(
-                onPressed: () async {
-                  final picked = await _pickDate(context, _valueDate);
-                  if (picked != null) setState(() => _valueDate = picked);
-                },
-                icon: const Icon(Icons.event_available_outlined, size: 18),
-                label: Text('Value as of: ${_date(_valueDate)}'),
-              ),
-              const SizedBox(height: 12),
-              _textField(_notes, 'Notes (optional)', maxLength: 500),
-              if (_error != null) ...[
-                const SizedBox(height: 8),
-                DialogErrorText(_error!),
-              ],
             ],
           ),
         ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+        Expanded(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _label('Type'),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final t in assetTypes)
+                      ChoiceChip(
+                        label: Text(assetTypeLabel(t)),
+                        selected: _type == t,
+                        showCheckmark: false,
+                        selectedColor: AppColors.violet,
+                        labelStyle: TextStyle(
+                            color:
+                                _type == t ? Colors.white : AppColors.ink,
+                            fontWeight: FontWeight.w600),
+                        onSelected: (_) => setState(() => _type = t),
+                      ),
+                  ],
+                ),
+                gap,
+                _box('Name', _name,
+                    hint: 'e.g. Parag Parikh Flexi Cap', maxLength: 80),
+                gap,
+                _box('Broker, bank or fund house (optional)', _institution,
+                    hint: 'e.g. Zerodha', maxLength: 100),
+                if (currencies.length > 1) ...[
+                  gap,
+                  _dropdown<String>(
+                    label: 'Currency',
+                    value: _currency,
+                    items: [
+                      for (final c in currencies)
+                        DropdownMenuItem(value: c, child: Text(c)),
+                    ],
+                    onChanged: (value) =>
+                        setState(() => _currency = value ?? _currency),
+                  ),
+                ],
+                gap,
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                        child: _box('Put in so far', _invested,
+                            number: true, hint: '0')),
+                    const SizedBox(width: 10),
+                    Expanded(
+                        child: _box('Worth now', _value,
+                            number: true,
+                            hint: '0',
+                            helper: 'Leave empty if unsure')),
+                  ],
+                ),
+                gap,
+                Row(
+                  children: [
+                    Expanded(
+                        child: _dateBox('Investing since', _since,
+                            (d) => _since = d)),
+                    const SizedBox(width: 10),
+                    Expanded(
+                        child: _dateBox('Worth as of', _valueDate,
+                            (d) => _valueDate = d)),
+                  ],
+                ),
+                gap,
+                _toggle(
+                    'Paid from an account today',
+                    'Next, record new money moving in from a bank',
+                    _moneyInNow,
+                    (v) => setState(() => _moneyInNow = v)),
+                const SizedBox(height: 6),
+                if (_fixedRate)
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF7F3FF),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: const Text(
+                      'An FD or RD grows at its rate: after saving, open it '
+                      'and choose Edit to set the rate and maturity date.',
+                      style: TextStyle(fontSize: 13, height: 1.45),
+                    ),
+                  )
+                else
+                  _toggle(
+                      'Add a SIP',
+                      'Next, set the monthly amount, day, bank and step-up',
+                      _addSipAfter,
+                      (v) => setState(() => _addSipAfter = v)),
+                gap,
+                _box('Notes (optional)', _notes, maxLength: 500),
+                if (_error != null) ...[
+                  const SizedBox(height: 10),
+                  Text(_error!,
+                      style: const TextStyle(color: AppColors.negative)),
+                ],
+              ],
+            ),
+          ),
         ),
-        FilledButton(onPressed: _save, child: const Text('Add')),
+        SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
+            child: SizedBox(
+              width: double.infinity,
+              height: 50,
+              child: FilledButton(
+                onPressed: _save,
+                style: FilledButton.styleFrom(
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16))),
+                child: const Text('Save',
+                    style:
+                        TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
+              ),
+            ),
+          ),
+        ),
       ],
+    );
+    if (phone) {
+      return Dialog.fullscreen(
+          backgroundColor: AppColors.background, child: body);
+    }
+    return Dialog(
+      backgroundColor: AppColors.background,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 560, maxHeight: 820),
+        child: body,
+      ),
     );
   }
 }
