@@ -31,7 +31,6 @@ class GoalsScreen extends StatefulWidget {
 }
 
 class _GoalsScreenState extends State<GoalsScreen> {
-  static const _primaryColor = AppColors.violet;
   static const _successColor = AppColors.positive;
   static const _mutedColor = Color(0xFF68758A);
 
@@ -43,6 +42,18 @@ class _GoalsScreenState extends State<GoalsScreen> {
   List<Map<String, dynamic>> _goals = [];
   List<Map<String, dynamic>> _milestones = [];
   List<Map<String, dynamic>> _contributions = [];
+
+  /// Whether goals can have an investment linked (the column exists).
+  bool _canLinkInvestment = false;
+
+  /// Bumped after each load, so an open goal sheet shows fresh figures.
+  final ValueNotifier<int> _changes = ValueNotifier<int>(0);
+
+  @override
+  void dispose() {
+    _changes.dispose();
+    super.dispose();
+  }
 
   bool get _canWrite =>
       widget.role == 'owner' ||
@@ -126,8 +137,33 @@ class _GoalsScreenState extends State<GoalsScreen> {
   int _targetOf(Map<String, dynamic> goal) =>
       (goal['target_amount_minor'] as num?)?.toInt() ?? 0;
 
-  int _savedOf(Map<String, dynamic> goal) =>
-      (goal['current_amount_minor'] as num?)?.toInt() ?? 0;
+  /// Saved so far. With an investment linked, its value now counts, in
+  /// place of what was put into it through this goal.
+  int _savedOf(Map<String, dynamic> goal) {
+    final base = (goal['current_amount_minor'] as num?)?.toInt() ?? 0;
+    final linked = goal['investment_account_id']?.toString();
+    if (linked == null) return base;
+    final account = _accountById(linked);
+    if (account == null) return base;
+    final goalId = goal['id']?.toString();
+    var putIn = 0;
+    for (final c in _contributions) {
+      if (c['goal_id']?.toString() == goalId &&
+          c['account_id']?.toString() == linked) {
+        putIn += (c['amount_minor'] as num?)?.toInt() ?? 0;
+      }
+    }
+    final worth = (account['current_balance_minor'] as num?)?.toInt() ?? 0;
+    return base - putIn + worth;
+  }
+
+  Map<String, dynamic>? _accountById(String? id) {
+    if (id == null) return null;
+    for (final a in widget.accounts) {
+      if (a['id']?.toString() == id) return a;
+    }
+    return null;
+  }
 
   int get _totalTarget => _currencyGoals.fold<int>(
         0,
@@ -147,16 +183,6 @@ class _GoalsScreenState extends State<GoalsScreen> {
         },
       );
 
-  int get _activeGoalCount =>
-      _currencyGoals.where((goal) => _displayStatus(goal) == 'Active').length;
-
-  String _displayStatus(Map<String, dynamic> goal) {
-    final stored = goal['status']?.toString() ?? 'active';
-    if (stored == 'paused') return 'Paused';
-    if (_savedOf(goal) >= _targetOf(goal)) return 'Completed';
-    return 'Active';
-  }
-
   double _progressOf(Map<String, dynamic> goal) {
     final target = _targetOf(goal);
     if (target <= 0) return 0;
@@ -167,7 +193,8 @@ class _GoalsScreenState extends State<GoalsScreen> {
     final code = currency ?? _selectedCurrency;
     final value = minor / 100;
     try {
-      return moneyFormat(code, decimalDigits: 2).format(value);
+      return moneyFormat(code, decimalDigits: minor % 100 == 0 ? 0 : 2)
+          .format(value);
     } catch (_) {
       return '$code ${value.toStringAsFixed(2)}';
     }
@@ -188,16 +215,27 @@ class _GoalsScreenState extends State<GoalsScreen> {
     });
 
     try {
-      final goalRows = await _client
-          .from('savings_goals')
-          .select(
-            'id, household_id, name, description, target_amount_minor, '
-            'current_amount_minor, currency_code, target_date, status, '
-            'created_by, created_at, updated_at, plan_scope, owner_user_id',
-          )
-          .eq('household_id', widget.householdId)
-          .order('created_at', ascending: false)
-          .limit(500);
+      Future<List<Map<String, dynamic>>> goalsWith(String extra) async =>
+          List<Map<String, dynamic>>.from(await _client
+              .from('savings_goals')
+              .select(
+                'id, household_id, name, description, target_amount_minor, '
+                'current_amount_minor, currency_code, target_date, status, '
+                'created_by, created_at, updated_at, plan_scope, '
+                'owner_user_id$extra',
+              )
+              .eq('household_id', widget.householdId)
+              .order('created_at', ascending: false)
+              .limit(500));
+      List<Map<String, dynamic>> goalRows;
+      var canLink = true;
+      try {
+        goalRows = await goalsWith(', investment_account_id');
+      } on PostgrestException {
+        // Before the database update: no investment on goals.
+        goalRows = await goalsWith('');
+        canLink = false;
+      }
 
       final milestoneRows = await _client
           .from('goal_milestones')
@@ -234,8 +272,10 @@ class _GoalsScreenState extends State<GoalsScreen> {
         _goals = loadedGoals;
         _milestones = List<Map<String, dynamic>>.from(milestoneRows);
         _contributions = List<Map<String, dynamic>>.from(contributionRows);
+        _canLinkInvestment = canLink;
         _loading = false;
       });
+      _changes.value++;
     } on PostgrestException catch (error) {
       if (!mounted) return;
       setState(() {
@@ -346,12 +386,27 @@ class _GoalsScreenState extends State<GoalsScreen> {
       _show('Resume this goal before adding a contribution.');
       return;
     }
-    final result = await showDialog<_ContributionInput>(
+    final currency = goal['currency_code']?.toString() ?? _selectedCurrency;
+    final target = _targetOf(goal);
+    final date = goal['target_date'] == null
+        ? ''
+        : ' · by ${_monthYear(goal['target_date'])}';
+    final kept = _keptParts(goal, currency);
+    final result = await showModalBottomSheet<_ContributionInput>(
       context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(26))),
       builder: (_) => _ContributionDialog(
-        currency: _selectedCurrency,
+        currency: currency,
         goalName: goal['name']?.toString() ?? 'Goal',
         accounts: widget.accounts,
+        summary: '${_money(_savedOf(goal), currency: currency)} of '
+            '${_money(target, currency: currency)}$date',
+        keptIn: kept,
       ),
     );
     if (result == null) return;
@@ -537,29 +592,6 @@ class _GoalsScreenState extends State<GoalsScreen> {
     }
   }
 
-  Widget _statusPill(String status) {
-    final color = switch (status) {
-      'Completed' => _successColor,
-      'Paused' => _mutedColor,
-      _ => _primaryColor,
-    };
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.10),
-        borderRadius: BorderRadius.circular(99),
-      ),
-      child: Text(
-        status,
-        style: TextStyle(
-          color: color,
-          fontSize: 11,
-          fontWeight: FontWeight.w800,
-        ),
-      ),
-    );
-  }
-
   /// Where a goal's money is: each account with how much and how it was
   /// kept, e.g. "HDFC ₹40,000 (set aside) · Cash ₹10,000".
   String _keptIn(List<Map<String, dynamic>> contributions, String currency) {
@@ -600,273 +632,623 @@ class _GoalsScreenState extends State<GoalsScreen> {
     }
   }
 
+  /// "Mar 2027".
+  String _monthYear(Object? raw) {
+    final date = DateTime.tryParse(raw?.toString() ?? '');
+    return date == null ? '' : DateFormat('MMM yyyy').format(date);
+  }
+
+  /// Where a goal's money is, as pieces for one line: "Cash ₹20,000",
+  /// "ICICI ₹30,000", or one account it is set aside in.
+  List<(String, int, String)> _keptParts(
+      Map<String, dynamic> goal, String currency) {
+    final byAccount = <String, int>{};
+    final methodOf = <String, String>{};
+    for (final c in _contributionsFor(goal['id']?.toString() ?? '')) {
+      final id = c['account_id']?.toString();
+      if (id == null) continue;
+      byAccount[id] =
+          (byAccount[id] ?? 0) + ((c['amount_minor'] as num?)?.toInt() ?? 0);
+      methodOf[id] = c['method']?.toString() ?? '';
+    }
+    return [
+      for (final e in byAccount.entries)
+        (
+          _accountById(e.key)?['name']?.toString() ?? 'An account',
+          e.value,
+          methodOf[e.key] ?? ''
+        ),
+    ];
+  }
+
+  /// On track, behind, done or paused: saved so far against where it
+  /// should be by now, from the day the goal began to its target date.
+  (String, Color, Color) _pace(Map<String, dynamic> goal) {
+    const green = (Color(0xFFDCFCE7), Color(0xFF15803D));
+    const amber = (Color(0xFFFEF3C7), Color(0xFFB45309));
+    if (goal['status'] == 'paused') {
+      return ('Paused', const Color(0xFFF1F0F7), AppColors.inkSoft);
+    }
+    final target = _targetOf(goal);
+    final saved = _savedOf(goal);
+    if (target > 0 && saved >= target) return ('Done', green.$1, green.$2);
+    final end = DateTime.tryParse(goal['target_date']?.toString() ?? '');
+    if (end == null) {
+      return ('Active', const Color(0xFFF3EEFF), AppColors.violet);
+    }
+    final start = DateTime.tryParse(goal['created_at']?.toString() ?? '') ??
+        DateTime.now();
+    final now = DateTime.now();
+    final total = end.difference(start).inDays;
+    if (total <= 0 || !now.isBefore(end)) {
+      return ('Behind', amber.$1, amber.$2);
+    }
+    final expected = target * now.difference(start).inDays / total;
+    return saved >= expected * 0.9
+        ? ('On track', green.$1, green.$2)
+        : ('Behind', amber.$1, amber.$2);
+  }
+
+  /// What is still needed each month to reach the target on time.
+  int? _perMonth(Map<String, dynamic> goal) {
+    final end = DateTime.tryParse(goal['target_date']?.toString() ?? '');
+    final left = _targetOf(goal) - _savedOf(goal);
+    if (end == null || left <= 0) return null;
+    final now = DateTime.now();
+    var months = (end.year - now.year) * 12 + end.month - now.month;
+    if (months < 1) months = 1;
+    return (left / months).ceil();
+  }
+
+  /// The line under a goal's name.
+  String _goalLine(Map<String, dynamic> goal, String currency) {
+    final parts = <String>[];
+    final linked = _accountById(goal['investment_account_id']?.toString());
+    final kept = _keptParts(goal, currency);
+    if (linked != null) {
+      parts.add('SIP into ${linked['name']} · worth now');
+    } else if (kept.length == 1 && kept.first.$3 == 'set_aside') {
+      parts.add('Set aside in ${kept.first.$1}');
+    } else if (kept.isNotEmpty) {
+      parts.add([
+        for (final k in kept.take(2)) '${k.$1} ${_money(k.$2, currency: currency)}'
+      ].join(' + '));
+    }
+    final (pace, _, _) = _pace(goal);
+    final need = _perMonth(goal);
+    if (pace == 'Behind' && need != null) {
+      parts.add('needs ${_money(need, currency: currency)} a month');
+    } else if (goal['target_date'] != null && pace != 'Done') {
+      parts.add('by ${_monthYear(goal['target_date'])}');
+    }
+    if (parts.isEmpty) {
+      final note = goal['description']?.toString().trim() ?? '';
+      if (note.isNotEmpty) parts.add(note);
+    }
+    return parts.join(' · ');
+  }
+
+  Widget _pill(String text, Color background, Color foreground) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        decoration: BoxDecoration(
+          color: background,
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Text(text,
+            style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w700,
+                color: foreground)),
+      );
+
   Widget _goalCard(Map<String, dynamic> goal) {
-    final goalId = goal['id']?.toString() ?? '';
     final currency = goal['currency_code']?.toString() ?? _selectedCurrency;
     final target = _targetOf(goal);
     final saved = _savedOf(goal);
-    final remaining = target > saved ? target - saved : 0;
-    final aboveTarget = saved > target;
-    final goalReached = saved >= target;
-    final status = _displayStatus(goal);
-    final progress = _progressOf(goal);
-    final percent = target <= 0 ? 0.0 : (saved / target) * 100;
-    final milestones = _milestonesFor(goalId);
-    final contributions = _contributionsFor(goalId);
-    final targetDate = goal['target_date'];
+    final percent = target <= 0 ? 0 : (saved * 100 / target).floor();
+    final (pace, paceBackground, paceColor) = _pace(goal);
     final isPaused = goal['status'] == 'paused';
+    final line = _goalLine(goal, currency);
+    Widget small(String label, VoidCallback onTap, {bool primary = false}) =>
+        primary
+            ? FilledButton(
+                onPressed: onTap,
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size(0, 34),
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  textStyle: const TextStyle(
+                      fontWeight: FontWeight.w700, fontSize: 13),
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10)),
+                ),
+                child: Text(label),
+              )
+            : OutlinedButton(
+                onPressed: onTap,
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size(0, 34),
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  foregroundColor: AppColors.ink,
+                  side: const BorderSide(color: Color(0xFFD9D6F3)),
+                  textStyle: const TextStyle(
+                      fontWeight: FontWeight.w700, fontSize: 13),
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10)),
+                ),
+                child: Text(label),
+              );
 
     return Padding(
-      padding: const EdgeInsets.only(bottom: 16),
-      child: SoftCard(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Container(
-                  width: 46,
-                  height: 46,
-                  margin: const EdgeInsets.only(right: 12),
-                  decoration: BoxDecoration(
-                    color: AppColors.background,
-                    borderRadius: BorderRadius.circular(15),
-                  ),
-                  child: Icon(
-                    goalReached ? Icons.emoji_events_outlined : Icons.flag_outlined,
-                    color: goalReached ? _successColor : AppColors.violet,
-                  ),
-                ),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        goal['name']?.toString() ?? 'Savings goal',
-                        style: const TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      if ((goal['description']?.toString() ?? '')
-                          .isNotEmpty) ...[
-                        const SizedBox(height: 4),
-                        Text(
-                          goal['description'].toString(),
-                          style: const TextStyle(
-                              color: AppColors.inkSoft, fontSize: 13),
-                        ),
-                      ],
-                      const SizedBox(height: 6),
-                      Row(
-                        children: [
-                          const Icon(Icons.event_outlined,
-                              size: 14, color: AppColors.inkSoft),
-                          const SizedBox(width: 5),
-                          Text(
-                            'Target date: ${_dateLabel(targetDate)}',
-                            style: const TextStyle(
-                              color: AppColors.inkSoft,
-                              fontSize: 12,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 8),
-                _statusPill(status),
-              ],
-            ),
-            const SizedBox(height: 18),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-              decoration: BoxDecoration(
-                color: AppColors.background,
-                borderRadius: BorderRadius.circular(18),
-              ),
-              child: Wrap(
-                spacing: 36,
-                runSpacing: 12,
-                children: [
-                  _goalStat('Saved', _money(saved, currency: currency),
-                      _successColor),
-                  _goalStat('Target', _money(target, currency: currency),
-                      AppColors.ink),
-                  _goalStat(
-                    aboveTarget
-                        ? 'Above target'
-                        : goalReached
-                            ? 'Remaining'
-                            : 'Still needed',
-                    _money(
-                      aboveTarget ? saved - target : remaining,
-                      currency: currency,
-                    ),
-                    goalReached ? _successColor : AppColors.violet,
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 14),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(99),
-              child: LinearProgressIndicator(
-                value: progress,
-                minHeight: 10,
-                color: status == 'Completed' ? _successColor : AppColors.violetSoft,
-                backgroundColor: AppColors.outline,
-              ),
-            ),
-            const SizedBox(height: 6),
-            Text(
-              '${percent.toStringAsFixed(1)}% funded',
-              style: const TextStyle(
-                  color: AppColors.inkSoft,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600),
-            ),
-            if (_keptIn(contributions, currency).isNotEmpty) ...[
-              const SizedBox(height: 8),
-              Row(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Container(
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(20),
+          boxShadow: appCardShadow,
+        ),
+        child: Material(
+          color: Colors.transparent,
+          borderRadius: BorderRadius.circular(20),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: () => _openGoal(goal),
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Icon(Icons.account_balance_wallet_outlined,
-                      size: 16, color: AppColors.violet),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text(
-                      'Kept in ${_keptIn(contributions, currency)}',
-                      style: const TextStyle(fontSize: 12.5),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(goal['name']?.toString() ?? 'Savings goal',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 15)),
+                            if (line.isNotEmpty)
+                              Text(line,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                      color: AppColors.inkSoft,
+                                      fontSize: 12.5)),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      _pill(pace, paceBackground, paceColor),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.baseline,
+                    textBaseline: TextBaseline.alphabetic,
+                    children: [
+                      Text(_money(saved, currency: currency),
+                          style: const TextStyle(
+                              fontWeight: FontWeight.w700, fontSize: 17)),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text('of ${_money(target, currency: currency)}',
+                            style: const TextStyle(
+                                color: AppColors.inkSoft, fontSize: 12.5)),
+                      ),
+                      Text('$percent%',
+                          style: const TextStyle(
+                              fontWeight: FontWeight.w700, fontSize: 13)),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(4),
+                    child: LinearProgressIndicator(
+                      value: _progressOf(goal),
+                      minHeight: 8,
+                      color: pace == 'Behind'
+                          ? const Color(0xFFD97706)
+                          : pace == 'Done' || pace == 'On track'
+                              ? AppColors.positive
+                              : AppColors.violet,
+                      backgroundColor: const Color(0xFFF0EFFA),
                     ),
                   ),
+                  if (_canWrite) ...[
+                    const SizedBox(height: 12),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        if (!isPaused)
+                          small('Add money', () => _addContribution(goal),
+                              primary: true),
+                        if (_canLinkInvestment)
+                          small(
+                              goal['investment_account_id'] == null
+                                  ? 'Link SIP'
+                                  : 'Change SIP',
+                              () => _linkInvestment(goal)),
+                      ],
+                    ),
+                  ],
                 ],
               ),
-            ],
-            const SizedBox(height: 14),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                if (_canWrite && !isPaused)
-                  OutlinedButton.icon(
-                    onPressed: () => _addContribution(goal),
-                    icon: const Icon(Icons.add, size: 17),
-                    label: const Text('Add money'),
-                  ),
-                if (_canWrite)
-                  OutlinedButton.icon(
-                    onPressed: () => _addMilestone(goal),
-                    icon: const Icon(Icons.flag_outlined, size: 17),
-                    label: const Text('Add milestone'),
-                  ),
-                if (_canWrite)
-                  IconButton(
-                    tooltip: 'Edit goal',
-                    onPressed: () => _openGoalDialog(existing: goal),
-                    icon: const Icon(Icons.edit_outlined),
-                  ),
-                if (_canWrite && status != 'Completed')
-                  IconButton(
-                    tooltip: isPaused ? 'Resume goal' : 'Pause goal',
-                    onPressed: () => _togglePause(goal),
-                    icon: Icon(
-                      isPaused ? Icons.play_arrow_rounded : Icons.pause_rounded,
-                    ),
-                  ),
-                if (_canDeleteGoal(goal))
-                  IconButton(
-                    tooltip: 'Delete goal',
-                    onPressed: () => _deleteGoal(goal),
-                    icon: const Icon(Icons.delete_outline, color: Colors.red),
-                  ),
-              ],
             ),
-            const Divider(height: 28, color: AppColors.outline),
-            Row(
-              children: [
-                const Icon(Icons.flag_outlined, size: 18, color: AppColors.violet),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    'Milestones (${milestones.length})',
-                    style: const TextStyle(fontWeight: FontWeight.w700),
-                  ),
-                ),
-              ],
-            ),
-            if (milestones.isEmpty)
-              Padding(
-                padding: const EdgeInsets.only(top: 9),
-                child: Text(
-                  'No milestones yet. Add checkpoints to break this goal into steps.',
-                  style: TextStyle(color: AppColors.inkSoft, fontSize: 12),
-                ),
-              )
-            else
-              ...milestones.map((milestone) => _milestoneTile(
-                    milestone,
-                    saved: saved,
-                    currency: currency,
-                  )),
-            if (contributions.isNotEmpty) ...[
-              const Divider(height: 24),
-              ExpansionTile(
-                tilePadding: EdgeInsets.zero,
-                childrenPadding: const EdgeInsets.only(bottom: 6),
-                title: Text(
-                  'Contribution history (${contributions.length})',
-                  style: const TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                children: contributions.take(10).map((row) {
-                  final note = row['note']?.toString() ?? '';
-                  final noteSuffix = note.isEmpty ? '' : ' · $note';
-                  final dateLabel = _dateLabel(row['contribution_date']);
-                  return ListTile(
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    leading: const CircleAvatar(
-                      radius: 15,
-                      backgroundColor: Color(0xFFE7F5EE),
-                      child: Icon(Icons.south_west,
-                          size: 15, color: _successColor),
-                    ),
-                    title: Text(
-                      _money((row['amount_minor'] as num?)?.toInt() ?? 0,
-                          currency: currency),
-                      style: const TextStyle(fontWeight: FontWeight.w700),
-                    ),
-                    subtitle: Text(
-                      '$dateLabel$noteSuffix',
-                    ),
-                  );
-                }).toList(),
-              ),
-            ],
-          ],
+          ),
         ),
       ),
     );
   }
 
-  Widget _goalStat(String label, String value, Color color) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+  /// Pick an investment whose value counts towards the goal, or none.
+  Future<void> _linkInvestment(Map<String, dynamic> goal) async {
+    final currency = goal['currency_code']?.toString() ?? _selectedCurrency;
+    final investments = [
+      for (final a in widget.accounts)
+        if (a['account_type'] == 'investment' &&
+            (a['currency_code'] ?? currency) == currency)
+          a,
+    ];
+    final current = goal['investment_account_id']?.toString();
+    final picked = await showModalBottomSheet<String>(
+      context: context,
+      useSafeArea: true,
+      showDragHandle: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(26))),
+      builder: (sheetContext) => Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 4),
+            child: Text('Link an investment · ${goal['name'] ?? 'Goal'}',
+                style: const TextStyle(
+                    fontWeight: FontWeight.w700, fontSize: 18)),
+          ),
+          const Padding(
+            padding: EdgeInsets.fromLTRB(20, 0, 20, 8),
+            child: Text(
+              'Its value now counts towards this goal, as it grows. Money '
+              'you add to it through the goal is not counted twice.',
+              style: TextStyle(color: AppColors.inkSoft, fontSize: 13),
+            ),
+          ),
+          if (investments.isEmpty)
+            const Padding(
+              padding: EdgeInsets.fromLTRB(20, 8, 20, 20),
+              child: Text('No investment yet. Add one under Investments, '
+                  'with its SIP, then link it here.'),
+            ),
+          for (final a in investments)
+            ListTile(
+              leading: Icon(
+                a['id'].toString() == current
+                    ? Icons.radio_button_checked_rounded
+                    : Icons.radio_button_off_rounded,
+                color: a['id'].toString() == current
+                    ? AppColors.violet
+                    : AppColors.inkSoft,
+              ),
+              title: Text(a['name']?.toString() ?? 'Investment',
+                  style: const TextStyle(fontWeight: FontWeight.w600)),
+              subtitle: Text('Worth ${_money(
+                  (a['current_balance_minor'] as num?)?.toInt() ?? 0,
+                  currency: currency)} now'),
+              onTap: () => Navigator.of(sheetContext).pop(a['id'].toString()),
+            ),
+          if (current != null)
+            ListTile(
+              leading: const Icon(Icons.link_off_rounded,
+                  color: AppColors.negative),
+              title: const Text('Unlink',
+                  style: TextStyle(
+                      color: AppColors.negative,
+                      fontWeight: FontWeight.w600)),
+              onTap: () => Navigator.of(sheetContext).pop(''),
+            ),
+          const SizedBox(height: 12),
+        ],
+      ),
+    );
+    if (picked == null || picked == (current ?? '')) return;
+    try {
+      await _client
+          .from('savings_goals')
+          .update({'investment_account_id': picked.isEmpty ? null : picked})
+          .eq('id', goal['id'])
+          .eq('household_id', widget.householdId);
+      _show(picked.isEmpty
+          ? 'Unlinked.'
+          : 'Linked. Its value now counts towards the goal.');
+      await _loadData();
+    } on PostgrestException catch (error) {
+      _show(error.message);
+    } catch (error) {
+      _show('Could not link: $error');
+    }
+  }
+
+  /// The goal's own page: figures, where the money is, milestones,
+  /// history, and edit, pause or delete.
+  Future<void> _openGoal(Map<String, dynamic> start) async {
+    final goalId = start['id']?.toString() ?? '';
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      backgroundColor: AppColors.background,
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(26))),
+      builder: (sheetContext) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.85,
+        maxChildSize: 0.95,
+        minChildSize: 0.4,
+        builder: (context, controller) => ValueListenableBuilder<int>(
+          valueListenable: _changes,
+          builder: (context, _, __) {
+            final goal = _goals
+                    .where((g) => g['id']?.toString() == goalId)
+                    .firstOrNull ??
+                start;
+            return _goalDetails(goal, controller, sheetContext);
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _goalDetails(Map<String, dynamic> goal, ScrollController controller,
+      BuildContext sheetContext) {
+    final goalId = goal['id']?.toString() ?? '';
+    final currency = goal['currency_code']?.toString() ?? _selectedCurrency;
+    final target = _targetOf(goal);
+    final saved = _savedOf(goal);
+    final remaining = target > saved ? target - saved : 0;
+    final milestones = _milestonesFor(goalId);
+    final contributions = _contributionsFor(goalId);
+    final isPaused = goal['status'] == 'paused';
+    final (pace, paceBackground, paceColor) = _pace(goal);
+    final need = _perMonth(goal);
+    final kept = _keptIn(contributions, currency);
+    final linked = _accountById(goal['investment_account_id']?.toString());
+
+    void close(VoidCallback then) {
+      Navigator.of(sheetContext).pop();
+      then();
+    }
+
+    Widget fact(String label, String value, {Color? color}) => Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(label,
+                  style: const TextStyle(
+                      color: AppColors.inkSoft, fontSize: 12)),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(value,
+                    style: TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 16,
+                        color: color ?? AppColors.ink)),
+              ),
+            ],
+          ),
+        );
+
+    return ListView(
+      controller: controller,
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 32),
       children: [
-        Text(label,
-            style: const TextStyle(color: AppColors.inkSoft, fontSize: 12)),
-        const SizedBox(height: 3),
-        Text(value,
-            style: TextStyle(
-                fontWeight: FontWeight.w700, fontSize: 16, color: color)),
+        Row(
+          children: [
+            Expanded(
+              child: Text(goal['name']?.toString() ?? 'Savings goal',
+                  style: const TextStyle(
+                      fontWeight: FontWeight.w700, fontSize: 22)),
+            ),
+            _pill(pace, paceBackground, paceColor),
+          ],
+        ),
+        if ((goal['description']?.toString() ?? '').trim().isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: Text(goal['description'].toString(),
+                style: const TextStyle(color: AppColors.inkSoft)),
+          ),
+        const SizedBox(height: 12),
+        Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            gradient: AppGradients.heroSoft,
+            borderRadius: BorderRadius.circular(20),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  fact('Saved', _money(saved, currency: currency),
+                      color: _successColor),
+                  fact('Target', _money(target, currency: currency)),
+                  fact(
+                      saved > target ? 'Above target' : 'Still needed',
+                      _money(saved > target ? saved - target : remaining,
+                          currency: currency)),
+                ],
+              ),
+              const SizedBox(height: 10),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(4),
+                child: LinearProgressIndicator(
+                  value: _progressOf(goal),
+                  minHeight: 8,
+                  color: AppColors.positive,
+                  backgroundColor: Colors.white,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                [
+                  if (goal['target_date'] != null)
+                    'By ${_dateLabel(goal['target_date'])}',
+                  if (need != null)
+                    '${_money(need, currency: currency)} a month to get there',
+                ].join(' · '),
+                style: const TextStyle(fontSize: 12.5),
+              ),
+            ],
+          ),
+        ),
+        if (linked != null || kept.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          SoftCard(
+            padding: const EdgeInsets.all(14),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Icon(Icons.account_balance_wallet_outlined,
+                    size: 18, color: AppColors.violet),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    [
+                      if (linked != null)
+                        'Counts ${linked['name']}, worth '
+                            '${_money((linked['current_balance_minor'] as num?)?.toInt() ?? 0, currency: currency)} now',
+                      if (kept.isNotEmpty) 'Kept in $kept',
+                    ].join('\n'),
+                    style: const TextStyle(fontSize: 13),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+        if (_canWrite) ...[
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              if (!isPaused)
+                FilledButton.icon(
+                  onPressed: () => close(() => _addContribution(goal)),
+                  icon: const Icon(Icons.add, size: 18),
+                  label: const Text('Add money'),
+                ),
+              if (_canLinkInvestment)
+                OutlinedButton.icon(
+                  onPressed: () => close(() => _linkInvestment(goal)),
+                  icon: const Icon(Icons.link_rounded, size: 18),
+                  label: Text(linked == null ? 'Link SIP' : 'Change SIP'),
+                ),
+              OutlinedButton.icon(
+                onPressed: () => close(() => _addMilestone(goal)),
+                icon: const Icon(Icons.flag_outlined, size: 18),
+                label: const Text('Add milestone'),
+              ),
+              OutlinedButton.icon(
+                onPressed: () =>
+                    close(() => _openGoalDialog(existing: goal)),
+                icon: const Icon(Icons.edit_outlined, size: 18),
+                label: const Text('Edit'),
+              ),
+              if (pace != 'Done')
+                OutlinedButton.icon(
+                  onPressed: () => close(() => _togglePause(goal)),
+                  icon: Icon(
+                      isPaused
+                          ? Icons.play_arrow_rounded
+                          : Icons.pause_rounded,
+                      size: 18),
+                  label: Text(isPaused ? 'Resume' : 'Pause'),
+                ),
+              if (_canDeleteGoal(goal))
+                OutlinedButton.icon(
+                  onPressed: () => close(() => _deleteGoal(goal)),
+                  style: OutlinedButton.styleFrom(
+                      foregroundColor: AppColors.negative),
+                  icon: const Icon(Icons.delete_outline, size: 18),
+                  label: const Text('Delete'),
+                ),
+            ],
+          ),
+        ],
+        const SizedBox(height: 16),
+        SoftCard(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Milestones (${milestones.length})',
+                  style: const TextStyle(fontWeight: FontWeight.w700)),
+              if (milestones.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.only(top: 6),
+                  child: Text(
+                    'No milestones yet. Add checkpoints to break this goal '
+                    'into steps.',
+                    style: TextStyle(color: AppColors.inkSoft, fontSize: 12.5),
+                  ),
+                )
+              else
+                for (final m in milestones)
+                  _milestoneTile(m, saved: saved, currency: currency),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        SoftCard(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('History (${contributions.length})',
+                  style: const TextStyle(fontWeight: FontWeight.w700)),
+              if (contributions.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.only(top: 6),
+                  child: Text('Nothing added yet.',
+                      style:
+                          TextStyle(color: AppColors.inkSoft, fontSize: 12.5)),
+                ),
+              for (final row in contributions.take(30))
+                ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  leading: const CircleAvatar(
+                    radius: 15,
+                    backgroundColor: Color(0xFFE7F5EE),
+                    child:
+                        Icon(Icons.south_west, size: 15, color: _successColor),
+                  ),
+                  title: Text(
+                    _money((row['amount_minor'] as num?)?.toInt() ?? 0,
+                        currency: currency),
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  subtitle: Text([
+                    _dateLabel(row['contribution_date']),
+                    if (_accountById(row['account_id']?.toString()) != null)
+                      _accountById(row['account_id']?.toString())!['name']
+                          .toString(),
+                    if ((row['note']?.toString() ?? '').isNotEmpty)
+                      row['note'].toString(),
+                  ].join(' · ')),
+                ),
+            ],
+          ),
+        ),
       ],
     );
   }
@@ -973,60 +1355,28 @@ class _GoalsScreenState extends State<GoalsScreen> {
       );
     }
 
-    return RefreshIndicator(
+    return Scaffold(
+      backgroundColor: Colors.transparent,
+      floatingActionButton: _canWrite
+          ? FloatingActionButton(
+              onPressed: () => _openGoalDialog(),
+              tooltip: 'Add goal',
+              shape: const CircleBorder(),
+              child: const Icon(Icons.add, size: 28),
+            )
+          : null,
+      body: RefreshIndicator(
       onRefresh: _loadData,
       child: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 1220),
           child: ListView(
             key: const PageStorageKey<String>('goals-page-list'),
-            padding: const EdgeInsets.fromLTRB(22, 24, 22, 48),
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
             children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const ScreenTitle(
-                            title: 'Goals',
-                            subtitle: 'Save towards what matters.'),
-                      ],
-                    ),
-                  ),
-                  if (_canWrite)
-                    FilledButton.icon(
-                      onPressed: () => _openGoalDialog(),
-                      icon: const Icon(Icons.add, size: 18),
-                      label: const Text('Add goal'),
-                    ),
-                ],
-              ),
-              const SizedBox(height: 18),
-              Wrap(
-                spacing: 12,
-                runSpacing: 10,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  if (widget.workspaceType == 'family')
-                    SegmentedButton<String>(
-                      showSelectedIcon: false,
-                      segments: const [
-                        ButtonSegment(value: 'personal', label: Text('Personal')),
-                        ButtonSegment(value: 'family', label: Text('Family')),
-                      ],
-                      selected: {_planScope},
-                      onSelectionChanged: (v) =>
-                          setState(() => _planScope = v.first),
-                    ),
-                  Text(
-                    '${goals.length} ${goals.length == 1 ? 'goal' : 'goals'} · $_activeGoalCount active',
-                    style: TextStyle(color: AppColors.inkSoft, fontSize: 12),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 16),
+              const ScreenTitle(
+                  title: 'Goals', subtitle: 'Save towards what matters.'),
+              const SizedBox(height: 14),
               Container(
                 padding: const EdgeInsets.all(18),
                 decoration: BoxDecoration(
@@ -1062,25 +1412,36 @@ class _GoalsScreenState extends State<GoalsScreen> {
                   ],
                 ),
               ),
-              const SizedBox(height: 22),
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      'Your savings goals',
-                      style: Theme.of(context)
-                          .textTheme
-                          .titleLarge
-                          ?.copyWith(fontWeight: FontWeight.w700),
-                    ),
+              const SizedBox(height: 12),
+              if (widget.workspaceType == 'family')
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: Row(
+                    children: [
+                      for (final (key, label) in const [
+                        ('personal', 'Personal'),
+                        ('family', 'Family'),
+                      ])
+                        Padding(
+                          padding: const EdgeInsets.only(right: 6),
+                          child: ChoiceChip(
+                            label: Text(label),
+                            selected: _planScope == key,
+                            showCheckmark: false,
+                            selectedColor: AppColors.violet,
+                            labelStyle: TextStyle(
+                              color: _planScope == key
+                                  ? Colors.white
+                                  : AppColors.ink,
+                              fontWeight: FontWeight.w600,
+                            ),
+                            onSelected: (_) =>
+                                setState(() => _planScope = key),
+                          ),
+                        ),
+                    ],
                   ),
-                  Text(
-                    '${goals.length} ${goals.length == 1 ? 'goal' : 'goals'}',
-                    style: TextStyle(color: AppColors.inkSoft),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 14),
+                ),
               if (_error != null) ...[
                 Card(
                   child: Padding(
@@ -1099,23 +1460,25 @@ class _GoalsScreenState extends State<GoalsScreen> {
                 ),
               ],
               if (goals.isEmpty)
-                Card(
+                SoftCard(
                   child: Padding(
                     padding: const EdgeInsets.symmetric(
-                        horizontal: 24, vertical: 34),
+                        horizontal: 8, vertical: 18),
                     child: Column(
                       children: [
                         const Icon(Icons.savings_outlined,
                             size: 42, color: Colors.grey),
                         const SizedBox(height: 12),
                         const Text(
-                          'No savings goals for this currency yet.',
-                          style: TextStyle(fontWeight: FontWeight.w700),
+                          'No goals yet',
+                          style: TextStyle(
+                              fontWeight: FontWeight.w700, fontSize: 16),
                         ),
                         const SizedBox(height: 5),
                         Text(
                           _canWrite
-                              ? 'Create a goal to start tracking your progress.'
+                              ? 'An emergency fund, a trip, a car. Keep the '
+                                  'money in any account, or link a SIP.'
                               : 'A household member can create a savings goal.',
                           style: TextStyle(color: AppColors.inkSoft),
                           textAlign: TextAlign.center,
@@ -1125,7 +1488,7 @@ class _GoalsScreenState extends State<GoalsScreen> {
                           OutlinedButton.icon(
                             onPressed: () => _openGoalDialog(),
                             icon: const Icon(Icons.add),
-                            label: const Text('Create first goal'),
+                            label: const Text('Add a goal'),
                           ),
                         ],
                       ],
@@ -1134,15 +1497,20 @@ class _GoalsScreenState extends State<GoalsScreen> {
                 )
               else
                 ...goals.map(_goalCard),
-              const SizedBox(height: 10),
-              Text(
-                'Reporting note: goal contributions are recorded in the goal history and do not change account balances or create income/expense transactions. Each currency is tracked separately. Viewers can read goals; owners, admins and members can create and update them.',
-                style: TextStyle(color: AppColors.inkSoft, fontSize: 11),
-              ),
+              if (goals.isNotEmpty)
+                const Padding(
+                  padding: EdgeInsets.only(top: 4),
+                  child: Text(
+                    'Tap a goal for milestones, history, edit or pause.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: AppColors.inkSoft, fontSize: 12.5),
+                  ),
+                ),
             ],
           ),
         ),
       ),
+    ),
     );
   }
 }
@@ -1408,11 +1776,19 @@ class _ContributionDialog extends StatefulWidget {
     required this.currency,
     required this.goalName,
     required this.accounts,
+    this.summary = '',
+    this.keptIn = const [],
   });
 
   final String currency;
   final String goalName;
   final List<Map<String, dynamic>> accounts;
+
+  /// "₹50,000 of ₹1,50,000 · by Oct 2027".
+  final String summary;
+
+  /// Where the goal's money already is: account name, amount, method.
+  final List<(String, int, String)> keptIn;
 
   @override
   State<_ContributionDialog> createState() => _ContributionDialogState();
@@ -1495,8 +1871,7 @@ class _ContributionDialogState extends State<_ContributionDialog> {
       final balance = (from?['current_balance_minor'] as num?)?.toInt();
       if (balance != null && amount > balance) {
         setState(() => _validationError =
-            'Not enough in ${from!['name']}: it has '
-            '${(balance / 100).toStringAsFixed(2)}.');
+            'Not enough in ${from!['name']}: it has ${_fmt(balance)}.');
         return;
       }
       if (_method != 'set_aside' && _to == null) {
@@ -1576,116 +1951,177 @@ class _ContributionDialogState extends State<_ContributionDialog> {
           ?.toString() ??
       'the account';
 
+  String _fmt(int minor) {
+    try {
+      return moneyFormat(widget.currency,
+              decimalDigits: minor % 100 == 0 ? 0 : 2)
+          .format(minor / 100);
+    } catch (_) {
+      return '${widget.currency} ${(minor / 100).toStringAsFixed(2)}';
+    }
+  }
+
+  int? get _typed {
+    final v = double.tryParse(_amount.text.trim().replaceAll(',', ''));
+    if (v == null || !v.isFinite || v <= 0) return null;
+    return (v * 100).round();
+  }
+
   @override
   Widget build(BuildContext context) {
     final sources = _sources;
     final targets = _targets;
-    return AlertDialog(
-      title: Text('Add money · ${widget.goalName}'),
-      content: SizedBox(
-        width: 420,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              TextField(
-                controller: _amount,
-                autofocus: true,
-                keyboardType:
-                    const TextInputType.numberWithOptions(decimal: true),
-                decoration: InputDecoration(
-                  labelText: 'Amount (${widget.currency})',
+    final from = _sources.where((a) => a['id'].toString() == _from).firstOrNull;
+    final available = (from?['current_balance_minor'] as num?)?.toInt();
+    final typed = _typed;
+    return Padding(
+      padding: EdgeInsets.only(
+          bottom: MediaQuery.viewInsetsOf(context).bottom),
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text('Add money · ${widget.goalName}',
+                style: const TextStyle(
+                    fontWeight: FontWeight.w700, fontSize: 18)),
+            if (widget.summary.isNotEmpty)
+              Text(widget.summary,
+                  style: const TextStyle(
+                      color: AppColors.inkSoft, fontSize: 13)),
+            const SizedBox(height: 14),
+            TextField(
+              controller: _amount,
+              autofocus: true,
+              keyboardType:
+                  const TextInputType.numberWithOptions(decimal: true),
+              onChanged: (_) => setState(() => _validationError = null),
+              style:
+                  const TextStyle(fontSize: 22, fontWeight: FontWeight.w700),
+              decoration: InputDecoration(
+                labelText: 'Amount',
+                prefixText: currencySymbol(widget.currency),
+              ),
+            ),
+            const SizedBox(height: 12),
+            DropdownButtonFormField<String?>(
+              initialValue: _from,
+              isExpanded: true,
+              decoration: InputDecoration(
+                labelText: 'From',
+                helperText: available == null
+                    ? null
+                    : '${_fmt(available)} available',
+              ),
+              items: [
+                for (final a in sources)
+                  DropdownMenuItem(
+                    value: a['id'].toString(),
+                    child: Text(a['name']?.toString() ?? 'Account',
+                        overflow: TextOverflow.ellipsis),
+                  ),
+                const DropdownMenuItem(
+                  value: null,
+                  child: Text('Not from an account (just record it)'),
+                ),
+              ],
+              onChanged: (v) => setState(() {
+                _from = v;
+                _syncTo();
+                _validationError = null;
+              }),
+            ),
+            if (_from != null) ...[
+              const SizedBox(height: 14),
+              _choice('set_aside', 'Keep it',
+                  'Set aside in ${_nameOf(_from)}. Stays in the account, no '
+                      'transfer. No longer counted as spendable.'),
+              _choice('moved', 'Move to another account',
+                  'Recorded as a transfer, e.g. to a savings account or '
+                      'Cash.'),
+              _choice('invested', 'Put into an investment',
+                  'A transfer into a fund or FD. The goal counts its value '
+                      'now.'),
+              if (_method != 'set_aside')
+                targets.isEmpty
+                    ? Text(
+                        _method == 'invested'
+                            ? 'No investment yet. Add one under Investments.'
+                            : 'No other account in this currency.',
+                        style: const TextStyle(
+                            color: AppColors.negative, fontSize: 13))
+                    : DropdownButtonFormField<String>(
+                        key: ValueKey('to-$_method-$_from'),
+                        initialValue: _to,
+                        isExpanded: true,
+                        decoration: const InputDecoration(labelText: 'To'),
+                        items: [
+                          for (final a in targets)
+                            DropdownMenuItem(
+                              value: a['id'].toString(),
+                              child: Text(a['name']?.toString() ?? 'Account',
+                                  overflow: TextOverflow.ellipsis),
+                            ),
+                        ],
+                        onChanged: (v) => setState(() => _to = v),
+                      ),
+            ],
+            if (widget.keptIn.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF7F3FF),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Text(
+                  '${widget.goalName} is kept in: '
+                  '${[for (final k in widget.keptIn) '${k.$1} ${_fmt(k.$2)}'].join(' · ')}'
+                  '. Any mix is fine: cash, bank, wallet, or a SIP.',
+                  style: const TextStyle(fontSize: 12.5),
                 ),
               ),
-              const SizedBox(height: 12),
-              DropdownButtonFormField<String?>(
-                initialValue: _from,
-                isExpanded: true,
-                decoration: const InputDecoration(labelText: 'From'),
-                items: [
-                  for (final a in sources)
-                    DropdownMenuItem(
-                      value: a['id'].toString(),
-                      child: Text(a['name']?.toString() ?? 'Account',
-                          overflow: TextOverflow.ellipsis),
-                    ),
-                  const DropdownMenuItem(
-                    value: null,
-                    child: Text('Not from an account (just record it)'),
-                  ),
-                ],
-                onChanged: (v) => setState(() {
-                  _from = v;
-                  _syncTo();
-                  _validationError = null;
-                }),
-              ),
-              if (_from != null) ...[
-                const SizedBox(height: 14),
-                const Text('Keep it',
-                    style: TextStyle(
-                        fontWeight: FontWeight.w700, color: AppColors.inkSoft)),
-                const SizedBox(height: 8),
-                _choice('set_aside', 'Set aside in ${_nameOf(_from)}',
-                    'Stays in the account, no transfer. No longer counted as '
-                        'money to spend.'),
-                _choice('moved', 'Move to another account',
-                    'Recorded as a transfer, e.g. to a savings account or cash.'),
-                _choice('invested', 'Put into an investment',
-                    'A transfer into a fund or FD. The goal counts its value.'),
-                if (_method != 'set_aside')
-                  targets.isEmpty
-                      ? Text(
-                          _method == 'invested'
-                              ? 'No investment yet. Add one under Investments.'
-                              : 'No other account in this currency.',
-                          style: const TextStyle(
-                              color: AppColors.negative, fontSize: 13))
-                      : DropdownButtonFormField<String>(
-                          key: ValueKey('to-$_method-$_from'),
-                          initialValue: _to,
-                          isExpanded: true,
-                          decoration: const InputDecoration(labelText: 'To'),
-                          items: [
-                            for (final a in targets)
-                              DropdownMenuItem(
-                                value: a['id'].toString(),
-                                child: Text(a['name']?.toString() ?? 'Account',
-                                    overflow: TextOverflow.ellipsis),
-                              ),
-                          ],
-                          onChanged: (v) => setState(() => _to = v),
-                        ),
-              ],
-              const SizedBox(height: 12),
-              TextField(
-                controller: _note,
-                maxLength: 500,
-                decoration:
-                    const InputDecoration(labelText: 'Note (optional)'),
-              ),
-              OutlinedButton.icon(
-                onPressed: _pickDate,
-                icon: const Icon(Icons.calendar_today_outlined),
-                label: Text(DateFormat('d MMM yyyy').format(_date)),
-              ),
-              if (_validationError != null) ...[
-                const SizedBox(height: 8),
-                Text(_validationError!,
-                    style:
-                        TextStyle(color: Theme.of(context).colorScheme.error)),
-              ],
             ],
-          ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _note,
+                    maxLength: 500,
+                    decoration: const InputDecoration(
+                        labelText: 'Note (optional)', counterText: ''),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                OutlinedButton.icon(
+                  onPressed: _pickDate,
+                  icon: const Icon(Icons.calendar_today_outlined, size: 16),
+                  label: Text(DateFormat('d MMM').format(_date)),
+                ),
+              ],
+            ),
+            if (_validationError != null) ...[
+              const SizedBox(height: 8),
+              Text(_validationError!,
+                  style:
+                      TextStyle(color: Theme.of(context).colorScheme.error)),
+            ],
+            const SizedBox(height: 16),
+            SizedBox(
+              height: 50,
+              child: FilledButton(
+                onPressed: _save,
+                style: FilledButton.styleFrom(
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16))),
+                child: Text(typed == null ? 'Add money' : 'Add ${_fmt(typed)}'),
+              ),
+            ),
+          ],
         ),
       ),
-      actions: [
-        TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel')),
-        FilledButton(onPressed: _save, child: const Text('Add money')),
-      ],
     );
   }
 }
