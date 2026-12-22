@@ -11,6 +11,8 @@ import 'package:intl/intl.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
+import 'app_lock_service.dart';
+
 /// One cell of a CSV file, always quoted.
 String csvCell(Object? value) {
   final text = value?.toString() ?? '';
@@ -40,12 +42,15 @@ Future<bool> saveExport({
   required String extension,
   required String mime,
 }) async {
-  final path = await FileSaver.instance.saveAs(
-    name: name,
-    bytes: bytes,
-    fileExtension: extension,
-    mimeType: MimeType.custom,
-    customMimeType: mime,
+  // The save dialog pauses the app; that is not leaving it.
+  final path = await AppLockService.instance.whilePicking(
+    () => FileSaver.instance.saveAs(
+      name: name,
+      bytes: bytes,
+      fileExtension: extension,
+      mimeType: MimeType.custom,
+      customMimeType: mime,
+    ),
   );
   return path != null && path.isNotEmpty;
 }

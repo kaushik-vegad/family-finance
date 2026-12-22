@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart' show ValueNotifier;
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../models/app_lock.dart';
@@ -14,23 +15,55 @@ class AppLockService {
   /// The current settings; null when the lock is off.
   final ValueNotifier<AppLockSettings?> settings = ValueNotifier(null);
 
-  /// True while the app itself has opened the camera, the gallery or a file
-  /// picker. Android pauses us for those, which otherwise looks exactly like
-  /// the person leaving the app, and they would come back to a PIN prompt.
-  bool _inOwnPicker = false;
-  bool get inOwnPicker => _inOwnPicker;
+  /// True while the app itself has opened the camera, the gallery, a file
+  /// picker or the save dialog. Android pauses us for those, which otherwise
+  /// looks exactly like the person leaving the app, and they would come back
+  /// to a PIN prompt.
+  bool _picking = false;
+
+  /// Paused for one of those and not resumed yet. Kept until the app is
+  /// back, however long Android takes to say so (a fixed delay was not
+  /// always enough).
+  bool _awayForPicker = false;
+
+  bool get inOwnPicker => _picking || _awayForPicker;
+
+  /// The lock calls this when the app is paused while picking.
+  void pausedForPicker() => _awayForPicker = true;
+
+  /// The lock calls this when the app is back from a picker.
+  void backFromPicker() => _awayForPicker = false;
 
   /// Runs [action] without the lock treating it as leaving the app.
   Future<T> whilePicking<T>(Future<T> Function() action) async {
-    _inOwnPicker = true;
+    _picking = true;
     try {
       return await action();
     } finally {
-      // The resume event arrives just after the picker closes, so hold the
-      // flag a moment longer.
-      Future<void>.delayed(const Duration(seconds: 2), () {
-        _inOwnPicker = false;
-      });
+      _picking = false;
+    }
+  }
+
+  static const _leftAtKey = 'app_lock_left_at';
+
+  /// When the app was last left (not for a picker), kept on the phone, so
+  /// that reopening it after Android closed it (Back on the home screen,
+  /// swiping it away, low memory) follows the same "after N minutes" rule
+  /// as coming back to it.
+  Future<void> rememberLeftAt(DateTime when) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setInt(_leftAtKey, when.millisecondsSinceEpoch);
+    } catch (_) {}
+  }
+
+  Future<DateTime?> lastLeftAt() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final ms = prefs.getInt(_leftAtKey);
+      return ms == null ? null : DateTime.fromMillisecondsSinceEpoch(ms);
+    } catch (_) {
+      return null;
     }
   }
 

@@ -38,6 +38,29 @@ class _AppLockGateState extends State<AppLockGate>
     _service.reload();
     _locked = _service.settings.value != null;
     _service.settings.addListener(_onSettings);
+    _checkColdStart();
+  }
+
+  /// Android may have closed the app since it was last used (Back on the
+  /// home screen, swiping it away, low memory). Then the same rule applies
+  /// as coming back to it: within the chosen time, no PIN. "Every time I
+  /// leave the app" always asks.
+  Future<void> _checkColdStart() async {
+    final settings = _service.settings.value;
+    if (settings == null || settings.timeoutMinutes <= 0) return;
+    final leftAt = await _service.lastLeftAt();
+    if (!mounted || leftAt == null) return;
+    final lock = shouldLock(
+      leftAt: leftAt,
+      now: DateTime.now(),
+      timeoutMinutes: settings.timeoutMinutes,
+    );
+    if (!lock && _locked && !_unlockedOnce) {
+      setState(() {
+        _locked = false;
+        _unlockedOnce = true;
+      });
+    }
   }
 
   @override
@@ -68,12 +91,20 @@ class _AppLockGateState extends State<AppLockGate>
     if (settings == null) return;
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden) {
-      // The camera, the gallery and the file picker all pause us. Coming back
-      // from one of those is not leaving the app.
-      if (_service.inOwnPicker) return;
-      _leftAt ??= DateTime.now();
+      // The camera, the gallery, the file picker and the save dialog all
+      // pause us. Coming back from one of those is not leaving the app.
+      if (_service.inOwnPicker) {
+        _service.pausedForPicker();
+        return;
+      }
+      if (_leftAt == null) {
+        _leftAt = DateTime.now();
+        // Locked already: the time away has not restarted.
+        if (!_locked) _service.rememberLeftAt(_leftAt!);
+      }
     } else if (state == AppLifecycleState.resumed) {
       if (_service.inOwnPicker) {
+        _service.backFromPicker();
         _leftAt = null;
         return;
       }
