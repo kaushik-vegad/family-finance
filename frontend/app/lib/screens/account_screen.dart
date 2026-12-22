@@ -1203,6 +1203,8 @@ class _AccountScreenState extends State<AccountScreen> {
             isReversal: isReversal,
           ),
         ));
+        // The category may have changed on that page.
+        if (mounted) setState(() {});
       },
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),

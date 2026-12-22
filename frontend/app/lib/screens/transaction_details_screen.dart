@@ -14,7 +14,13 @@ import '../widgets/category_field.dart';
 
 /// What the details screen sends back, so the screen underneath knows whether
 /// anything changed.
-enum TransactionDetailsOutcome { none, reversed, madeRecurring, split }
+enum TransactionDetailsOutcome {
+  none,
+  reversed,
+  madeRecurring,
+  split,
+  recategorised,
+}
 
 /// Everything known about one transaction, on a full screen: the amount up
 /// top, then where it came from, when it happened, and what you can do with
@@ -78,6 +84,114 @@ class _TransactionDetailsScreenState extends State<TransactionDetailsScreen> {
     super.initState();
     _loadBill();
     if (widget.isReversed) _loadReversal();
+    _loadAddedBy();
+    _loadCategoryChanges();
+  }
+
+  /// "You" or the person's name.
+  String? _addedBy;
+
+  Future<void> _loadAddedBy() async {
+    final who = _row['created_by']?.toString();
+    if (who == null) return;
+    final client = Supabase.instance.client;
+    if (who == client.auth.currentUser?.id) {
+      setState(() => _addedBy = 'You');
+      return;
+    }
+    try {
+      final row = await client
+          .from('profiles')
+          .select('display_name')
+          .eq('id', who)
+          .maybeSingle();
+      final name = row?['display_name']?.toString().trim() ?? '';
+      if (mounted) {
+        setState(() => _addedBy = name.isEmpty ? 'Someone else' : name);
+      }
+    } catch (_) {}
+  }
+
+  /// Earlier categories of this entry, newest first.
+  List<Map<String, dynamic>> _categoryChanges = const [];
+
+  Future<void> _loadCategoryChanges() async {
+    final id = _row['id']?.toString();
+    if (id == null || _isTransfer) return;
+    try {
+      final rows = await Supabase.instance.client
+          .from('transaction_category_changes')
+          .select('from_category, to_category, changed_at')
+          .eq('transaction_id', id)
+          .order('changed_at', ascending: false)
+          .limit(10);
+      if (mounted) {
+        setState(() =>
+            _categoryChanges = List<Map<String, dynamic>>.from(rows));
+      }
+    } catch (_) {
+      // Before the database update there is no history to show.
+    }
+  }
+
+  bool get _canChangeCategory =>
+      widget.canWrite && !_isTransfer && !widget.isReversal;
+
+  /// Pick a new category. Only the category changes; the change is kept.
+  Future<void> _changeCategory() async {
+    final householdId = _row['household_id']?.toString() ?? widget.householdId;
+    if (_categories.isEmpty) {
+      try {
+        final list =
+            await CategoryService().loadOrSeed(householdId, canWrite: false);
+        if (mounted) setState(() => _categories = list);
+      } catch (_) {}
+    }
+    if (!mounted) return;
+    final pick = await pickCategory(
+      context,
+      categories: _categories,
+      kind: _type,
+      selected: _category,
+      canCreate: widget.canWrite,
+    );
+    if (pick == null || !mounted) return;
+    var name = pick.name;
+    setState(() => _busy = true);
+    try {
+      if (pick.isNew) {
+        final created = await CategoryService().create(
+          householdId: householdId,
+          name: pick.name,
+          kind: _type,
+          groupName: pick.group,
+        );
+        name = created.name;
+        _categories = [..._categories, created];
+      }
+      await Supabase.instance.client.rpc('set_transaction_category', params: {
+        'p_transaction_id': _row['id'],
+        'p_category': name,
+      });
+      final before = _category;
+      setState(() {
+        _row['category_name'] = name;
+        _outcome = TransactionDetailsOutcome.recategorised;
+      });
+      _show('Moved from $before to $name.');
+      _loadCategoryChanges();
+    } on PostgrestException catch (error) {
+      final missing = error.code == 'PGRST202' ||
+          error.message.contains('set_transaction_category');
+      _show(missing
+          ? 'Changing a category needs the latest database update '
+              '(change entry category).'
+          : error.message);
+    } catch (error) {
+      _show('Could not change the category: $error');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   /// The entry that reversed this one: when, and why. It is hidden from the
@@ -176,7 +290,9 @@ class _TransactionDetailsScreenState extends State<TransactionDetailsScreen> {
       : (_isIncome ? AppColors.positive : AppColors.pinkText);
 
   String get _signedAmount {
-    final money = moneyFormat(_currency).format(_amountMinor / 100);
+    final money = moneyFormat(_currency,
+            decimalDigits: _amountMinor % 100 == 0 ? 0 : 2)
+        .format(_amountMinor / 100);
     if (_isTransfer) return money;
     return '${_isIncome ? '+' : '−'}$money';
   }
@@ -263,13 +379,40 @@ class _TransactionDetailsScreenState extends State<TransactionDetailsScreen> {
         !widget.isReversal &&
         _row['account_id'] != null;
 
-    return GradientBackdrop(
+    final added = _addedAt;
+    final addedBy = [
+      if (_addedBy != null) _addedBy!,
+      if (added != null)
+        _sameDay(added, DateTime.now())
+            ? DateFormat('h:mm a').format(added).toLowerCase()
+            : DateFormat('d MMM, h:mm a').format(added),
+    ].join(' · ');
+    final lastChange =
+        _categoryChanges.isEmpty ? null : _categoryChanges.first;
+
+    return PopScope(
+      canPop: _outcome == TransactionDetailsOutcome.none,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) Navigator.of(context).pop(_outcome);
+      },
+      child: GradientBackdrop(
       child: Scaffold(
         backgroundColor: Colors.transparent,
         appBar: AppBar(
           backgroundColor: Colors.transparent,
           elevation: 0,
-          title: const Text('Transaction'),
+          title: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(_headline,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                      fontWeight: FontWeight.w700, fontSize: 19)),
+              const Text('Entry details',
+                  style: TextStyle(color: AppColors.inkSoft, fontSize: 12.5)),
+            ],
+          ),
         ),
         body: SafeArea(
           child: ListView(
@@ -281,6 +424,18 @@ class _TransactionDetailsScreenState extends State<TransactionDetailsScreen> {
                 padding: EdgeInsets.zero,
                 child: Column(
                   children: [
+                    if (!_isTransfer)
+                      _row_(
+                        'Category',
+                        _category,
+                        categoryIcon(_category),
+                        detail: lastChange == null
+                            ? null
+                            : 'Was ${lastChange['from_category'] ?? 'empty'}',
+                        onTap: _canChangeCategory && !_busy
+                            ? _changeCategory
+                            : null,
+                      ),
                     _row_(
                       _isTransfer
                           ? 'From'
@@ -297,21 +452,19 @@ class _TransactionDetailsScreenState extends State<TransactionDetailsScreen> {
                         Icons.south_east,
                       ),
                     _row_(
-                      'When',
+                      'Date',
                       date == null
                           ? 'Unknown'
-                          : DateFormat('EEEE, d MMMM yyyy').format(date),
+                          : DateFormat('EEE d MMM yyyy').format(date),
                       Icons.event_outlined,
+                      last: _note.isEmpty && addedBy.isEmpty,
                     ),
-                    _row_('Kind', _kindLabel(), Icons.swap_vert_rounded),
-                    if (_addedAt != null)
-                      _row_(
-                        'Added',
-                        DateFormat('d MMM yyyy, h:mm a').format(_addedAt!),
-                        Icons.schedule_outlined,
-                      ),
                     if (_note.isNotEmpty)
-                      _row_('Note', _note, Icons.notes_outlined, last: true),
+                      _row_('Note', _note, Icons.notes_outlined,
+                          last: addedBy.isEmpty),
+                    if (addedBy.isNotEmpty)
+                      _row_('Added by', addedBy, Icons.person_outline_rounded,
+                          last: true),
                   ],
                 ),
               ),
@@ -351,7 +504,8 @@ class _TransactionDetailsScreenState extends State<TransactionDetailsScreen> {
                 const SizedBox(height: 14),
                 _itemsCard(_bill!),
               ],
-              if (_canSplit() ||
+              if (_canChangeCategory ||
+                  _canSplit() ||
                   canRepeat ||
                   (widget.canWrite &&
                       !widget.isReversed &&
@@ -360,6 +514,12 @@ class _TransactionDetailsScreenState extends State<TransactionDetailsScreen> {
                 const SizedBox(height: 18),
                 Row(
                   children: [
+                    if (_canChangeCategory)
+                      _action(
+                        icon: Icons.sell_outlined,
+                        title: 'Category',
+                        onTap: _busy ? null : _changeCategory,
+                      ),
                     if (_canSplit())
                       _action(
                         icon: Icons.call_split_rounded,
@@ -395,6 +555,14 @@ class _TransactionDetailsScreenState extends State<TransactionDetailsScreen> {
                     TextSpan(
                       style: const TextStyle(fontSize: 12.5, height: 1.4),
                       children: [
+                        if (_canChangeCategory) ...[
+                          const TextSpan(
+                              text: 'Category',
+                              style: TextStyle(fontWeight: FontWeight.w700)),
+                          const TextSpan(
+                              text: ' moves it under another one; the '
+                                  'change is kept. '),
+                        ],
                         if (_canSplit()) ...[
                           const TextSpan(
                               text: 'Split',
@@ -429,8 +597,9 @@ class _TransactionDetailsScreenState extends State<TransactionDetailsScreen> {
               const SizedBox(height: 20),
               Center(
                 child: Text(
-                  'Transactions are never edited or deleted, so the record '
-                  'always matches what happened.',
+                  'Amounts, accounts and dates are never edited or deleted, '
+                  'so the record always matches what happened. Only the '
+                  'category can change, and each change is kept.',
                   textAlign: TextAlign.center,
                   style: const TextStyle(
                       color: AppColors.inkSoft, fontSize: 12),
@@ -440,8 +609,15 @@ class _TransactionDetailsScreenState extends State<TransactionDetailsScreen> {
           ),
         ),
       ),
+    ),
     );
   }
+
+  bool _sameDay(DateTime a, DateTime b) =>
+      a.year == b.year && a.month == b.month && a.day == b.day;
+
+  /// The name at the top: the note (e.g. "Swiggy"), else the category.
+  String get _headline => _note.isNotEmpty ? _note : _title;
 
   // -------------------------------------------------------------------------
   // The bill behind the transaction
@@ -847,11 +1023,6 @@ class _TransactionDetailsScreenState extends State<TransactionDetailsScreen> {
     return DateTime.tryParse(raw)?.toLocal();
   }
 
-  String _kindLabel() {
-    if (_isTransfer) return 'Transfer between your accounts';
-    return _isIncome ? 'Money in' : 'Money out';
-  }
-
   Widget _header() {
     return Container(
       width: double.infinity,
@@ -877,7 +1048,9 @@ class _TransactionDetailsScreenState extends State<TransactionDetailsScreen> {
           ),
           const SizedBox(height: 12),
           Text(
-            _title,
+            _isTransfer
+                ? _title
+                : '${_isIncome ? 'Income' : 'Expense'} · $_category',
             textAlign: TextAlign.center,
             style: const TextStyle(
                 fontSize: 15, fontWeight: FontWeight.w600,
@@ -902,35 +1075,54 @@ class _TransactionDetailsScreenState extends State<TransactionDetailsScreen> {
   }
 
   Widget _row_(String label, String value, IconData icon,
-      {bool last = false}) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 15),
-      decoration: BoxDecoration(
-        border: last
-            ? null
-            : const Border(bottom: BorderSide(color: AppColors.outline)),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(icon, size: 19, color: AppColors.inkSoft),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Text(label,
-                style: const TextStyle(
-                    color: AppColors.inkSoft, fontSize: 13)),
-          ),
-          const SizedBox(width: 12),
-          Flexible(
-            flex: 2,
-            child: Text(
-              value,
-              textAlign: TextAlign.right,
-              style: const TextStyle(
-                  fontWeight: FontWeight.w600, fontSize: 14),
+      {bool last = false, String? detail, VoidCallback? onTap}) {
+    return InkWell(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 15),
+        decoration: BoxDecoration(
+          border: last
+              ? null
+              : const Border(bottom: BorderSide(color: AppColors.outline)),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(icon, size: 19, color: AppColors.inkSoft),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(label,
+                  style: const TextStyle(
+                      color: AppColors.inkSoft, fontSize: 13)),
             ),
-          ),
-        ],
+            const SizedBox(width: 12),
+            Flexible(
+              flex: 2,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Text(
+                    value,
+                    textAlign: TextAlign.right,
+                    style: const TextStyle(
+                        fontWeight: FontWeight.w600, fontSize: 14),
+                  ),
+                  if (detail != null)
+                    Text(detail,
+                        textAlign: TextAlign.right,
+                        style: const TextStyle(
+                            color: AppColors.inkSoft, fontSize: 12)),
+                ],
+              ),
+            ),
+            if (onTap != null)
+              const Padding(
+                padding: EdgeInsets.only(left: 4),
+                child: Icon(Icons.chevron_right_rounded,
+                    size: 20, color: AppColors.inkSoft),
+              ),
+          ],
+        ),
       ),
     );
   }

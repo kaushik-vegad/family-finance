@@ -49,6 +49,7 @@ import '../services/investment_service.dart';
 import '../services/recurring_transaction_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/finance_sidebar.dart';
+import '../widgets/members_sheet.dart';
 import '../widgets/phone_nav_bar.dart';
 import '../models/daily_totals.dart';
 import 'cash_flow_screen.dart';
@@ -1647,104 +1648,70 @@ class _DashboardScreenState extends State<DashboardScreen> {
         // Member IDs and roles remain available even if profile names are hidden by RLS.
       }
       if (!mounted) return;
-      final targetId = await showDialog<String>(
-        context: context,
-        builder: (dialogContext) => AlertDialog(
-          title: Text('Members · ${household['name']}'),
-          content: SizedBox(
-            width: 460,
-            height: 360,
-            child: memberRows.isEmpty
-                ? const Center(child: Text('No members found.'))
-                : ListView.separated(
-                    itemCount: memberRows.length,
-                    separatorBuilder: (_, __) => const Divider(height: 1),
-                    itemBuilder: (context, index) {
-                      final row = memberRows[index];
-                      final id = row['user_id'].toString();
-                      final role = row['role'].toString();
-                      final isSelf = id == _client.auth.currentUser?.id;
-                      final canRemove = !isSelf &&
-                          (_role == 'owner' ||
-                              (role == 'member' || role == 'viewer'));
-                      final name = names[id] ?? '${id.substring(0, 8)}…';
-                      return ListTile(
-                        contentPadding: EdgeInsets.zero,
-                        leading: CircleAvatar(
-                          backgroundColor:
-                              AppColors.violet.withValues(alpha: 0.12),
-                          child: Text(
-                            name.isEmpty ? '?' : name[0].toUpperCase(),
-                            style: const TextStyle(
-                                color: AppColors.violet,
-                                fontWeight: FontWeight.w800),
-                          ),
-                        ),
-                        title: Text('$name${isSelf ? ' (you)' : ''}',
-                            style:
-                                const TextStyle(fontWeight: FontWeight.w600)),
-                        subtitle: Text(switch (role) {
-                          'owner' => 'Owner · manages everything',
-                          'admin' => 'Admin · manages accounts and people',
-                          'member' => 'Member · adds and edits entries',
-                          'viewer' => 'Viewer · can only look',
-                          _ => role,
-                        }),
-                        trailing: canRemove
-                            ? IconButton(
-                                tooltip: 'Remove member',
-                                icon: const Icon(Icons.person_remove_outlined),
-                                onPressed: () =>
-                                    Navigator.pop(dialogContext, id),
-                              )
-                            : const Icon(Icons.lock_outline, size: 18),
-                      );
-                    },
-                  ),
+      final me = _client.auth.currentUser?.id;
+      final members = [
+        for (final row in memberRows)
+          MemberRow(
+            userId: row['user_id'].toString(),
+            name: names[row['user_id'].toString()] ??
+                '${row['user_id'].toString().substring(0, 8)}…',
+            role: row['role'].toString(),
+            isSelf: row['user_id'].toString() == me,
+            canRemove: row['user_id'].toString() != me &&
+                (_role == 'owner' ||
+                    row['role'] == 'member' ||
+                    row['role'] == 'viewer'),
           ),
-          actions: [
-            TextButton(
-                onPressed: () => Navigator.pop(dialogContext),
-                child: const Text('Close')),
-            FilledButton.icon(
-              onPressed: () => Navigator.pop(dialogContext, '__invite__'),
-              icon: const Icon(Icons.person_add_alt_1_outlined, size: 18),
-              label: const Text('Invite someone'),
-            ),
-          ],
-        ),
-      );
-      if (targetId == '__invite__') {
-        if (mounted) await _inviteMember();
-        return;
-      }
-      if (targetId == null || !mounted) return;
-      final targetRow =
-          memberRows.firstWhere((row) => row['user_id'].toString() == targetId);
-      final displayName = names[targetId] ?? 'this member';
-      final confirmed = await showDialog<bool>(
+      ];
+      var changed = false;
+      await showModalBottomSheet<void>(
         context: context,
-        builder: (dialogContext) => AlertDialog(
-          title: const Text('Remove member?'),
-          content: Text(
-              'Remove $displayName from ${household['name']}? Their Personal Workspace and Personal plans remain theirs. Family data stays in this Family Workspace.'),
-          actions: [
-            TextButton(
-                onPressed: () => Navigator.pop(dialogContext, false),
-                child: const Text('Cancel')),
-            FilledButton(
-                onPressed: () => Navigator.pop(dialogContext, true),
-                child: const Text('Remove')),
-          ],
+        isScrollControlled: true,
+        useSafeArea: true,
+        showDragHandle: true,
+        backgroundColor: AppColors.background,
+        shape: const RoundedRectangleBorder(
+            borderRadius: BorderRadius.vertical(top: Radius.circular(26))),
+        builder: (sheetContext) => MembersSheet(
+          householdId: household['id'].toString(),
+          householdName: household['name']?.toString() ?? 'Family Workspace',
+          currency: household['base_currency']?.toString() ?? 'INR',
+          members: members,
+          canInviteAdmins: _role == 'owner' || _role == 'admin',
+          onRemove: (member) async {
+            final confirmed = await showDialog<bool>(
+              context: sheetContext,
+              builder: (dialogContext) => AlertDialog(
+                title: const Text('Remove member?'),
+                content: Text(
+                    'Remove ${member.name} from ${household['name']}? Their Personal Workspace and Personal plans remain theirs. Family data stays in this Family Workspace.'),
+                actions: [
+                  TextButton(
+                      onPressed: () => Navigator.pop(dialogContext, false),
+                      child: const Text('Cancel')),
+                  FilledButton(
+                      onPressed: () => Navigator.pop(dialogContext, true),
+                      child: const Text('Remove')),
+                ],
+              ),
+            );
+            if (confirmed != true) return false;
+            try {
+              await _client.rpc('remove_household_member', params: {
+                'p_household_id': household['id'],
+                'p_user_id': member.userId,
+              });
+              changed = true;
+              _show('${member.name} removed from the Family Workspace.');
+              return true;
+            } on PostgrestException catch (error) {
+              _show(error.message);
+              return false;
+            }
+          },
         ),
       );
-      if (confirmed != true) return;
-      await _client.rpc('remove_household_member', params: {
-        'p_household_id': household['id'],
-        'p_user_id': targetRow['user_id'],
-      });
-      _show('Member removed from the Family Workspace.');
-      await _refresh();
+      if (changed && mounted) await _refresh();
     } on PostgrestException catch (error) {
       _show(error.message);
     } catch (error) {
@@ -1776,7 +1743,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     if (mounted) await _refresh();
   }
 
-  Future<void> _openTransactions() async {
+  Future<void> _openTransactions({String? category, String? type}) async {
     final household = _household;
     if (household == null) return;
 
@@ -1788,6 +1755,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
           accounts: List<Map<String, dynamic>>.from(_accounts),
           role: _role ?? 'viewer',
           onAddTransaction: _addTransaction,
+          initialCategory: category,
+          initialType: type,
         ),
       ),
     );
@@ -3288,7 +3257,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
             'a category',
         trailing: 'Sort',
         trailingColor: AppColors.violet,
-        onTap: _openTransactions,
+        onTap: () => _openTransactions(category: 'unsorted', type: 'expense'),
       ));
     }
     return [

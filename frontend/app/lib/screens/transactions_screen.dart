@@ -30,7 +30,16 @@ class TransactionsScreen extends StatefulWidget {
     required this.accounts,
     required this.role,
     required this.onAddTransaction,
+    this.initialCategory,
+    this.initialType,
   });
+
+  /// Opens with this category filter, e.g. 'unsorted' for entries still in
+  /// Miscellaneous (or with none).
+  final String? initialCategory;
+
+  /// Opens with this type filter, e.g. 'expense'.
+  final String? initialType;
 
   final String householdId;
   final String householdName;
@@ -84,6 +93,8 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
   @override
   void initState() {
     super.initState();
+    _categoryFilter = widget.initialCategory ?? 'all';
+    _typeFilter = widget.initialType ?? 'all';
     _showKept();
     _loadTransactions(reset: true);
     _loadCategoryGroups();
@@ -124,12 +135,21 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
   }
 
   /// The category filter in words: a category, or "Food · all".
-  String _categoryLabel(String value) => value.startsWith('group:')
-      ? '${value.substring(6)} · all'
-      : value;
+  String _categoryLabel(String value) => value == 'unsorted'
+      ? 'Miscellaneous'
+      : value.startsWith('group:')
+          ? '${value.substring(6)} · all'
+          : value;
 
   bool _categoryMatches(String category) {
     if (_categoryFilter == 'all') return true;
+    if (_categoryFilter == 'unsorted') {
+      final name = category.trim().toLowerCase();
+      return name.isEmpty ||
+          name == 'miscellaneous' ||
+          name == 'uncategorised' ||
+          name == 'uncategorized';
+    }
     if (_categoryFilter.startsWith('group:')) {
       final group = _categoryFilter.substring(6);
       return category == group || _groupOfCategory[category] == group;
