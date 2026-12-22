@@ -244,19 +244,6 @@ class _NetWorthScreenState extends State<NetWorthScreen> {
     );
   }
 
-  Widget _chip(String text, Color? color) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-        decoration: BoxDecoration(
-          color: Colors.white.withValues(alpha: 0.75),
-          borderRadius: BorderRadius.circular(99),
-        ),
-        child: Text(text,
-            style: TextStyle(
-                color: color ?? AppColors.ink,
-                fontWeight: FontWeight.w700,
-                fontSize: 13)),
-      );
-
   Widget _summaryTiles(
     NetWorthSummary summary,
     NetWorthPoint latest,
@@ -338,25 +325,46 @@ class _NetWorthScreenState extends State<NetWorthScreen> {
               ),
             ),
           ),
-          const SizedBox(height: 12),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              if (month != null)
-                _chip('${_money(month, currency, sign: true)} since last month',
-                    _color(month)),
-              // Only when the period starts from a real figure: from zero,
-              // the whole net worth would read as growth.
-              if (period != null && fraction != null)
-                _chip(
-                  '${_money(period, currency, sign: true)} over this period'
-                  ' (${fraction >= 0 ? '+' : ''}${(fraction * 100).toStringAsFixed(1)}%)',
-                  _color(period),
-                ),
-            ],
-          ),
-          const SizedBox(height: 16),
+          if (month != null || (period != null && fraction != null)) ...[
+            const SizedBox(height: 4),
+            // One small line. Only when the period starts from a real
+            // figure: from (nearly) zero, the whole net worth would read as
+            // growth, so the percentage is left out then.
+            Text.rich(
+              TextSpan(
+                style: const TextStyle(fontSize: 12.5),
+                children: [
+                  if (month != null) ...[
+                    TextSpan(
+                        text: _money(month, currency, sign: true),
+                        style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            color: _color(month) ?? AppColors.ink)),
+                    const TextSpan(
+                        text: ' this month',
+                        style: TextStyle(color: AppColors.inkSoft)),
+                  ],
+                  if (month != null && period != null && fraction != null)
+                    const TextSpan(
+                        text: '  ·  ',
+                        style: TextStyle(color: AppColors.inkSoft)),
+                  if (period != null && fraction != null) ...[
+                    TextSpan(
+                        text: _money(period, currency, sign: true),
+                        style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            color: _color(period) ?? AppColors.ink)),
+                    TextSpan(
+                        text: fraction.abs() < 10
+                            ? ' (${fraction >= 0 ? '+' : ''}${(fraction * 100).toStringAsFixed(1)}%) in this period'
+                            : ' in this period',
+                        style: const TextStyle(color: AppColors.inkSoft)),
+                  ],
+                ],
+              ),
+            ),
+          ],
+          const SizedBox(height: 14),
           Row(
             children: [
               for (final (i, (label, value, color, owned)) in [
@@ -552,36 +560,127 @@ class _NetWorthScreenState extends State<NetWorthScreen> {
     }
     if (rows.isEmpty) return const SizedBox.shrink();
     rows.sort((a, b) => b.$2.compareTo(a.$2));
+    final net = rows.fold<int>(0, (t, r) => t + r.$2);
+    final owned = rows.where((r) => r.$2 > 0).fold<int>(0, (t, r) => t + r.$2);
+    const head = TextStyle(color: AppColors.inkSoft, fontSize: 12);
+    Widget line({
+      required Widget kind,
+      required String count,
+      required String amount,
+      required String share,
+      Color amountColor = AppColors.ink,
+      bool bold = false,
+      bool border = true,
+      VoidCallback? onTap,
+    }) =>
+        InkWell(
+          onTap: onTap,
+          child: Container(
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            decoration: BoxDecoration(
+              border: border
+                  ? const Border(bottom: BorderSide(color: AppColors.outline))
+                  : null,
+            ),
+            child: Row(
+              children: [
+                Expanded(flex: 14, child: kind),
+                Expanded(
+                  flex: 5,
+                  child: Text(count,
+                      textAlign: TextAlign.right,
+                      style: const TextStyle(
+                          fontSize: 13, color: AppColors.inkSoft)),
+                ),
+                Expanded(
+                  flex: 12,
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerRight,
+                    child: Text(amount,
+                        style: TextStyle(
+                            fontSize: 13.5,
+                            color: amountColor,
+                            fontWeight:
+                                bold ? FontWeight.w800 : FontWeight.w600)),
+                  ),
+                ),
+                Expanded(
+                  flex: 7,
+                  child: Text(share,
+                      textAlign: TextAlign.right,
+                      style: const TextStyle(
+                          fontSize: 12.5, color: AppColors.inkSoft)),
+                ),
+                SizedBox(
+                  width: 20,
+                  child: onTap == null
+                      ? null
+                      : const Icon(Icons.chevron_right,
+                          size: 18, color: AppColors.inkSoft),
+                ),
+              ],
+            ),
+          ),
+        );
     return SoftCard(
-      padding: const EdgeInsets.fromLTRB(18, 14, 18, 8),
+      padding: const EdgeInsets.fromLTRB(16, 12, 10, 6),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           const Text('What makes it up',
               style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
-          const SizedBox(height: 4),
+          const SizedBox(height: 6),
+          Container(
+            padding: const EdgeInsets.only(bottom: 8),
+            decoration: const BoxDecoration(
+                border: Border(bottom: BorderSide(color: AppColors.outline))),
+            child: const Row(
+              children: [
+                Expanded(flex: 14, child: Text('Kind', style: head)),
+                Expanded(
+                    flex: 5,
+                    child: Text('Accts', textAlign: TextAlign.right, style: head)),
+                Expanded(
+                    flex: 12,
+                    child:
+                        Text('Amount', textAlign: TextAlign.right, style: head)),
+                Expanded(
+                    flex: 7,
+                    child: Text('Share', textAlign: TextAlign.right, style: head)),
+                SizedBox(width: 20),
+              ],
+            ),
+          ),
           for (final (title, total, items) in rows)
-            InkWell(
+            line(
+              kind: Text(title,
+                  style: const TextStyle(
+                      fontWeight: FontWeight.w700, fontSize: 13.5)),
+              count: '${items.length}',
+              amount: _money(total, currency),
+              amountColor: total < 0 ? _badColor : AppColors.ink,
+              share: total > 0 && owned > 0
+                  ? '${(total * 100 / owned).round()}%'
+                  : '–',
               onTap: () => _showBreakdown(title, items, currency,
                   total < 0 ? _badColor : _goodColor),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 10),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text('$title  ·  ${items.length}',
-                          style: const TextStyle(fontSize: 14.5)),
-                    ),
-                    Text(_money(total, currency),
-                        style: TextStyle(
-                            fontWeight: FontWeight.w700,
-                            color: total < 0 ? _badColor : AppColors.ink)),
-                    const Icon(Icons.chevron_right,
-                        size: 18, color: AppColors.inkSoft),
-                  ],
-                ),
-              ),
             ),
+          line(
+            kind: const Text('Net worth',
+                style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5)),
+            count: '${rows.fold<int>(0, (t, r) => t + r.$3.length)}',
+            amount: _money(net, currency),
+            amountColor: net < 0 ? _badColor : AppColors.ink,
+            bold: true,
+            share: '',
+            border: false,
+          ),
+          const Padding(
+            padding: EdgeInsets.only(bottom: 6),
+            child: Text('Share is of what you own. Tap a row for its accounts.',
+                style: TextStyle(color: AppColors.inkSoft, fontSize: 12)),
+          ),
         ],
       ),
     );
