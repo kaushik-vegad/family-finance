@@ -354,7 +354,8 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
       case _DetailAction.resumeSip:
         await _run(() => service.setActive(id, true), success: 'SIP resumed.');
       case _DetailAction.stopSip:
-        await _run(() => service.delete(id), success: 'SIP stopped.');
+        await _run(() => service.stop(id),
+            success: 'SIP stopped. Its payments so far stay in the history.');
       case _DetailAction.changeSip:
         final sip = _sips.where((r) => r.id == id).firstOrNull;
         if (sip == null) return;

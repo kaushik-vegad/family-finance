@@ -171,8 +171,42 @@ class RecurringTransactionService {
     await _client.rpc('skip_recurring_occurrence', params: {'p_id': id});
   }
 
-  Future<void> delete(String id) async {
-    await _client.from('recurring_transactions').delete().eq('id', id);
+  /// Stops it for good, keeping its history: nothing more is posted, and
+  /// it shows as finished. Used for stopping a SIP, and when one that has
+  /// already posted or skipped something is deleted.
+  Future<void> stop(String id) async {
+    final row = await _client
+        .from('recurring_transactions')
+        .select('start_date, next_due_date')
+        .eq('id', id)
+        .single();
+    final start = DateTime.parse(row['start_date'].toString());
+    final next = DateTime.parse(row['next_due_date'].toString());
+    final today = DateTime.now();
+    // The day before the next one, so it reads as finished; never before
+    // it began.
+    var end = next.subtract(const Duration(days: 1));
+    final todayDate = DateTime(today.year, today.month, today.day);
+    if (end.isAfter(todayDate)) end = todayDate;
+    if (end.isBefore(start)) end = start;
+    await _client.from('recurring_transactions').update({
+      'is_active': false,
+      'end_date': toDbDate(end),
+    }).eq('id', id);
+  }
+
+  /// Deletes it, or, when it already has history (posted or skipped
+  /// payments), stops it instead so that history stays. Returns true when
+  /// it was deleted.
+  Future<bool> delete(String id) async {
+    try {
+      await _client.from('recurring_transactions').delete().eq('id', id);
+      return true;
+    } on PostgrestException catch (error) {
+      if (error.code != '23503') rethrow;
+      await stop(id);
+      return false;
+    }
   }
 
   /// A readable message for the errors people can actually run into.

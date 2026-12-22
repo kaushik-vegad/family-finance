@@ -341,11 +341,19 @@ class _RecurringScreenState extends State<RecurringScreen> {
       ),
     );
     if (confirmed != true) return;
+    bool? deleted;
     await _run(
-      () => _service.delete(item.id),
+      () async {
+        deleted = await _service.delete(item.id);
+      },
       failure: 'Could not delete',
-      success: 'Deleted.',
     );
+    if (!mounted || deleted == null) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(deleted!
+            ? 'Deleted.'
+            : 'It has payments in its history, so it was stopped instead. '
+                'Those entries stay.')));
   }
 
   // -- Build ----------------------------------------------------------------
