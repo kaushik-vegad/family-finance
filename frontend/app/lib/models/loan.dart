@@ -272,6 +272,8 @@ List<ForecastEvent> loanForecastEvents(
             amountMinor: -row.paymentMinor,
             label: '${loan.name} EMI',
             kind: 'transfer',
+            fromAccountId: payer,
+            toAccountId: loan.accountId,
           ));
         }
       } else {
@@ -280,6 +282,8 @@ List<ForecastEvent> loanForecastEvents(
           amountMinor: -row.paymentMinor,
           label: '${loan.name} EMI',
           kind: 'transfer',
+          fromAccountId: payer,
+          toAccountId: loan.accountId,
         ));
       }
       first = false;

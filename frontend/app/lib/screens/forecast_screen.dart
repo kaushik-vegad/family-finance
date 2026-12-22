@@ -3,6 +3,8 @@ import '../models/money_format.dart';
 import 'package:intl/intl.dart';
 import '../theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../models/cash_forecast.dart';
 import '../models/credit_card_statement.dart';
@@ -52,8 +54,25 @@ class _ForecastScreenState extends State<ForecastScreen> {
   String? _currency;
   int _horizon = 60;
   int? _picked; // index of the day the user hovers or taps on the chart
-  String _until = 'month';
+  /// 'income' (till pay day), '30' or 'month'; null picks pay day when
+  /// there is one.
+  String? _until;
   bool _includeIncome = true;
+  bool _showChart = false;
+  bool _showAllComing = false;
+  bool _showHow = false;
+
+  /// Kept aside for spending that is not scheduled: 'none', 'half',
+  /// 'month' or 'custom' (then [_bufferCustom]). Remembered on this phone.
+  String _bufferMode = 'month';
+  int _bufferCustom = 0;
+
+  /// Average spending a month over the last three full months, or null
+  /// while it loads or if it could not be worked out.
+  int? _usualMonthly;
+
+  static const _bufferModeKey = 'safe_to_spend_buffer_mode';
+  static const _bufferCustomKey = 'safe_to_spend_buffer_custom';
 
   DateTime get _today => forecastDate(DateTime.now());
 
@@ -61,7 +80,95 @@ class _ForecastScreenState extends State<ForecastScreen> {
   void initState() {
     super.initState();
     _load();
+    _loadBuffer();
   }
+
+  Future<void> _loadBuffer() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final mode = prefs.getString(_bufferModeKey);
+      final custom = prefs.getInt(_bufferCustomKey);
+      if (mounted) {
+        setState(() {
+          if (mode != null) _bufferMode = mode;
+          if (custom != null) _bufferCustom = custom;
+        });
+      }
+    } catch (_) {
+      // Defaults stay.
+    }
+  }
+
+  Future<void> _saveBuffer(String mode, int custom) async {
+    setState(() {
+      _bufferMode = mode;
+      _bufferCustom = custom;
+    });
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_bufferModeKey, mode);
+      await prefs.setInt(_bufferCustomKey, custom);
+    } catch (_) {
+      // Used for now even if it cannot be remembered.
+    }
+  }
+
+  /// Spending a month, on average, over the last three full months.
+  /// Reversed entries and their reversals are left out.
+  Future<void> _loadUsualSpending(String currency) async {
+    final now = DateTime.now();
+    final from = DateTime(now.year, now.month - 3, 1);
+    final to = DateTime(now.year, now.month, 1);
+    String day(DateTime d) =>
+        '${d.year}-${d.month.toString().padLeft(2, '0')}-'
+        '${d.day.toString().padLeft(2, '0')}';
+    try {
+      final rows = await Supabase.instance.client
+          .from('transactions')
+          .select('id, amount_minor, reversal_of_id, transaction_date')
+          .eq('household_id', widget.householdId)
+          .eq('transaction_type', 'expense')
+          .eq('currency_code', currency)
+          .gte('transaction_date', day(from))
+          .lt('transaction_date', day(to))
+          .limit(5000);
+      final reversed = {
+        for (final r in rows)
+          if (r['reversal_of_id'] != null) r['reversal_of_id'].toString(),
+      };
+      var total = 0;
+      final months = <int>{};
+      for (final r in rows) {
+        if (r['reversal_of_id'] != null) continue;
+        if (reversed.contains(r['id']?.toString())) continue;
+        total += (r['amount_minor'] as num?)?.toInt() ?? 0;
+        final d = DateTime.tryParse(r['transaction_date'].toString());
+        if (d != null) months.add(d.year * 12 + d.month);
+      }
+      final count = months.isEmpty ? 1 : months.length;
+      if (mounted) setState(() => _usualMonthly = total ~/ count);
+    } catch (_) {
+      if (mounted) setState(() => _usualMonthly = 0);
+    }
+  }
+
+  /// What the buffer comes to now.
+  int get _bufferMinor {
+    final usual = _usualMonthly ?? 0;
+    return switch (_bufferMode) {
+      'none' => 0,
+      'half' => usual ~/ 2,
+      'custom' => _bufferCustom,
+      _ => usual,
+    };
+  }
+
+  String get _bufferWords => switch (_bufferMode) {
+        'none' => 'No buffer kept aside',
+        'half' => 'Buffer = half a month of your usual spending',
+        'custom' => 'Buffer = an amount you chose',
+        _ => 'Buffer = one month of your usual spending',
+      };
 
   List<Map<String, dynamic>> get _spendableAccounts => [
         for (final account in widget.accounts)
@@ -127,6 +234,8 @@ class _ForecastScreenState extends State<ForecastScreen> {
         }
         _loading = false;
       });
+      final chosen = _currency;
+      if (chosen != null) _loadUsualSpending(chosen);
     } catch (error) {
       if (!mounted) return;
       setState(() {
@@ -141,7 +250,7 @@ class _ForecastScreenState extends State<ForecastScreen> {
     final value = minor.abs() / 100;
     String text;
     try {
-      text = moneyFormat(currency, decimalDigits: 2)
+      text = moneyFormat(currency, decimalDigits: minor % 100 == 0 ? 0 : 2)
           .format(value);
     } catch (_) {
       text = '$currency ${value.toStringAsFixed(2)}';
@@ -262,19 +371,12 @@ class _ForecastScreenState extends State<ForecastScreen> {
         skipAccountIds: loansWithPayment,
       ),
     ];
-    if (!_includeIncome) {
-      events = [
-        for (final e in events)
-          if (e.kind != 'income') e,
-      ];
-    }
-
     final nextIncome = nextIncomeDate(events, today);
-    final untilKey = (_until == 'income' && nextIncome == null) ? 'month' : _until;
+    final untilKey = _until == null
+        ? (nextIncome == null ? 'month' : 'income')
+        : (_until == 'income' && nextIncome == null ? 'month' : _until!);
     final DateTime untilDate;
     switch (untilKey) {
-      case 'week':
-        untilDate = DateTime(today.year, today.month, today.day + 6);
       case 'income':
         untilDate =
             DateTime(nextIncome!.year, nextIncome.month, nextIncome.day - 1);
@@ -282,6 +384,18 @@ class _ForecastScreenState extends State<ForecastScreen> {
         untilDate = DateTime(today.year, today.month, today.day + 29);
       default:
         untilDate = endOfMonth(today);
+    }
+
+    // Income inside the period, which the switch can leave out.
+    final periodIncome = [
+      for (final e in events)
+        if (e.kind == 'income' && !e.date.isAfter(untilDate)) e,
+    ];
+    if (!_includeIncome) {
+      events = [
+        for (final e in events)
+          if (e.kind != 'income') e,
+      ];
     }
 
     final needed = daysBetween(today, untilDate);
@@ -301,21 +415,35 @@ class _ForecastScreenState extends State<ForecastScreen> {
           child: ListView(
             padding: const EdgeInsets.fromLTRB(16, 16, 16, 48),
             children: [
-              ScreenTitle(
+              const ScreenTitle(
                 title: 'Safe to spend',
-                subtitle: 'What you can spend without running short, based on your '
-                'bank, cash and wallet balances, recurring items and unpaid '
-                'card bills.',
+                subtitle: 'What you can spend without running short.',
               ),
               const SizedBox(height: 14),
-              _controls(nextIncome != null, untilKey),
+              _controls(nextIncome, untilKey),
               const SizedBox(height: 14),
-              _safeCard(safe, forecast, spendable.length),
+              _safeCard(safe, forecast, spendable.length, periodIncome),
               const SizedBox(height: 14),
-              _chartCard(forecast, safe),
+              _upcomingCard(forecast, untilDate),
               const SizedBox(height: 14),
-              _upcomingCard(forecast),
-              const SizedBox(height: 14),
+              if (_showChart) ...[
+                _chartCard(forecast, safe),
+                const SizedBox(height: 6),
+              ],
+              Center(
+                child: TextButton.icon(
+                  onPressed: () => setState(() {
+                    _showChart = !_showChart;
+                    _picked = null;
+                  }),
+                  icon: Icon(_showChart
+                      ? Icons.expand_less_rounded
+                      : Icons.show_chart_rounded),
+                  label: Text(_showChart
+                      ? 'Hide projected balance'
+                      : 'Show projected balance'),
+                ),
+              ),
               _notes(),
             ],
           ),
@@ -324,43 +452,49 @@ class _ForecastScreenState extends State<ForecastScreen> {
     );
   }
 
-  Widget _controls(bool hasNextIncome, String untilKey) {
+  Widget _controls(DateTime? nextIncome, String untilKey) {
     final currencies = _currencies;
     final periods = <(String, String)>[
-      ('week', 'Next 7 days'),
-      ('month', 'Until month end'),
+      if (nextIncome != null) ('income', 'Till pay day (${_date(nextIncome)})'),
       ('30', 'Next 30 days'),
-      if (hasNextIncome) ('income', 'Until next income'),
+      ('month', 'Month end'),
     ];
-    final periodLabel = periods
-        .firstWhere((p) => p.$1 == untilKey, orElse: () => periods.first)
-        .$2;
+    Widget chip(String key, String label) {
+      final on = key == untilKey;
+      return Padding(
+        padding: const EdgeInsets.only(right: 6),
+        child: ChoiceChip(
+          label: Text(label),
+          selected: on,
+          showCheckmark: false,
+          selectedColor: AppColors.violet,
+          labelStyle: TextStyle(
+            color: on ? Colors.white : AppColors.ink,
+            fontWeight: FontWeight.w600,
+            fontSize: 13,
+          ),
+          onSelected: (_) => setState(() => _until = key),
+        ),
+      );
+    }
+
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
       child: Row(
         children: [
-          PopupMenuButton<String>(
-            tooltip: 'Period',
-            initialValue: untilKey,
-            onSelected: (value) => setState(() => _until = value),
-            itemBuilder: (_) => [
-              for (final p in periods)
-                PopupMenuItem(value: p.$1, child: Text(p.$2)),
-            ],
-            child: _controlChip(Icons.date_range_outlined, periodLabel),
-          ),
-          const SizedBox(width: 8),
-          FilterChip(
-            label: const Text('Count income'),
-            selected: _includeIncome,
-            onSelected: (value) => setState(() => _includeIncome = value),
-          ),
+          for (final (key, label) in periods) chip(key, label),
           if (currencies.length > 1) ...[
-            const SizedBox(width: 8),
+            const SizedBox(width: 2),
             PopupMenuButton<String>(
               tooltip: 'Currency',
               initialValue: _currency,
-              onSelected: (value) => setState(() => _currency = value),
+              onSelected: (value) {
+                setState(() {
+                  _currency = value;
+                  _usualMonthly = null;
+                });
+                _loadUsualSpending(value);
+              },
               itemBuilder: (_) => [
                 for (final c in currencies)
                   PopupMenuItem(value: c, child: Text(c)),
@@ -393,72 +527,154 @@ class _ForecastScreenState extends State<ForecastScreen> {
     );
   }
 
-  Widget _safeCard(SafeToSpend safe, CashForecast forecast, int accountCount) {
+  Widget _safeCard(SafeToSpend safe, CashForecast forecast, int accountCount,
+      List<ForecastEvent> periodIncome) {
+    final buffer = safe.isShortfall ? 0 : _bufferMinor;
+    final left = safe.amountMinor - buffer;
     final short = safe.isShortfall;
-    final color = short ? _badColor : _goodColor;
+    final nothingLeft = !short && left <= 0;
+    final color = short || nothingLeft ? _badColor : _goodColor;
     final days = safe.dayCount == 1 ? '1 day' : '${safe.dayCount} days';
-    final perDay = safe.perDayMinor;
+    final perDay = left > 0 ? left ~/ safe.dayCount : 0;
+    final incomeTotal =
+        periodIncome.fold<int>(0, (t, e) => t + e.amountMinor);
 
     return Container(
-      padding: const EdgeInsets.all(22),
+      padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
         gradient: AppGradients.heroSoft,
         borderRadius: BorderRadius.circular(24),
         boxShadow: appCardShadow,
       ),
       child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              short ? 'Shortfall before ${_date(safe.untilDate)}' : 'Safe to spend',
-              style: TextStyle(color: AppColors.inkSoft, fontSize: 13),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              short ? _money(-safe.amountMinor) : _money(safe.amountMinor),
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            short
+                ? 'Shortfall before ${_date(safe.untilDate)}'
+                : 'Safe to spend',
+            style: TextStyle(color: AppColors.inkSoft, fontSize: 13),
+          ),
+          const SizedBox(height: 4),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              short
+                  ? _money(-safe.amountMinor)
+                  : _money(left > 0 ? left : 0),
               style: TextStyle(
                 fontSize: 34,
                 fontWeight: FontWeight.w700,
                 color: color,
               ),
             ),
-            const SizedBox(height: 6),
-            if (short) ...[
-              Text(
-                forecast.firstNegativeDate == null
+          ),
+          const SizedBox(height: 4),
+          Text(
+            short
+                ? (forecast.firstNegativeDate == null
                     ? 'Your bills in this period are more than your balance.'
                     : 'Your balance goes below zero on '
-                        '${_dateLong(forecast.firstNegativeDate!)} unless money '
-                        'comes in or a bill is moved.',
-                style: const TextStyle(fontSize: 14),
-              ),
-            ] else ...[
-              Text(
-                perDay > 0
-                    ? 'About ${_money(perDay)} a day for $days, until '
-                        '${_dateLong(safe.untilDate)}.'
-                    : 'Until ${_dateLong(safe.untilDate)}.',
-                style: const TextStyle(fontSize: 14),
-              ),
-            ],
-            const SizedBox(height: 16),
-            _breakdown(safe, forecast),
-            if (accountCount == 0)
-              Padding(
-                padding: const EdgeInsets.only(top: 12),
-                child: Text(
-                  'No bank, cash or wallet account in this currency.',
-                  style: TextStyle(color: AppColors.inkSoft, fontSize: 12),
-                ),
-              ),
+                        '${_dateLong(forecast.firstNegativeDate!)} unless '
+                        'money comes in or a bill is moved.')
+                : nothingLeft
+                    ? 'Keeping the buffer aside leaves nothing more to '
+                        'spend until ${_date(safe.untilDate)}.'
+                    : 'About ${_money(perDay)} a day for $days',
+            style: const TextStyle(fontSize: 14),
+          ),
+          const SizedBox(height: 14),
+          _breakdown(safe, forecast, buffer, left),
+          if (incomeTotal > 0) ...[
+            const SizedBox(height: 10),
+            _incomeSwitch(periodIncome, incomeTotal),
           ],
+          if (accountCount == 0)
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: Text(
+                'No bank, cash or wallet account in this currency.',
+                style: TextStyle(color: AppColors.inkSoft, fontSize: 12),
+              ),
+            ),
+        ],
       ),
     );
   }
 
+  /// "Count salary due 1 Jan · Adds ₹85,000 if it arrives on time".
+  Widget _incomeSwitch(List<ForecastEvent> income, int total) {
+    final first = income.first;
+    final title = income.length == 1
+        ? 'Count ${first.label.toLowerCase()} due ${_date(first.date)}'
+        : 'Count income due in this period';
+    return Container(
+      padding: const EdgeInsets.fromLTRB(14, 6, 6, 6),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.8),
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title,
+                    style: const TextStyle(
+                        fontWeight: FontWeight.w700, fontSize: 13.5)),
+                Text('Adds ${_money(total)} if it arrives on time',
+                    style:
+                        TextStyle(color: AppColors.inkSoft, fontSize: 12)),
+              ],
+            ),
+          ),
+          Switch(
+            value: _includeIncome,
+            onChanged: (v) => setState(() => _includeIncome = v),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Which line of the breakdown a payment belongs on.
+  String _groupOf(ForecastEvent e) {
+    if (e.kind == 'card') return 'card';
+    final to = e.toAccountId;
+    if (to != null) {
+      for (final a in widget.accounts) {
+        if (a['id']?.toString() != to) continue;
+        final type = a['account_type']?.toString();
+        if (type == 'credit_card') return 'card';
+        if (type == 'loan' || type == 'investment') return 'emi';
+      }
+    }
+    final label = e.label.toLowerCase();
+    if (label.contains('emi') || label.contains('sip')) return 'emi';
+    return 'bill';
+  }
+
   /// How the figure is worked out, line by line.
-  Widget _breakdown(SafeToSpend safe, CashForecast forecast) {
+  Widget _breakdown(
+      SafeToSpend safe, CashForecast forecast, int buffer, int left) {
     final income = _includeIncome ? safe.incomeMinor : 0;
+    final start = forecast.days.first.date;
+    var emis = 0, cards = 0;
+    for (final e in forecast.events) {
+      if (e.amountMinor >= 0) continue;
+      if (daysBetween(start, e.date) > daysBetween(start, safe.untilDate)) {
+        continue;
+      }
+      switch (_groupOf(e)) {
+        case 'emi':
+          emis += -e.amountMinor;
+        case 'card':
+          cards += -e.amountMinor;
+      }
+    }
+    final bills = safe.committedMinor - emis - cards;
     // What the lowest day needs on top of the bills: money that arrives
     // after a bill is due cannot pay for it, so some is kept back.
     final kept = forecast.openingMinor +
@@ -466,24 +682,29 @@ class _ForecastScreenState extends State<ForecastScreen> {
         safe.committedMinor -
         safe.amountMinor;
     Widget line(String label, int minor,
-            {String sign = '', Color? color, bool bold = false}) =>
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 3),
-          child: Row(
-            children: [
-              Expanded(
-                child: Text(label,
+            {String sign = '', Color? color, bool bold = false,
+            VoidCallback? onTap}) =>
+        InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 3),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(label,
+                      style: TextStyle(
+                          color: bold ? AppColors.ink : AppColors.inkSoft,
+                          fontWeight:
+                              bold ? FontWeight.w700 : FontWeight.w400,
+                          fontSize: 13.5)),
+                ),
+                Text('$sign${_money(minor)}',
                     style: TextStyle(
-                        color: bold ? AppColors.ink : AppColors.inkSoft,
-                        fontWeight: bold ? FontWeight.w700 : FontWeight.w400,
-                        fontSize: 13.5)),
-              ),
-              Text('$sign${_money(minor)}',
-                  style: TextStyle(
-                      fontWeight: FontWeight.w700,
-                      fontSize: 13.5,
-                      color: color ?? AppColors.ink)),
-            ],
+                        fontWeight: FontWeight.w700,
+                        fontSize: 13.5,
+                        color: color ?? AppColors.ink)),
+              ],
+            ),
           ),
         );
     return Container(
@@ -498,18 +719,129 @@ class _ForecastScreenState extends State<ForecastScreen> {
           if (_includeIncome && income > 0)
             line('Income expected', income,
                 sign: '+', color: AppColors.positive),
-          line('Bills, EMIs and SIPs due', safe.committedMinor,
-              sign: '−', color: _badColor),
+          if (emis > 0)
+            line('EMIs and SIPs due', emis, sign: '−', color: _badColor),
+          if (bills > 0)
+            line('Bills due', bills, sign: '−', color: _badColor),
+          if (cards > 0)
+            line('Card to pay', cards, sign: '−', color: _badColor),
+          if (safe.committedMinor == 0)
+            line('Bills, EMIs and SIPs due', 0, color: AppColors.inkSoft),
           if (kept > 0)
             line('Kept back for days before income arrives', kept,
                 sign: '−', color: _badColor),
+          if (!safe.isShortfall && buffer > 0)
+            line('Keep aside (buffer)', buffer,
+                sign: '−', color: _badColor, onTap: _changeBuffer),
           const Divider(height: 14),
           line(safe.isShortfall ? 'Short by' : 'Safe to spend',
-              safe.amountMinor.abs(),
-              color: safe.isShortfall ? _badColor : _goodColor, bold: true),
+              safe.isShortfall
+                  ? safe.amountMinor.abs()
+                  : (left > 0 ? left : 0),
+              color: safe.isShortfall || left <= 0 ? _badColor : _goodColor,
+              bold: true),
         ],
       ),
     );
+  }
+
+  /// None, half a month, one month, or an amount of your own.
+  Future<void> _changeBuffer() async {
+    final usual = _usualMonthly ?? 0;
+    final custom = TextEditingController(
+        text: _bufferCustom > 0
+            ? minorToInputText(_bufferCustom)
+            : '');
+    final picked = await showModalBottomSheet<(String, int)>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(26))),
+      builder: (sheetContext) {
+        var mode = _bufferMode;
+        return StatefulBuilder(builder: (context, setSheet) {
+          Widget option(String key, String title, String note) => ListTile(
+                onTap: () => setSheet(() => mode = key),
+                leading: Icon(
+                  mode == key
+                      ? Icons.radio_button_checked_rounded
+                      : Icons.radio_button_off_rounded,
+                  color: mode == key ? AppColors.violet : AppColors.inkSoft,
+                ),
+                title: Text(title,
+                    style: const TextStyle(fontWeight: FontWeight.w600)),
+                subtitle: Text(note),
+              );
+          return Padding(
+            padding: EdgeInsets.only(
+                bottom: MediaQuery.viewInsetsOf(context).bottom + 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(20, 0, 20, 4),
+                  child: Text('Keep aside',
+                      style: TextStyle(
+                          fontWeight: FontWeight.w700, fontSize: 18)),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+                  child: Text(
+                    'Money held back for spending that is not scheduled: '
+                    'food, fuel, shopping. Your usual spending is about '
+                    '${_money(usual)} a month (last three months).',
+                    style: TextStyle(color: AppColors.inkSoft, fontSize: 13),
+                  ),
+                ),
+                option('none', 'None', 'Show everything as safe to spend'),
+                option('half', 'Half a month', _money(usual ~/ 2)),
+                option('month', 'One month', _money(usual)),
+                option('custom', 'Your own amount', 'Type it below'),
+                if (mode == 'custom')
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 4, 20, 0),
+                    child: TextField(
+                      controller: custom,
+                      autofocus: true,
+                      keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true),
+                      decoration: InputDecoration(
+                        labelText: 'Amount',
+                        prefixText: currencySymbol(_currency ?? 'INR'),
+                      ),
+                    ),
+                  ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
+                  child: SizedBox(
+                    width: double.infinity,
+                    height: 50,
+                    child: FilledButton(
+                      style: FilledButton.styleFrom(
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(16))),
+                      onPressed: () {
+                        final amount = mode == 'custom'
+                            ? parseMinorUnits(custom.text) ?? 0
+                            : _bufferCustom;
+                        Navigator.of(sheetContext).pop((mode, amount));
+                      },
+                      child: const Text('Save'),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          );
+        });
+      },
+    );
+    custom.dispose();
+    if (picked != null) await _saveBuffer(picked.$1, picked.$2);
   }
 
   Widget _chartCard(CashForecast forecast, SafeToSpend safe) {
@@ -672,56 +1004,73 @@ class _ForecastScreenState extends State<ForecastScreen> {
     );
   }
 
-  Widget _upcomingCard(CashForecast forecast) {
-    final lastDay = forecast.days.length > _horizon + 1
-        ? forecast.days[_horizon].date
-        : forecast.days.last.date;
-    final start = forecast.days.first.date;
-    final shown = [
+  /// Payments and income in the chosen period, soonest first.
+  Widget _upcomingCard(CashForecast forecast, DateTime untilDate) {
+    final today = forecast.days.first.date;
+    final inPeriod = [
       for (final e in forecast.events)
-        if (!e.date.isAfter(lastDay)) e,
+        if (!e.date.isAfter(untilDate)) e,
     ];
-    // Balance after each event, using the day's end-of-day balances only as a
-    // guide: show the running figure through the list itself.
-    var running = forecast.openingMinor;
-    final rows = <Widget>[];
-    for (final event in shown) {
-      running += event.amountMinor;
-      rows.add(_eventRow(event, running, start));
-    }
-
+    final shown = _showAllComing ? inPeriod : inPeriod.take(5).toList();
     return SoftCard(
-      child: Padding(
-        padding: EdgeInsets.zero,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Coming up',
-              style: TextStyle(fontWeight: FontWeight.w700, fontSize: 18),
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 6),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(top: 6, bottom: 2),
+            child: Row(
+              children: [
+                const Expanded(
+                  child: Text('What is coming',
+                      style: TextStyle(
+                          fontWeight: FontWeight.w700, fontSize: 15)),
+                ),
+                if (inPeriod.length > 5)
+                  TextButton(
+                    onPressed: () =>
+                        setState(() => _showAllComing = !_showAllComing),
+                    child: Text(_showAllComing
+                        ? 'Less'
+                        : 'All ${inPeriod.length}'),
+                  )
+                else
+                  const SizedBox(height: 40),
+              ],
             ),
-            const SizedBox(height: 10),
-            if (rows.isEmpty)
-              Text(
-                'Nothing scheduled in this period. Add rent, EMIs, salary and '
-                'subscriptions under Recurring to see them here.',
+          ),
+          if (inPeriod.isEmpty)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Text(
+                'Nothing scheduled in this period. Add rent, EMIs, salary '
+                'and subscriptions under Recurring to see them here.',
                 style: TextStyle(color: AppColors.inkSoft, fontSize: 13),
-              )
-            else
-              ...rows,
+              ),
+            ),
+          for (final (i, e) in shown.indexed) ...[
+            if (i > 0)
+              const Divider(
+                  height: 1, thickness: 1, color: Color(0xFFF0EFFA)),
+            _eventRow(e, today),
           ],
-        ),
+        ],
       ),
     );
   }
 
-  Widget _eventRow(ForecastEvent event, int balanceAfter, DateTime today) {
+  Widget _eventRow(ForecastEvent event, DateTime today) {
     final inflow = event.isInflow;
-    final icon = switch (event.kind) {
-      'income' => Icons.south_west_rounded,
-      'card' => Icons.credit_card_outlined,
-      'transfer' => Icons.swap_horiz_rounded,
-      _ => Icons.north_east_rounded,
+    final group = inflow ? 'income' : _groupOf(event);
+    final (icon, background, color) = switch (group) {
+      'income' => (Icons.south_west_rounded, const Color(0xFFDCFCE7),
+          const Color(0xFF15803D)),
+      'card' => (Icons.credit_card_rounded, const Color(0xFFFEF3C7),
+          const Color(0xFFB45309)),
+      'emi' => (Icons.request_quote_outlined, const Color(0xFFFCE7F3),
+          const Color(0xFFBE185D)),
+      _ => (Icons.receipt_long_outlined, const Color(0xFFF3EEFF),
+          AppColors.violet),
     };
     final days = daysBetween(today, event.date);
     final when = days == 0
@@ -729,54 +1078,65 @@ class _ForecastScreenState extends State<ForecastScreen> {
         : days == 1
             ? 'Tomorrow'
             : _date(event.date);
-    return Container(
+    String? name(String? id) {
+      if (id == null) return null;
+      for (final a in widget.accounts) {
+        if (a['id']?.toString() == id) return a['name']?.toString();
+      }
+      return null;
+    }
+
+    final where = inflow
+        ? name(event.fromAccountId)
+        : event.kind == 'card'
+            ? 'pay by'
+            : name(event.fromAccountId);
+    final detail = where == null
+        ? when
+        : where == 'pay by'
+            ? 'Pay by $when'
+            : '$when · $where';
+    return Padding(
       padding: const EdgeInsets.symmetric(vertical: 10),
-      decoration: const BoxDecoration(
-        border: Border(bottom: BorderSide(color: AppColors.outline)),
-      ),
       child: Row(
         children: [
           Container(
-            width: 36,
-            height: 36,
+            width: 38,
+            height: 38,
             decoration: BoxDecoration(
-              color: (inflow ? _goodColor : AppColors.inkSoft)
-                  .withValues(alpha: 0.10),
-              borderRadius: BorderRadius.circular(12),
+              color: background,
+              borderRadius: BorderRadius.circular(13),
             ),
-            child: Icon(icon,
-                size: 18, color: inflow ? _goodColor : AppColors.inkSoft),
+            child: Icon(icon, size: 19, color: color),
           ),
           const SizedBox(width: 12),
-          SizedBox(
-            width: 74,
-            child: Text(when, style: const TextStyle(fontSize: 13)),
-          ),
           Expanded(
-            child: Text(
-              event.label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(event.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                        fontWeight: FontWeight.w600, fontSize: 14.5)),
+                Text(detail,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style:
+                        TextStyle(color: AppColors.inkSoft, fontSize: 12.5)),
+              ],
             ),
           ),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Text(
-                _money(event.amountMinor, sign: true),
-                style: TextStyle(
-                  fontWeight: FontWeight.w700,
-                  color: inflow ? _goodColor : null,
-                ),
-              ),
-              Text(
-                'left ${_money(balanceAfter)}',
-                style: TextStyle(
-                  fontSize: 11,
-                  color: balanceAfter < 0 ? _badColor : AppColors.inkSoft,
-                ),
-              ),
-            ],
+          const SizedBox(width: 8),
+          Text(
+            inflow
+                ? '+${_money(event.amountMinor)}'
+                : _money(-event.amountMinor),
+            style: TextStyle(
+              fontWeight: FontWeight.w700,
+              fontSize: 14.5,
+              color: inflow ? _goodColor : AppColors.ink,
+            ),
           ),
         ],
       ),
@@ -786,24 +1146,55 @@ class _ForecastScreenState extends State<ForecastScreen> {
   Widget _notes() {
     final lines = <String>[
       'Counted: recurring income, expenses and transfers, loan EMIs paid from a bank, cash or wallet account, and unpaid credit-card statements on their due dates.',
-      'Not counted: everyday spending that is not scheduled, and card spending until it is on a statement. Keep some room for those.',
+      'Not counted: everyday spending that is not scheduled, and card spending until it is on a statement. The buffer is kept aside for those.',
       'A transfer between your own bank, cash and wallet accounts does not change the total. Transfers to a card, loan or investment count as money out.',
-      if (_statementsMissing)
-        'Card statements could not be loaded, so card bills are missing from this forecast.',
     ];
+    final usual = _usualMonthly;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 4),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          for (final line in lines)
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  _bufferMode == 'month' && usual != null
+                      ? '$_bufferWords (${_money(usual)}).'
+                      : '$_bufferWords.',
+                  style: TextStyle(color: AppColors.inkSoft, fontSize: 12.5),
+                ),
+              ),
+              TextButton(
+                onPressed: _changeBuffer,
+                child: const Text('Change'),
+              ),
+            ],
+          ),
+          if (_statementsMissing)
             Padding(
               padding: const EdgeInsets.only(bottom: 4),
               child: Text(
-                line,
-                style: TextStyle(color: AppColors.inkSoft, fontSize: 12),
+                'Card statements could not be loaded, so card bills are '
+                'missing from this.',
+                style: TextStyle(color: _badColor, fontSize: 12),
               ),
             ),
+          TextButton(
+            style: TextButton.styleFrom(padding: EdgeInsets.zero),
+            onPressed: () => setState(() => _showHow = !_showHow),
+            child: Text(_showHow ? 'Hide how this is worked out'
+                : 'How this is worked out'),
+          ),
+          if (_showHow)
+            for (final line in lines)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 4),
+                child: Text(
+                  line,
+                  style: TextStyle(color: AppColors.inkSoft, fontSize: 12),
+                ),
+              ),
         ],
       ),
     );

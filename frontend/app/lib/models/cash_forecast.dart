@@ -51,9 +51,15 @@ class ForecastEvent {
     required this.amountMinor,
     required this.label,
     required this.kind,
+    this.fromAccountId,
+    this.toAccountId,
   });
 
   final DateTime date;
+
+  /// The account the money leaves, and where it goes, when known.
+  final String? fromAccountId;
+  final String? toAccountId;
 
   /// Positive = money in, negative = money out.
   final int amountMinor;
@@ -132,6 +138,8 @@ List<ForecastEvent> recurringForecastEvents(
             amountMinor: delta,
             label: label,
             kind: item.type,
+            fromAccountId: item.accountId,
+            toAccountId: item.transferAccountId,
           ));
         }
       } else {
@@ -140,6 +148,8 @@ List<ForecastEvent> recurringForecastEvents(
           amountMinor: delta,
           label: label,
           kind: item.type,
+          fromAccountId: item.accountId,
+          toAccountId: item.transferAccountId,
         ));
       }
       first = false;
@@ -180,6 +190,7 @@ List<ForecastEvent> cardBillEvents(
       amountMinor: -statement.remainingMinor,
       label: name == null || name.isEmpty ? 'Card bill' : '$name bill',
       kind: 'card',
+      toAccountId: statement.accountId,
     ));
   }
   return events;

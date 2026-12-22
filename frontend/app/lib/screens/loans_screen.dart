@@ -4,7 +4,8 @@ import 'package:intl/intl.dart';
 import '../theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../models/cash_forecast.dart' show forecastDate, nextOccurrence;
+import '../models/cash_forecast.dart'
+    show daysBetween, forecastDate, nextOccurrence;
 import '../models/credit_card_statement.dart'
     show minorToInputText, parseMinorUnits;
 import '../models/loan.dart';
@@ -31,19 +32,6 @@ String _date(DateTime value) => DateFormat('d MMM yyyy').format(value);
 
 const _goodColor = AppColors.positive;
 const _badColor = AppColors.negative;
-
-IconData _kindIcon(LoanKind kind) {
-  switch (kind) {
-    case LoanKind.cardEmi:
-      return Icons.credit_card_outlined;
-    case LoanKind.borrowed:
-      return Icons.south_west_rounded;
-    case LoanKind.lent:
-      return Icons.north_east_rounded;
-    case LoanKind.bankLoan:
-      return Icons.account_balance_outlined;
-  }
-}
 
 Widget _dropdown<T>({
   required String label,
@@ -457,10 +445,11 @@ class _LoansScreenState extends State<LoansScreen> {
     return Scaffold(
       backgroundColor: Colors.transparent,
       floatingActionButton: _canEdit && !_loading && _error == null
-          ? FloatingActionButton.extended(
+          ? FloatingActionButton(
               onPressed: _busy ? null : _add,
-              icon: const Icon(Icons.add),
-              label: const Text('Add loan or EMI'),
+              tooltip: 'Add loan or EMI',
+              shape: const CircleBorder(),
+              child: const Icon(Icons.add, size: 28),
             )
           : null,
       body: _buildBody(),
@@ -590,18 +579,24 @@ class _LoansScreenState extends State<LoansScreen> {
                     ),
                   for (final l in finished) _loanCard(l, today),
                 ] else ...[
-                if (owing.isNotEmpty) ...[
-                  _sectionTitle('Loans and EMIs'),
-                  for (final l in owing) _loanCard(l, today),
-                ],
-                if (borrowed.isNotEmpty) ...[
-                  _sectionTitle('Borrowed from people'),
-                  for (final l in borrowed) _loanCard(l, today),
+                if (owing.isNotEmpty || borrowed.isNotEmpty) ...[
+                  _sectionTitle('You owe'),
+                  for (final l in [...owing, ...borrowed]) _loanCard(l, today),
                 ],
                 if (lent.isNotEmpty) ...[
-                  _sectionTitle('Lent to people'),
+                  _sectionTitle('Owed to you'),
                   for (final l in lent) _loanCard(l, today),
                 ],
+                if (active.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(
+                      'Tap a loan for EMIs, history, pay extra or pay off.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                          color: AppColors.inkSoft, fontSize: 12.5),
+                    ),
+                  ),
                 if (active.isEmpty)
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 16),
@@ -684,55 +679,106 @@ class _LoansScreenState extends State<LoansScreen> {
 
   Widget _sectionTitle(String text) {
     return Padding(
-      padding: const EdgeInsets.only(top: 26, bottom: 12, left: 4),
-      child: CardTitle(text),
+      padding: const EdgeInsets.only(top: 18, bottom: 10, left: 4),
+      child: Text(text,
+          style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
+    );
+  }
+
+  /// "14% reducing", "10.5%", "no interest".
+  String _rateWords(Loan loan) {
+    if (loan.annualRateBps <= 0) return 'no interest';
+    final rate = (loan.annualRateBps / 100)
+        .toStringAsFixed(2)
+        .replaceAll(RegExp(r'0+$'), '')
+        .replaceAll(RegExp(r'\.$'), '');
+    return loan.hasInstalments ? '$rate% reducing' : '$rate%';
+  }
+
+  /// The line under the name: what kind, and the rate or when it began.
+  String _loanSubtitle(Loan loan) {
+    if (loan.isLiability) {
+      final kind = loanKindLabel(loan.kind);
+      final who = loan.counterparty?.trim() ?? '';
+      return [
+        who.isEmpty ? kind : who,
+        _rateWords(loan),
+      ].join(' · ');
+    }
+    return 'Lent on ${DateFormat('d MMM').format(loan.startDate)} · '
+        '${_rateWords(loan)}';
+  }
+
+  /// The line under the bar: the next EMI, or what came back so far.
+  (String, bool) _loanLine(Loan loan, DateTime today) {
+    final currency = loan.currencyCode;
+    if (loan.isClosed || loan.isRepaid) {
+      return (
+        loan.isRepaid
+            ? '${loan.isLiability ? 'Paid off' : 'Paid back in full'} · '
+                '${_money(loan.principalMinor, currency)}'
+            : 'Closed',
+        false
+      );
+    }
+    if (!loan.isLiability) {
+      final back = loan.principalMinor - loan.outstandingMinor;
+      final due = loan.dueLabel(today);
+      return (
+        [
+          back > 0
+              ? 'Paid back ${_money(back, currency)} so far'
+              : 'Nothing paid back yet',
+          if (due != null) due.toLowerCase(),
+        ].join(' · '),
+        due != null && due.startsWith('Overdue')
+      );
+    }
+    final next = loan.nextDueDate;
+    if (!loan.hasInstalments || next == null) {
+      final due = loan.dueLabel(today);
+      return (due ?? 'No EMI set', due != null && due.startsWith('Overdue'));
+    }
+    final overdue = daysBetween(forecastDate(today), next) < 0;
+    final schedule = loan.remainingSchedule(today);
+    final end = schedule.payoffDate;
+    return (
+      [
+        '${overdue ? 'EMI overdue' : 'Next EMI'} '
+            '${_money(loan.emiMinor!, currency)} on '
+            '${DateFormat('d MMM').format(next)}',
+        if (schedule.paysOff) '${schedule.months} left',
+        if (end != null) 'ends ${DateFormat('MMM yyyy').format(end)}',
+      ].join(' · '),
+      overdue
     );
   }
 
   Widget _loanCard(Loan loan, DateTime today) {
-    final due = loan.dueLabel(today);
-    final overdue = due != null && due.startsWith('Overdue');
-    final facts = <String>[
-      if (loan.annualRateBps > 0) loan.rateLabel,
-      if (loan.hasInstalments) 'EMI ${_money(loan.emiMinor!, loan.currencyCode)}',
-    ];
-    final amountColor = loan.isLiability ? null : _goodColor;
     final done = loan.isClosed || loan.isRepaid;
-
-    final accent = loan.isLiability ? _badColor : _goodColor;
-
+    final (line, warn) = _loanLine(loan, today);
     return Padding(
-      padding: const EdgeInsets.only(bottom: 14),
+      padding: const EdgeInsets.only(bottom: 12),
       child: Container(
         decoration: BoxDecoration(
           color: Colors.white,
-          borderRadius: BorderRadius.circular(24),
+          borderRadius: BorderRadius.circular(20),
           boxShadow: appCardShadow,
         ),
         child: Material(
           color: Colors.transparent,
-          borderRadius: BorderRadius.circular(24),
+          borderRadius: BorderRadius.circular(20),
           clipBehavior: Clip.antiAlias,
           child: InkWell(
             onTap: () => _openDetails(loan),
             child: Padding(
-              padding: const EdgeInsets.all(18),
+              padding: const EdgeInsets.all(16),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Container(
-                        width: 44,
-                        height: 44,
-                        decoration: BoxDecoration(
-                          color: accent.withValues(alpha: 0.10),
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                        child: Icon(_kindIcon(loan.kind),
-                            size: 22, color: accent),
-                      ),
-                      const SizedBox(width: 14),
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
@@ -741,16 +787,14 @@ class _LoansScreenState extends State<LoansScreen> {
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(
-                                    fontWeight: FontWeight.w600,
-                                    fontSize: 16)),
-                            const SizedBox(height: 2),
-                            Text(
-                              loan.subtitle,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                  color: AppColors.inkSoft, fontSize: 13),
-                            ),
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 15)),
+                            Text(_loanSubtitle(loan),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                    color: AppColors.inkSoft,
+                                    fontSize: 12.5)),
                           ],
                         ),
                       ),
@@ -765,25 +809,20 @@ class _LoansScreenState extends State<LoansScreen> {
                                     : 'Repaid')
                                 : _money(
                                     loan.outstandingMinor, loan.currencyCode),
-                            style: TextStyle(
-                              fontWeight: FontWeight.w700,
-                              fontSize: 18,
-                              color: amountColor,
-                            ),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            loan.isLiability
-                                ? 'left to pay'
-                                : 'left to receive',
                             style: const TextStyle(
-                                color: AppColors.inkSoft, fontSize: 12),
+                                fontWeight: FontWeight.w700, fontSize: 15),
                           ),
+                          if (loan.principalMinor > 0)
+                            Text(
+                              'of ${_money(loan.principalMinor, loan.currencyCode)}',
+                              style: const TextStyle(
+                                  color: AppColors.inkSoft, fontSize: 12),
+                            ),
                         ],
                       ),
                     ],
                   ),
-                  const SizedBox(height: 14),
+                  const SizedBox(height: 10),
                   ClipRRect(
                     borderRadius: BorderRadius.circular(4),
                     child: LinearProgressIndicator(
@@ -792,57 +831,17 @@ class _LoansScreenState extends State<LoansScreen> {
                       color: loan.isLiability
                           ? AppColors.positive
                           : const Color(0xFF0369A1),
-                      backgroundColor: AppColors.outline,
+                      backgroundColor: const Color(0xFFF0EFFA),
                     ),
                   ),
-                  if (facts.isNotEmpty || due != null) ...[
-                    const SizedBox(height: 12),
-                    Text.rich(
-                      TextSpan(
-                        style: const TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
-                            color: AppColors.inkSoft),
-                        children: [
-                          TextSpan(text: facts.join(' · ')),
-                          if (due != null) ...[
-                            if (facts.isNotEmpty) const TextSpan(text: ' · '),
-                            TextSpan(
-                              text: overdue ? due : due.toLowerCase(),
-                              style: TextStyle(
-                                  color: overdue ? _badColor : AppColors.ink),
-                            ),
-                          ],
-                        ],
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ],
                   const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          '${(loan.repaidFraction * 100).floor()}% repaid',
-                          style: const TextStyle(
-                              fontSize: 12.5, color: AppColors.inkSoft),
-                        ),
-                      ),
-                      if (_canEdit && !done)
-                        OutlinedButton.icon(
-                          style: OutlinedButton.styleFrom(
-                            minimumSize: const Size(0, 36),
-                            padding: const EdgeInsets.symmetric(horizontal: 14),
-                            visualDensity: VisualDensity.compact,
-                          ),
-                          onPressed: _busy ? null : () => _pay(loan),
-                          icon: const Icon(Icons.add_card_outlined, size: 18),
-                          label: Text(loan.isLiability
-                              ? 'Record payment'
-                              : 'Record repayment'),
-                        ),
-                    ],
+                  Text(
+                    line,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: warn ? FontWeight.w700 : FontWeight.w400,
+                      color: warn ? _badColor : AppColors.inkSoft,
+                    ),
                   ),
                 ],
               ),
