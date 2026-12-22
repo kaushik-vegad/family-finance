@@ -1535,7 +1535,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
       for (final title in titles)
         _PickGroup(
           title,
-          Icons.label_outline_rounded,
+          categoryIconForName(title),
           byGroup[title]!
             ..sort((x, y) => x.$2.toLowerCase().compareTo(y.$2.toLowerCase())),
           allValue: byGroup[title]!.length > 1 ? 'group:$title' : null,
@@ -1554,8 +1554,13 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
       backgroundColor: Colors.white,
       shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(26))),
-      builder: (_) =>
-          _GroupedPicker(title: title, groups: groups, selected: selected),
+      barrierColor: Colors.black38,
+      builder: (_) => _GroupedPicker(
+        title: title,
+        groups: groups,
+        selected: selected,
+        itemIcon: title == 'Account' ? null : categoryIconForName,
+      ),
     );
   }
 
@@ -2121,11 +2126,15 @@ class _GroupedPicker extends StatefulWidget {
     required this.title,
     required this.groups,
     required this.selected,
+    this.itemIcon,
   });
 
   final String title;
   final List<_PickGroup> groups;
   final String selected;
+
+  /// Each item's own icon (a category's); without it, its group's icon.
+  final IconData Function(String label)? itemIcon;
 
   @override
   State<_GroupedPicker> createState() => _GroupedPickerState();
@@ -2138,6 +2147,9 @@ class _GroupedPickerState extends State<_GroupedPicker> {
   bool _groupHasSelected(_PickGroup g) =>
       g.allValue == widget.selected ||
       g.items.any((i) => i.$1 == widget.selected);
+
+  IconData _iconOf(_PickGroup g, String label) =>
+      widget.itemIcon?.call(label) ?? g.icon;
 
   Widget _iconBox(IconData icon, {bool on = false}) => Container(
         width: 38,
@@ -2218,7 +2230,7 @@ class _GroupedPickerState extends State<_GroupedPicker> {
         for (final (value, label) in g.items) {
           if (!label.toLowerCase().contains(query)) continue;
           rows.add(_row(
-            leading: _iconBox(g.icon),
+            leading: _iconBox(_iconOf(g, label)),
             title: label,
             subtitle: g.title == label ? null : g.title,
             selected: widget.selected == value,
@@ -2237,7 +2249,9 @@ class _GroupedPickerState extends State<_GroupedPicker> {
       for (final g in widget.groups) {
         final single = g.items.length == 1;
         rows.add(_row(
-          leading: _iconBox(g.icon, on: _groupHasSelected(g)),
+          leading: _iconBox(
+              single ? _iconOf(g, g.items.single.$2) : g.icon,
+              on: _groupHasSelected(g)),
           title: single ? g.items.single.$2 : g.title,
           subtitle: single
               ? (g.items.single.$2 == g.title ? null : g.title)
@@ -2261,7 +2275,8 @@ class _GroupedPickerState extends State<_GroupedPicker> {
       }
       for (final (value, label) in open.items) {
         rows.add(_row(
-          leading: const SizedBox(width: 38),
+          leading: _iconBox(_iconOf(open, label),
+              on: widget.selected == value),
           title: label,
           selected: widget.selected == value,
           onTap: () => Navigator.pop(context, value),
@@ -2273,7 +2288,7 @@ class _GroupedPickerState extends State<_GroupedPicker> {
       padding:
           EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
       child: SizedBox(
-        height: MediaQuery.sizeOf(context).height * 0.75,
+        height: MediaQuery.sizeOf(context).height * 0.88,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -2326,8 +2341,18 @@ class _GroupedPickerState extends State<_GroupedPicker> {
             const SizedBox(height: 8),
             Expanded(
               child: ListView(
-                padding: const EdgeInsets.fromLTRB(12, 0, 12, 16),
-                children: rows,
+                padding: const EdgeInsets.fromLTRB(12, 4, 12, 16),
+                children: [
+                  for (final (i, row) in rows.indexed) ...[
+                    if (i > 0)
+                      const Divider(
+                          height: 1,
+                          thickness: 1,
+                          indent: 58,
+                          color: Color(0xFFF0EFFA)),
+                    row,
+                  ],
+                ],
               ),
             ),
           ],
