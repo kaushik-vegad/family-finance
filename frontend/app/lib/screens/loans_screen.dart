@@ -1586,7 +1586,7 @@ class _PaymentDialogState extends State<_PaymentDialog> {
       final from = widget.accounts
           .where((a) => a['id'].toString() == _accountId)
           .firstOrNull;
-      if (from != null) fail = overspendProblem(from, total + (fee ?? 0));
+      if (from != null) fail = overspendProblem(from, total + fee);
     }
     if (fail != null) {
       setState(() => _error = fail);
