@@ -380,7 +380,7 @@ Date,Narration,Withdrawal Amt.,Deposit Amt.
     test('sweeps to and from a linked deposit are left out', () {
       final drafts = buildDrafts(
         rows: [
-          r('UPI/SAMPLE STORE/store@upi/Manchurian', amount: 11000),
+          r('UPI/SAMPLE STORE/store@upi/Snacks', amount: 11000),
           r('000000000123: Rev Sweep From', out: false, amount: 11000),
           r('SWEEP TO FD 0000123', amount: 500000),
         ],
