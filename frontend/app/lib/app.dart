@@ -22,6 +22,12 @@ class FamilyFinanceApp extends StatelessWidget {
       title: 'Family Finance',
       debugShowCheckedModeBanner: false,
       theme: buildAppTheme(),
+      // The lock sits above every page, not only the first one: pages
+      // opened on top (Spend, an account, a form) were drawn over it, so
+      // the PIN did not show on them.
+      builder: supabaseConfigured
+          ? (context, child) => AppLockGate(child: child ?? const SizedBox())
+          : null,
       home: !supabaseConfigured
           ? const SetupScreen()
           : const _AuthenticationGate(),
@@ -40,7 +46,7 @@ class _AuthenticationGate extends StatelessWidget {
       builder: (context, snapshot) {
         final session = client.auth.currentSession;
         if (session == null) return const LoginScreen();
-        return const AppLockGate(child: _WorkspaceGate());
+        return const _WorkspaceGate();
       },
     );
   }

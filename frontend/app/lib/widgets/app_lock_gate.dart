@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import '../theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
@@ -30,9 +32,41 @@ class _AppLockGateState extends State<AppLockGate>
   /// otherwise slip through without asking.
   bool _unlockedOnce = false;
 
+  StreamSubscription<AuthState>? _auth;
+
+  /// Whether someone was signed in already (so a "signed in" event is not
+  /// a fresh sign-in with the password).
+  bool _hadSession = Supabase.instance.client.auth.currentSession != null;
+
+  /// Signing in, out, or the account changing: read the PIN settings again.
+  /// A sign-in with the password just now needs no PIN on top.
+  void _onAuth(AuthState state) {
+    if (!mounted) return;
+    switch (state.event) {
+      case AuthChangeEvent.signedIn:
+        // Only a real sign-in from the sign-in page, not a session that was
+        // already there being reported again.
+        if (!_hadSession) {
+          _unlockedOnce = true;
+          _leftAt = null;
+          if (_locked) setState(() => _locked = false);
+        }
+        _hadSession = true;
+        _service.reload();
+      case AuthChangeEvent.signedOut:
+        _hadSession = false;
+        _unlockedOnce = false;
+        _service.reload();
+        if (_locked) setState(() => _locked = false);
+      default:
+        _service.reload();
+    }
+  }
+
   @override
   void initState() {
     super.initState();
+    _auth = Supabase.instance.client.auth.onAuthStateChange.listen(_onAuth);
     WidgetsBinding.instance.addObserver(this);
     mark('lock: reading the PIN setting');
     _service.reload();
@@ -65,6 +99,7 @@ class _AppLockGateState extends State<AppLockGate>
 
   @override
   void dispose() {
+    _auth?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     _service.settings.removeListener(_onSettings);
     super.dispose();
