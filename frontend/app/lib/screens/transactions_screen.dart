@@ -1046,7 +1046,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                 shape: BoxShape.circle,
               ),
               child: Icon(
-                  isTransfer ? Icons.swap_horiz_rounded : categoryIcon(category),
+                  isTransfer ? Icons.swap_horiz_rounded : categoryIconForName(category),
                   size: 21,
                   color: colour),
             ),

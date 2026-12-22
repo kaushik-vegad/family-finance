@@ -428,7 +428,7 @@ class _TransactionDetailsScreenState extends State<TransactionDetailsScreen> {
                       _row_(
                         'Category',
                         _category,
-                        categoryIcon(_category),
+                        categoryIconForName(_category),
                         detail: lastChange == null
                             ? null
                             : 'Was ${lastChange['from_category'] ?? 'empty'}',
@@ -1042,7 +1042,7 @@ class _TransactionDetailsScreenState extends State<TransactionDetailsScreen> {
               shape: BoxShape.circle,
             ),
             child: Icon(
-                _isTransfer ? Icons.swap_horiz_rounded : categoryIcon(_category),
+                _isTransfer ? Icons.swap_horiz_rounded : categoryIconForName(_category),
                 size: 30,
                 color: _accent),
           ),

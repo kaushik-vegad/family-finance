@@ -7,6 +7,64 @@ import '../services/category_service.dart';
 /// Icon for a category's icon key. Unknown keys get a neutral label icon.
 IconData categoryIcon(String? key) => _icons[key] ?? Icons.label_outline;
 
+/// Icon for a category *name*, as entries store it: the category's own icon
+/// when the categories have been loaded, else a guess from the words in the
+/// name, else a neutral label.
+IconData categoryIconForName(String? name) {
+  final key = (name ?? '').trim().toLowerCase();
+  if (key.isEmpty) return Icons.label_outline;
+  final known = CategoryService.iconKeyByName[key];
+  if (known != null && _icons.containsKey(known)) return _icons[known]!;
+  for (final (words, icon) in _guesses) {
+    for (final w in words) {
+      if (key.contains(w)) return _icons[icon] ?? Icons.label_outline;
+    }
+  }
+  return Icons.label_outline;
+}
+
+/// Words in a category name and the icon they suggest, first match wins.
+const _guesses = <(List<String>, String)>[
+  (['grocer', 'kirana', 'supermarket'], 'shopping_basket'),
+  (['milk', 'vegetable', 'fruit', 'dairy'], 'eco'),
+  (['delivery', 'swiggy', 'zomato'], 'delivery_dining'),
+  (['food', 'dining', 'restaurant'], 'restaurant'),
+  (['coffee', 'cafe'], 'local_cafe'),
+  (['salary', 'wage', 'bonus', 'freelance'], 'work'),
+  (['rent'], 'home'),
+  (['emi', 'loan'], 'request_quote'),
+  (['fuel', 'petrol', 'diesel'], 'local_gas_station'),
+  (['cab', 'taxi', 'uber'], 'local_taxi'),
+  (['transport', 'bus', 'metro', 'train'], 'directions_bus'),
+  (['travel', 'flight', 'holiday', 'trip'], 'flight'),
+  (['medical', 'doctor', 'hospital', 'health'], 'medical_services'),
+  (['medicine', 'pharma'], 'medication'),
+  (['insurance'], 'shield'),
+  (['electric', 'power'], 'bolt'),
+  (['water'], 'water_drop'),
+  (['gas', 'lpg', 'cylinder'], 'local_fire_department'),
+  (['mobile', 'recharge', 'phone'], 'smartphone'),
+  (['internet', 'broadband', 'wifi'], 'wifi'),
+  (['subscription', 'netflix', 'ott'], 'subscriptions'),
+  (['movie', 'entertainment'], 'movie'),
+  (['school', 'education', 'tuition', 'fees'], 'school'),
+  (['book'], 'menu_book'),
+  (['cloth', 'apparel'], 'checkroom'),
+  (['shopping'], 'shopping_bag'),
+  (['gift'], 'card_giftcard'),
+  (['donation', 'charity'], 'volunteer_activism'),
+  (['temple', 'puja', 'pooja', 'religious'], 'temple_hindu'),
+  (['cash withdrawal', 'atm'], 'atm'),
+  (['interest', 'dividend'], 'savings'),
+  (['refund', 'cashback'], 'undo'),
+  (['tax'], 'gavel'),
+  (['pet'], 'pets'),
+  (['child', 'kid', 'baby'], 'child_care'),
+  (['fitness', 'gym'], 'fitness_center'),
+  (['repair', 'maintenance'], 'build'),
+  (['miscellaneous', 'other'], 'more_horiz'),
+];
+
 const _icons = <String, IconData>{
   'shopping_basket': Icons.shopping_basket_outlined,
   'restaurant': Icons.restaurant_outlined,

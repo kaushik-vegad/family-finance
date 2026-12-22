@@ -17,6 +17,7 @@ import '../models/money_format.dart';
 import '../models/reminders.dart';
 import '../services/report_export.dart';
 import '../theme/app_theme.dart';
+import '../widgets/category_field.dart' show categoryIconForName;
 import '../widgets/load_on_scroll.dart';
 import 'transaction_details_screen.dart';
 
@@ -1221,9 +1222,11 @@ class _AccountScreenState extends State<AccountScreen> {
               child: Icon(
                 type == 'transfer'
                     ? Icons.swap_horiz_rounded
-                    : into
-                        ? Icons.south_west
-                        : Icons.north_east,
+                    : category.trim().isNotEmpty
+                        ? categoryIconForName(category)
+                        : into
+                            ? Icons.south_west
+                            : Icons.north_east,
                 size: 18,
                 color: into ? AppColors.positive : AppColors.violet,
               ),

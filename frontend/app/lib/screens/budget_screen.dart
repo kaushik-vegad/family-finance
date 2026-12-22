@@ -2482,7 +2482,7 @@ class _BudgetDialogState extends State<_BudgetDialog> {
         ),
         child: Row(
           children: [
-            Icon(name.isEmpty ? Icons.sell_outlined : categoryIcon(name),
+            Icon(name.isEmpty ? Icons.sell_outlined : categoryIconForName(name),
                 size: 20, color: AppColors.violet),
             const SizedBox(width: 10),
             Expanded(

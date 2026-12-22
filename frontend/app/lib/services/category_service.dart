@@ -16,10 +16,25 @@ class CategoryService {
         .eq('household_id', householdId)
         .order('sort_order')
         .order('name');
-    return [
+    final list = [
       for (final row in rows)
         FinanceCategory.fromJson(Map<String, dynamic>.from(row)),
     ];
+    remember(list);
+    return list;
+  }
+
+  /// Each category's icon key by its name (lower case), from the last load,
+  /// so a list of entries can show the right icon for a category name.
+  static final Map<String, String> iconKeyByName = {};
+
+  static void remember(List<FinanceCategory> list) {
+    for (final c in list) {
+      final icon = c.icon;
+      if (icon != null && icon.isNotEmpty) {
+        iconKeyByName[c.name.trim().toLowerCase()] = icon;
+      }
+    }
   }
 
   /// Loads the workspace's categories. When there are none yet, people who can

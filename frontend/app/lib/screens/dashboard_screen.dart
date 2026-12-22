@@ -38,6 +38,7 @@ import '../models/credit_card_statement.dart' show minorToInputText;
 import '../models/finance_category.dart';
 import '../services/bill_picker.dart';
 import '../services/category_service.dart';
+import '../widgets/category_field.dart' show categoryIconForName;
 import '../services/statement_import_service.dart';
 import '../widgets/account_dialogs.dart';
 import '../widgets/add_transaction_chooser.dart';
@@ -3320,11 +3321,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 : '${category.isEmpty ? '' : '$category · '}'
                     '${accountName(row['account_id']?.toString())}';
             return _homeRow(
-              icon: type == 'income'
-                  ? Icons.south_west
-                  : type == 'transfer'
-                      ? Icons.swap_horiz_rounded
-                      : Icons.north_east,
+              icon: type == 'transfer'
+                  ? Icons.swap_horiz_rounded
+                  : category.isNotEmpty
+                      ? categoryIconForName(category)
+                      : type == 'income'
+                          ? Icons.south_west
+                          : Icons.north_east,
               color: type == 'income' ? AppColors.positive : AppColors.violet,
               title: description.isNotEmpty
                   ? description
