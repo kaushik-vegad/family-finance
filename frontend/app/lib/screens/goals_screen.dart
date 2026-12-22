@@ -958,17 +958,21 @@ class _GoalsScreenState extends State<GoalsScreen> {
     );
     if (picked == null || picked == (current ?? '')) return;
     try {
-      await _client
-          .from('savings_goals')
-          .update({'investment_account_id': picked.isEmpty ? null : picked})
-          .eq('id', goal['id'])
-          .eq('household_id', widget.householdId);
+      await _client.rpc('set_goal_investment', params: {
+        'p_goal_id': goal['id'],
+        'p_account_id': picked.isEmpty ? null : picked,
+      });
       _show(picked.isEmpty
           ? 'Unlinked.'
           : 'Linked. Its value now counts towards the goal.');
       await _loadData();
     } on PostgrestException catch (error) {
-      _show(error.message);
+      final missing = error.code == 'PGRST202' ||
+          error.message.contains('set_goal_investment');
+      _show(missing
+          ? 'Linking an investment needs the latest database update '
+              '(link goal investment).'
+          : error.message);
     } catch (error) {
       _show('Could not link: $error');
     }
