@@ -2384,6 +2384,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
           ? PhoneNavBar(
               selectedSection: _activeSection,
               onSelected: _selectSection,
+              householdId: household?['id']?.toString(),
+              accounts: _accounts,
+              currency: currency,
+              isFamily: isFamilyWorkspace,
+              onOpenMembers: canManageFamily ? _manageMembers : null,
             )
           : null,
       appBar: AppBar(

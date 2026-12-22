@@ -28,6 +28,9 @@ class Reminder {
     required this.currencyCode,
     this.detail,
     this.accountIds = const [],
+    this.recurringId,
+    this.autoPost = false,
+    this.fromAccountId,
   });
 
   final ReminderKind kind;
@@ -43,6 +46,18 @@ class Reminder {
   /// The accounts it touches: the card, the loan, or a recurring payment's
   /// from and to accounts.
   final List<String> accountIds;
+
+  /// For a recurring payment: its schedule, and whether it posts by itself.
+  final String? recurringId;
+  final bool autoPost;
+
+  /// Where the money is paid from, when known.
+  final String? fromAccountId;
+
+  /// Stays the same for one occurrence, so "Later" can hide just that one.
+  String get key =>
+      '${kind.name}:${recurringId ?? accountIds.join(',')}:'
+      '${date.year}-${date.month}-${date.day}';
 
   bool get isOverdue => daysUntil < 0;
   bool get isUrgent => daysUntil <= 2;
@@ -110,6 +125,7 @@ List<Reminder> buildReminders({
       amountMinor: loan.emiMinor!,
       currencyCode: loan.currencyCode,
       accountIds: [loan.accountId],
+      fromAccountId: loan.payFromAccountId,
     ));
   }
 
@@ -126,6 +142,9 @@ List<Reminder> buildReminders({
       amountMinor: item.amountMinor,
       currencyCode: item.currencyCode,
       detail: item.autoPost ? 'Posts automatically' : 'You need to post this',
+      recurringId: item.id,
+      autoPost: item.autoPost,
+      fromAccountId: item.accountId,
       accountIds: [
         item.accountId,
         if (item.transferAccountId != null) item.transferAccountId!,

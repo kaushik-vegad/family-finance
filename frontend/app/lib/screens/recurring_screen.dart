@@ -24,6 +24,17 @@ String _money(int minor, String currency) {
 
 String _date(DateTime value) => DateFormat('d MMM yyyy').format(value);
 
+/// Whole rupees unless there are paise: ₹8,000, ₹649.50.
+String _moneyShort(int minor, String currency) {
+  final value = minor / 100;
+  try {
+    return moneyFormat(currency, decimalDigits: minor % 100 == 0 ? 0 : 2)
+        .format(value);
+  } catch (_) {
+    return _money(minor, currency);
+  }
+}
+
 /// Recurring transactions for one workspace: rent, EMIs, SIPs, subscriptions,
 /// salary and bills. Automatic items are posted when the app is opened; items
 /// set to "ask me" wait here for a tap.
@@ -344,10 +355,11 @@ class _RecurringScreenState extends State<RecurringScreen> {
     return Scaffold(
       backgroundColor: Colors.transparent,
       floatingActionButton: _canEdit && !_loading && _error == null
-          ? FloatingActionButton.extended(
+          ? FloatingActionButton(
               onPressed: _busy ? null : _add,
-              icon: const Icon(Icons.add),
-              label: const Text('Add recurring'),
+              tooltip: 'Add recurring',
+              shape: const CircleBorder(),
+              child: const Icon(Icons.add, size: 28),
             )
           : null,
       body: _buildBody(),
@@ -381,6 +393,11 @@ class _RecurringScreenState extends State<RecurringScreen> {
         .where((r) => r.isActive && !r.isDue(today))
         .toList()
       ..sort((a, b) => a.nextDueDate.compareTo(b.nextDueDate));
+    final fortnight = today.add(const Duration(days: 14));
+    final soon =
+        upcoming.where((r) => !r.nextDueDate.isAfter(fortnight)).toList();
+    final later =
+        upcoming.where((r) => r.nextDueDate.isAfter(fortnight)).toList();
     final stopped = shown.where((r) => !r.isActive).toList();
     final counts = <String, int>{};
     for (final r in _items) {
@@ -402,14 +419,7 @@ class _RecurringScreenState extends State<RecurringScreen> {
               const SizedBox(height: 14),
               if (_items.isNotEmpty) ...[
                 _summary(),
-                const SizedBox(height: 8),
-                Text(
-                  'Auto items post on the day. Ask me ones wait for you to '
-                  'check the amount. Either is skipped if the account is '
-                  'short, and you are told.',
-                  style: TextStyle(color: AppColors.inkSoft, fontSize: 12),
-                ),
-                const SizedBox(height: 8),
+                const SizedBox(height: 12),
                 SingleChildScrollView(
                   scrollDirection: Axis.horizontal,
                   child: Row(
@@ -422,12 +432,15 @@ class _RecurringScreenState extends State<RecurringScreen> {
                         ('subscriptions', 'Subscriptions'),
                         ('other', 'Other'),
                       ])
-                        if (key == 'all' || (counts[key] ?? 0) > 0)
+                        if (key != 'other' || (counts[key] ?? 0) > 0)
                           Padding(
                             padding: const EdgeInsets.only(right: 6),
                             child: ChoiceChip(
-                              label: Text(
-                                  '$label ${key == 'all' ? _items.length : counts[key]}'),
+                              label: Text(key == 'all'
+                                  ? '$label ${_items.length}'
+                                  : (counts[key] ?? 0) == 0
+                                      ? label
+                                      : '$label ${counts[key]}'),
                               selected: _filter == key,
                               showCheckmark: false,
                               selectedColor: AppColors.violet,
@@ -460,18 +473,36 @@ class _RecurringScreenState extends State<RecurringScreen> {
                     ),
                   ),
                 ),
-              if (due.isNotEmpty) ...[
-                _sectionTitle('Due now', due.length),
-                for (final item in due) _tile(item, due: true),
-              ],
-              if (upcoming.isNotEmpty) ...[
-                _sectionTitle('Upcoming', upcoming.length),
-                for (final item in upcoming) _tile(item),
-              ],
-              if (stopped.isNotEmpty) ...[
-                _sectionTitle('Stopped or finished', stopped.length),
-                for (final item in stopped) _tile(item),
-              ],
+              if (_items.isNotEmpty && shown.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.all(20),
+                  child: Text('Nothing under this one.',
+                      style: TextStyle(color: AppColors.inkSoft)),
+                ),
+              if (due.isNotEmpty || soon.isNotEmpty || later.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 10),
+                  child: _group([
+                    if (due.isNotEmpty) ('Due now', due, true),
+                    if (soon.isNotEmpty) ('This week and next', soon, false),
+                    if (later.isNotEmpty) ('Later', later, false),
+                  ]),
+                ),
+              if (stopped.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 14),
+                  child: _group([('Stopped or finished', stopped, false)]),
+                ),
+              if (_items.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(4, 14, 4, 0),
+                  child: Text(
+                    'Auto posts on the day. Ask me waits for you to check '
+                    'the amount first. Either is skipped if the account is '
+                    'short, and you are told.',
+                    style: TextStyle(color: AppColors.inkSoft, fontSize: 12),
+                  ),
+                ),
             ],
           ),
         ),
@@ -542,7 +573,7 @@ class _RecurringScreenState extends State<RecurringScreen> {
               FittedBox(
                 fit: BoxFit.scaleDown,
                 alignment: Alignment.centerLeft,
-                child: Text(_money(minor, currency),
+                child: Text(_moneyShort(minor, currency),
                     style: TextStyle(
                         fontWeight: FontWeight.w800,
                         fontSize: 17,
@@ -567,33 +598,160 @@ class _RecurringScreenState extends State<RecurringScreen> {
     );
   }
 
-  Widget _sectionTitle(String text, [int? count]) => Padding(
-        padding: const EdgeInsets.only(top: 14, bottom: 12, left: 4),
-        child: Row(
-          children: [
-            Text(text,
-                style: const TextStyle(
-                    fontWeight: FontWeight.w700, fontSize: 18)),
-            if (count != null) ...[
-              const SizedBox(width: 8),
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 9, vertical: 2),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(99),
-                  border: Border.all(color: AppColors.outline),
-                ),
-                child: Text('$count',
-                    style: const TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: AppColors.inkSoft)),
-              ),
+  /// One white card with titled parts, rows split by thin lines.
+  Widget _group(List<(String, List<RecurringTransaction>, bool)> parts) {
+    return SoftCard(
+      padding: const EdgeInsets.fromLTRB(16, 4, 8, 6),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (final (i, (title, items, due)) in parts.indexed) ...[
+            Padding(
+              padding: EdgeInsets.fromLTRB(0, i == 0 ? 10 : 14, 8, 2),
+              child: Text(title,
+                  style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 15,
+                      color: due ? Colors.orange.shade900 : AppColors.ink)),
+            ),
+            for (final (j, item) in items.indexed) ...[
+              if (j > 0)
+                const Divider(height: 1, thickness: 1, color: Color(0xFFF0EFFA)),
+              _tile(item, due: due),
             ],
           ],
+        ],
+      ),
+    );
+  }
+
+  /// "Today", "Tomorrow", "5 Jan", or "5 Jan 2028" when not this year.
+  String _when(DateTime date) {
+    final days = date.difference(_today).inDays;
+    if (days == 0) return 'Today';
+    if (days == 1) return 'Tomorrow';
+    if (days == -1) return 'Yesterday';
+    return DateFormat(date.year == _today.year ? 'd MMM' : 'd MMM yyyy')
+        .format(date);
+  }
+
+  /// Icon and colours for a row, by what kind of payment it is.
+  (IconData, Color, Color) _look(RecurringTransaction item) {
+    if (item.type == 'income') {
+      return (Icons.south_west_rounded, const Color(0xFFDCFCE7),
+          const Color(0xFF15803D));
+    }
+    final to = _accountTypes[item.transferAccountId];
+    if (to == 'investment') {
+      return (Icons.trending_up_rounded, const Color(0xFFDCFCE7),
+          const Color(0xFF15803D));
+    }
+    if (to == 'loan' || to == 'credit_card') {
+      return (Icons.request_quote_outlined, const Color(0xFFFCE7F3),
+          const Color(0xFFBE185D));
+    }
+    if (item.type == 'transfer') {
+      return (Icons.swap_horiz_rounded, const Color(0xFFE0F2FE),
+          const Color(0xFF0369A1));
+    }
+    return switch (_kindOf(item)) {
+      'emis' => (Icons.request_quote_outlined, const Color(0xFFFCE7F3),
+          const Color(0xFFBE185D)),
+      'subscriptions' => (Icons.play_circle_outline_rounded,
+          const Color(0xFFF3EEFF), AppColors.violet),
+      'bills' => (Icons.bolt_rounded, const Color(0xFFFEF3C7),
+          const Color(0xFFB45309)),
+      _ => (Icons.north_east_rounded, const Color(0xFFFCE7F3),
+          const Color(0xFFBE185D)),
+    };
+  }
+
+  Widget _pill(String text, Color background, Color foreground) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        decoration: BoxDecoration(
+          color: background,
+          borderRadius: BorderRadius.circular(8),
         ),
+        child: Text(text,
+            style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w700,
+                color: foreground)),
       );
+
+  /// Edit, skip, stop or delete, from a tap on the row.
+  Future<void> _actions(RecurringTransaction item) async {
+    if (!_canEdit || _busy) return;
+    final picked = await showModalBottomSheet<String>(
+      context: context,
+      useSafeArea: true,
+      showDragHandle: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(26))),
+      builder: (sheetContext) {
+        Widget option(String value, IconData icon, String label,
+                {Color? color}) =>
+            ListTile(
+              leading: Icon(icon, color: color),
+              title: Text(label,
+                  style: TextStyle(
+                      color: color, fontWeight: FontWeight.w600)),
+              onTap: () => Navigator.of(sheetContext).pop(value),
+            );
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 6),
+              child: Text(
+                  item.type == 'transfer' &&
+                          (item.description ?? '').isEmpty
+                      ? 'Transfer'
+                      : _title(item),
+                  style: const TextStyle(
+                      fontWeight: FontWeight.w700, fontSize: 17)),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+              child: Text(item.scheduleLabel,
+                  style: TextStyle(color: AppColors.inkSoft)),
+            ),
+            option('edit', Icons.edit_outlined, 'Edit'),
+            if (item.isActive)
+              option('skip', Icons.skip_next_outlined, 'Skip next one'),
+            option('toggle',
+                item.isActive ? Icons.pause_circle_outline : Icons.play_circle_outline,
+                item.isActive ? 'Stop' : 'Resume'),
+            option('delete', Icons.delete_outline, 'Delete',
+                color: AppColors.negative),
+            const SizedBox(height: 8),
+          ],
+        );
+      },
+    );
+    switch (picked) {
+      case 'edit':
+        await _edit(item);
+      case 'skip':
+        await _skip(item);
+      case 'toggle':
+        await _toggleActive(item);
+      case 'delete':
+        await _delete(item);
+    }
+  }
+
+  String _title(RecurringTransaction item) {
+    final note = item.description?.trim() ?? '';
+    if (item.type == 'transfer') {
+      if (note.isNotEmpty) return note;
+      final to = _accountNames[item.transferAccountId];
+      return to == null ? 'Transfer' : 'To $to';
+    }
+    return note.isNotEmpty ? note : item.category;
+  }
 
   Widget _tile(RecurringTransaction item, {bool due = false}) {
     final names = _accountNames;
@@ -601,145 +759,104 @@ class _RecurringScreenState extends State<RecurringScreen> {
     final target =
         item.transferAccountId == null ? null : names[item.transferAccountId];
     final isIncome = item.type == 'income';
-    final color = item.type == 'transfer'
-        ? AppColors.skyText
-        : (isIncome ? AppColors.positive : AppColors.pinkText);
-    final icon = item.type == 'transfer'
-        ? Icons.swap_horiz_rounded
-        : (isIncome ? Icons.south_west_rounded : Icons.north_east_rounded);
-    final where =
-        target == null ? account : '$account → $target';
-    final status = item.isFinished
-        ? 'Finished ${item.endDate == null ? '' : _date(item.endDate!)}'
-        : (!item.isActive ? 'Stopped' : item.dueLabel(_today));
+    final where = target != null
+        ? '$account → $target'
+        : (isIncome ? 'into $account' : account);
+    final when = item.isFinished
+        ? 'Finished${item.endDate == null ? '' : ' ${_date(item.endDate!)}'}'
+        : !item.isActive
+            ? item.scheduleLabel
+            : _when(item.nextDueDate);
+    final (icon, iconBackground, iconColor) = _look(item);
+    final pill = item.isFinished
+        ? _pill('Finished', const Color(0xFFF1F0F7), AppColors.inkSoft)
+        : !item.isActive
+            ? _pill('Paused', const Color(0xFFF1F0F7), AppColors.inkSoft)
+            : item.autoPost
+                ? _pill('Auto', const Color(0xFFDCFCE7), const Color(0xFF15803D))
+                : _pill('Ask me', const Color(0xFFFEF3C7),
+                    const Color(0xFFB45309));
 
-    final statusColor = due && item.isActive
-        ? Colors.orange.shade900
-        : (item.isActive ? AppColors.skyText : AppColors.inkSoft);
-
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 14),
-      child: SoftCard(
-        padding: const EdgeInsets.all(16),
+    return InkWell(
+      onTap: _canEdit ? () => _actions(item) : null,
+      borderRadius: BorderRadius.circular(12),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(0, 10, 8, 10),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Container(
-                  width: 46,
-                  height: 46,
+                  width: 40,
+                  height: 40,
                   decoration: BoxDecoration(
-                    color: color.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(15),
+                    color: iconBackground,
+                    borderRadius: BorderRadius.circular(14),
                   ),
-                  child: Icon(icon, color: color, size: 22),
+                  child: Icon(icon, color: iconColor, size: 20),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        item.type == 'transfer' ? 'Transfer' : item.category,
-                        style: const TextStyle(
-                            fontWeight: FontWeight.w700, fontSize: 16),
-                      ),
-                      const SizedBox(height: 3),
-                      Text(
-                        '${item.scheduleLabel} · $where · '
-                        '${!item.isActive ? 'Paused' : item.autoPost ? 'Auto' : 'Ask me'}',
-                        style: TextStyle(
-                            color: AppColors.inkSoft, fontSize: 12),
-                      ),
-                      if (item.description != null &&
-                          item.description!.isNotEmpty)
-                        Text(item.description!,
-                            style: TextStyle(
-                                color: AppColors.inkSoft, fontSize: 12)),
+                      Text(_title(item),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                              fontWeight: FontWeight.w600, fontSize: 14.5)),
+                      Text('$when · $where',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                              color: AppColors.inkSoft, fontSize: 12.5)),
+                      const SizedBox(height: 4),
+                      pill,
                     ],
                   ),
                 ),
                 const SizedBox(width: 8),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    Text(
-                      _money(item.amountMinor, item.currencyCode),
-                      style: TextStyle(
-                          fontWeight: FontWeight.w700,
-                          fontSize: 16,
-                          color: color),
-                    ),
-                    const SizedBox(height: 6),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 10, vertical: 3),
-                      decoration: BoxDecoration(
-                        color: statusColor.withValues(alpha: 0.10),
-                        borderRadius: BorderRadius.circular(99),
-                      ),
-                      child: Text(
-                        status,
-                        style: TextStyle(
-                          color: statusColor,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                if (_canEdit)
-                  PopupMenuButton<String>(
-                    enabled: !_busy,
-                    onSelected: (value) {
-                      switch (value) {
-                        case 'edit':
-                          _edit(item);
-                        case 'skip':
-                          _skip(item);
-                        case 'toggle':
-                          _toggleActive(item);
-                        case 'delete':
-                          _delete(item);
-                      }
-                    },
-                    itemBuilder: (_) => [
-                      const PopupMenuItem(value: 'edit', child: Text('Edit')),
-                      if (item.isActive)
-                        const PopupMenuItem(
-                            value: 'skip', child: Text('Skip next one')),
-                      PopupMenuItem(
-                          value: 'toggle',
-                          child: Text(item.isActive ? 'Stop' : 'Resume')),
-                      const PopupMenuItem(
-                          value: 'delete', child: Text('Delete')),
-                    ],
+                Text(
+                  '${isIncome ? '+' : ''}'
+                  '${_moneyShort(item.amountMinor, item.currencyCode)}',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 14.5,
+                    color: isIncome ? AppColors.positive : AppColors.ink,
                   ),
+                ),
               ],
             ),
             if (due && _canEdit)
               Padding(
-                padding: const EdgeInsets.only(top: 10),
+                padding: const EdgeInsets.only(top: 8, left: 52),
                 child: Wrap(
-                  spacing: 8,
+                  spacing: 6,
                   runSpacing: 4,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    FilledButton.icon(
+                    FilledButton(
                       onPressed: _busy ? null : () => _confirm(item),
-                      icon: const Icon(Icons.check, size: 18),
-                      label: Text(item.autoPost ? 'Post now' : 'Confirm'),
+                      style: FilledButton.styleFrom(
+                        minimumSize: const Size(0, 34),
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10)),
+                      ),
+                      child: Text(item.autoPost ? 'Post now' : 'Enter amount'),
                     ),
                     OutlinedButton(
                       onPressed: _busy ? null : () => _skip(item),
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size(0, 34),
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10)),
+                      ),
                       child: const Text('Skip'),
                     ),
-                    if (item.autoPost)
-                      Text('Posts by itself next time you open the app.',
-                          style: TextStyle(
-                              color: AppColors.inkSoft, fontSize: 11)),
                   ],
                 ),
               ),
