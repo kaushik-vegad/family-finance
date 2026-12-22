@@ -81,6 +81,43 @@ Widget _textField(
   );
 }
 
+/// The amount field of a payment sheet: large, with the currency sign.
+Widget _bigAmount(
+  TextEditingController controller,
+  String label,
+  String currency, {
+  ValueChanged<String>? onChanged,
+}) {
+  return TextField(
+    controller: controller,
+    onChanged: onChanged,
+    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+    style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w800),
+    decoration: InputDecoration(
+      labelText: label,
+      prefixText: '${currencySymbol(currency)} ',
+    ),
+  );
+}
+
+/// "₹85,790 available" for an account in [accounts].
+String? _availableIn(List<Map<String, dynamic>> accounts, String? id) {
+  for (final a in accounts) {
+    if (a['id']?.toString() != id) continue;
+    final balance = (a['current_balance_minor'] as num?)?.toInt();
+    if (balance == null) return null;
+    final currency = a['currency_code']?.toString() ?? 'INR';
+    if (a['account_type'] == 'credit_card') {
+      final limit = (a['credit_limit_minor'] as num?)?.toInt();
+      return limit == null
+          ? null
+          : '${_money(limit + balance, currency)} limit left';
+    }
+    return '${_money(balance, currency)} available';
+  }
+  return null;
+}
+
 /// Loans, card EMIs, money borrowed and money lent.
 class LoansScreen extends StatefulWidget {
   const LoansScreen({
@@ -1446,7 +1483,9 @@ class _PaymentDialog extends StatefulWidget {
 class _PaymentDialogState extends State<_PaymentDialog> {
   final _amount = TextEditingController();
   final _interest = TextEditingController();
+  final _fee = TextEditingController();
   bool _interestTouched = false;
+  bool _showSplit = false;
   bool _advance = true;
   String? _accountId;
   late DateTime _when;
@@ -1477,7 +1516,19 @@ class _PaymentDialogState extends State<_PaymentDialog> {
   void dispose() {
     _amount.dispose();
     _interest.dispose();
+    _fee.dispose();
     super.dispose();
+  }
+
+  /// "EMI 10 of 12", when the loan's length is known.
+  String? get _emiNumber {
+    final tenure = _loan.tenureMonths;
+    if (tenure == null || tenure <= 0 || !_loan.hasInstalments) return null;
+    final schedule = _loan.remainingSchedule(DateTime.now());
+    if (!schedule.paysOff) return null;
+    final number = tenure - schedule.months + 1;
+    if (number < 1 || number > tenure) return null;
+    return 'EMI $number of $tenure';
   }
 
   List<Map<String, dynamic>> get _eligible => [
@@ -1514,8 +1565,12 @@ class _PaymentDialogState extends State<_PaymentDialog> {
     final total = parseMinorUnits(_amount.text.trim());
     final interestText = _interest.text.trim();
     final interest = interestText.isEmpty ? 0 : parseMinorUnits(interestText);
+    final feeText = _fee.text.trim();
+    final fee = feeText.isEmpty ? 0 : parseMinorUnits(feeText);
     String? fail;
-    if (total == null || total <= 0) {
+    if (fee == null || fee < 0) {
+      fail = 'The late fee must be an amount, or empty.';
+    } else if (total == null || total <= 0) {
       fail = 'Enter the amount paid.';
     } else if (interest == null) {
       fail = 'Enter the interest part as an amount, or leave it empty.';
@@ -1531,17 +1586,19 @@ class _PaymentDialogState extends State<_PaymentDialog> {
       final from = widget.accounts
           .where((a) => a['id'].toString() == _accountId)
           .firstOrNull;
-      if (from != null) fail = overspendProblem(from, total);
+      if (from != null) fail = overspendProblem(from, total + (fee ?? 0));
     }
     if (fail != null) {
       setState(() => _error = fail);
       return;
     }
+    // A late fee or bounce charge is spending, like the interest, and is
+    // paid on top of the EMI.
     Navigator.of(context).pop(_PaymentInput(
       accountId: _accountId!,
       date: _when,
       principalMinor: total! - interest!,
-      interestMinor: interest,
+      interestMinor: interest + fee!,
       advanceDue: _advance && _followingDue != null,
       nextDue: _followingDue,
     ));
@@ -1575,27 +1632,55 @@ class _PaymentDialogState extends State<_PaymentDialog> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                '${_loan.name} · ${_money(_loan.outstandingMinor, _loan.currencyCode)} '
-                '${liability ? 'left to pay' : 'left to receive'}',
-                style: TextStyle(color: AppColors.inkSoft, fontSize: 13),
+                [
+                  if (_emiNumber != null) _emiNumber!,
+                  if (_emiNumber == null)
+                    '${_money(_loan.outstandingMinor, _loan.currencyCode)} '
+                        '${liability ? 'left to pay' : 'left to receive'}',
+                  if (due != null) 'due ${DateFormat('d MMM').format(due)}',
+                ].join(' · '),
+                style: const TextStyle(color: AppColors.inkSoft, fontSize: 13),
               ),
               const SizedBox(height: 12),
-              _textField(
+              _bigAmount(
                 _amount,
-                liability ? 'Amount paid' : 'Amount received',
-                number: true,
+                liability
+                    ? (_loan.hasInstalments ? 'EMI paid' : 'Amount paid')
+                    : 'Amount received',
+                _loan.currencyCode,
                 onChanged: (_) => setState(_recalcInterest),
               ),
-              const SizedBox(height: 12),
-              _textField(
-                _interest,
-                'Of which interest',
-                number: true,
-                helper: liability
-                    ? 'Interest is an expense; the rest reduces the loan.'
-                    : 'Interest is income; the rest reduces what is owed.',
-                onChanged: (_) => setState(() => _interestTouched = true),
-              ),
+              const SizedBox(height: 6),
+              if (!_showSplit && total != null && interest != null)
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Principal ${_money(total - interest, _loan.currencyCode)}'
+                        ' · interest ${_money(interest, _loan.currencyCode)}'
+                        '${_interestTouched ? '' : ' (worked out for you)'}',
+                        style: const TextStyle(
+                            color: AppColors.inkSoft, fontSize: 12.5),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: () => setState(() => _showSplit = true),
+                      child: const Text('Change'),
+                    ),
+                  ],
+                ),
+              if (_showSplit) ...[
+                const SizedBox(height: 6),
+                _textField(
+                  _interest,
+                  'Of which interest',
+                  number: true,
+                  helper: liability
+                      ? 'Interest is an expense; the rest reduces the loan.'
+                      : 'Interest is income; the rest reduces what is owed.',
+                  onChanged: (_) => setState(() => _interestTouched = true),
+                ),
+              ],
               const SizedBox(height: 12),
               if (eligible.isEmpty)
                 const Text('You need a suitable account first.',
@@ -1616,6 +1701,13 @@ class _PaymentDialogState extends State<_PaymentDialog> {
                       ),
                   ],
                   onChanged: (value) => setState(() => _accountId = value),
+                ),
+              if (_availableIn(widget.accounts, _accountId) != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4, left: 4),
+                  child: Text(_availableIn(widget.accounts, _accountId)!,
+                      style: const TextStyle(
+                          color: AppColors.inkSoft, fontSize: 12)),
                 ),
               const SizedBox(height: 12),
               const Text('Paid on',
@@ -1654,6 +1746,15 @@ class _PaymentDialogState extends State<_PaymentDialog> {
                   }),
                 ],
               ),
+              if (liability) ...[
+                const SizedBox(height: 12),
+                _textField(
+                  _fee,
+                  'Late fee or bounce charge (optional)',
+                  number: true,
+                  onChanged: (_) => setState(() => _error = null),
+                ),
+              ],
               const SizedBox(height: 10),
               Container(
                 padding: const EdgeInsets.all(12),
@@ -1664,19 +1765,25 @@ class _PaymentDialogState extends State<_PaymentDialog> {
                 child: Text(
                   liability
                       ? 'Principal is a transfer (it lowers the loan); interest '
-                          'counts as spending.'
+                          'and charges count as spending.'
                       : 'Principal comes back as a transfer; interest counts '
                           'as income.',
                   style: const TextStyle(fontSize: 13, height: 1.4),
                 ),
               ),
               if (_followingDue != null)
-                CheckboxListTile(
-                  contentPadding: EdgeInsets.zero,
-                  controlAffinity: ListTileControlAffinity.leading,
-                  value: _advance,
-                  onChanged: (value) => setState(() => _advance = value ?? true),
-                  title: Text('Move next due date to ${_date(_followingDue!)}'),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                          'Next EMI due ${_date(_followingDue!)}',
+                          style: const TextStyle(fontSize: 13.5)),
+                    ),
+                    Switch(
+                      value: _advance,
+                      onChanged: (value) => setState(() => _advance = value),
+                    ),
+                  ],
                 ),
               if (after != null) ...[
                 const SizedBox(height: 8),
@@ -1703,8 +1810,8 @@ class _PaymentDialogState extends State<_PaymentDialog> {
         FilledButton(
             onPressed: _save,
             child: Text(total == null
-                ? 'Save'
-                : 'Record ${_money(total, _loan.currencyCode)}')),
+                ? 'Record'
+                : 'Record ${_money(total + (parseMinorUnits(_fee.text.trim()) ?? 0), _loan.currencyCode)}')),
       ],
     );
   }
@@ -3400,14 +3507,6 @@ class _PayExtraDialogState extends State<_PayExtraDialog> {
     return value == null || value < 0 ? null : value;
   }
 
-  String _monthsText(int months) {
-    final years = months ~/ 12;
-    final rest = months % 12;
-    if (years == 0) return '$months months';
-    if (rest == 0) return '$years ${years == 1 ? 'year' : 'years'}';
-    return '$years y $rest m';
-  }
-
   void _save() {
     final extra = _extra;
     final charges = _chargesValue;
@@ -3511,14 +3610,14 @@ class _PayExtraDialogState extends State<_PayExtraDialog> {
             children: [
               Text(
                 'Left to pay ${_money(_loan.outstandingMinor, currency)}'
-                '${_loan.emiMinor == null ? '' : ' · EMI ${_money(_loan.emiMinor!, currency)}'}',
+                '${_loan.emiMinor == null ? '' : (preview != null ? ' · ${preview.now.monthsLeft} EMIs of ${_money(_loan.emiMinor!, currency)}' : ' · EMI ${_money(_loan.emiMinor!, currency)}')}',
                 style: const TextStyle(color: AppColors.inkSoft),
               ),
               const SizedBox(height: 12),
-              _textField(
+              _bigAmount(
                 _amount,
                 'Extra amount',
-                number: true,
+                currency,
                 onChanged: (_) => setState(() => _error = null),
               ),
               const SizedBox(height: 12),
@@ -3542,6 +3641,17 @@ class _PayExtraDialogState extends State<_PayExtraDialog> {
                     _error = null;
                   }),
                 ),
+              if (_availableIn(widget.accounts,
+                      _accountId ?? (eligible.isEmpty ? null : eligible.first['id'].toString())) !=
+                  null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4, left: 4),
+                  child: Text(
+                      _availableIn(widget.accounts,
+                          _accountId ?? eligible.first['id'].toString())!,
+                      style: const TextStyle(
+                          color: AppColors.inkSoft, fontSize: 12)),
+                ),
               const SizedBox(height: 14),
               const Text('After this payment',
                   style: TextStyle(
@@ -3552,18 +3662,19 @@ class _PayExtraDialogState extends State<_PayExtraDialog> {
                 title: 'Same EMI, finish sooner',
                 detail: preview == null
                     ? 'The loan ends earlier.'
-                    : '${_monthsText(preview.sameEmi.monthsLeft)} left · ends '
-                        '${when(preview.sameEmi.payoffDate)} · saves '
-                        '${_money(preview.interestSavedSameEmi, currency)} interest',
+                    : '${preview.sameEmi.monthsLeft} '
+                        '${preview.sameEmi.monthsLeft == 1 ? 'EMI' : 'EMIs'} left'
+                        ' · ends ${when(preview.sameEmi.payoffDate)}'
+                        '${preview.interestSavedSameEmi > 0 ? ' · saves ${_money(preview.interestSavedSameEmi, currency)} interest' : ''}',
               ),
               _option(
                 keepEmi: false,
                 title: 'Lower EMI, same end date',
                 detail: preview == null
                     ? 'The EMI drops.'
-                    : 'EMI ${_money(preview.lowerEmi.emiMinor, currency)} · ends '
-                        '${when(preview.lowerEmi.payoffDate)} · saves '
-                        '${_money(preview.interestSavedLowerEmi, currency)} interest',
+                    : '${preview.lowerEmi.monthsLeft} EMIs of about '
+                        '${_money(preview.lowerEmi.emiMinor, currency)}'
+                        ' · ends ${when(preview.lowerEmi.payoffDate)}',
               ),
               const SizedBox(height: 4),
               _textField(
