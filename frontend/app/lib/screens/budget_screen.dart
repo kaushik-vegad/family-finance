@@ -521,7 +521,7 @@ class _BudgetScreenState extends State<BudgetScreen> {
   String _money(int minor) {
     final value = minor / 100;
     try {
-      return moneyFormat(_currency, decimalDigits: 2)
+      return moneyFormat(_currency, decimalDigits: minor % 100 == 0 ? 0 : 2)
           .format(value);
     } catch (_) {
       return '$_currency ${value.toStringAsFixed(2)}';
@@ -564,6 +564,10 @@ class _BudgetScreenState extends State<BudgetScreen> {
       context: context,
       showDragHandle: true,
       isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(26))),
       builder: (_) => _BudgetDialog(
         initialCategory: name,
         initialAmountMinor: existingLimit ?? amountMinor,
@@ -811,6 +815,15 @@ class _BudgetScreenState extends State<BudgetScreen> {
 
   static const _headingOverColor = Color(0xFFC2410C);
 
+  /// The day picked on the pace line by touch, or null.
+  int? _paceDay;
+
+  void _pickPaceDay(double dx, double width, int daysInMonth, int known) {
+    if (width <= 0 || known == 0) return;
+    final day = (dx / width * daysInMonth).round().clamp(1, known);
+    if (day != _paceDay) setState(() => _paceDay = day);
+  }
+
   /// Spending in the flexible budgets, day by day, for the pace line.
   List<int> get _paceSeries {
     final keys = {
@@ -907,20 +920,65 @@ class _BudgetScreenState extends State<BudgetScreen> {
             ),
             if (_freeAvailable > 0) ...[
               const SizedBox(height: 10),
-              SizedBox(
-                height: 64,
-                width: double.infinity,
-                child: Semantics(
-                  label: 'Spending so far against an even pace',
-                  child: CustomPaint(
-                    painter: _PacePainter(
-                      series: _paceSeries,
-                      daysInMonth: daysInMonth,
-                      limit: _freeAvailable,
+              Builder(builder: (context) {
+                final series = _paceSeries;
+                final picked = _paceDay == null || series.isEmpty
+                    ? null
+                    : _paceDay!.clamp(1, series.length);
+                final even = picked == null
+                    ? 0
+                    : (_freeAvailable * picked / daysInMonth).round();
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SizedBox(
+                      height: 20,
+                      child: picked == null
+                          ? Text(
+                              series.isEmpty
+                                  ? ''
+                                  : 'Touch the line to see a day',
+                              style: TextStyle(
+                                  fontSize: 11.5,
+                                  color: Colors.white.withValues(alpha: 0.75)),
+                            )
+                          : Text(
+                              '${DateFormat('d MMM').format(DateTime(_month.year, _month.month, picked))}'
+                              ' · spent ${_money(series[picked - 1])}'
+                              ' · even pace ${_money(even)}',
+                              style: const TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w700),
+                            ),
                     ),
-                  ),
-                ),
-              ),
+                    LayoutBuilder(builder: (context, box) {
+                      void at(Offset p) => _pickPaceDay(
+                          p.dx, box.maxWidth, daysInMonth, series.length);
+                      return GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTapDown: (d) => at(d.localPosition),
+                        onHorizontalDragStart: (d) => at(d.localPosition),
+                        onHorizontalDragUpdate: (d) => at(d.localPosition),
+                        child: SizedBox(
+                          height: 64,
+                          width: double.infinity,
+                          child: Semantics(
+                            label: 'Spending so far against an even pace',
+                            child: CustomPaint(
+                              painter: _PacePainter(
+                                series: series,
+                                daysInMonth: daysInMonth,
+                                limit: _freeAvailable,
+                                picked: picked,
+                              ),
+                            ),
+                          ),
+                        ),
+                      );
+                    }),
+                  ],
+                );
+              }),
               const SizedBox(height: 10),
               Container(
                 padding:
@@ -2367,7 +2425,116 @@ class _BudgetDialogState extends State<_BudgetDialog> {
     return ChoiceChip(
       label: Text('$label ${widget.money(minor)}'),
       selected: selected,
+      showCheckmark: false,
+      selectedColor: AppColors.violet,
+      labelStyle: TextStyle(
+        color: selected ? Colors.white : AppColors.ink,
+        fontWeight: FontWeight.w600,
+      ),
       onSelected: (_) => _use(minor),
+    );
+  }
+
+  /// The category, as one tappable line that opens the usual picker.
+  Widget _categoryPicker() {
+    final name = _categoryController.text.trim();
+    return InkWell(
+      borderRadius: BorderRadius.circular(14),
+      onTap: () async {
+        final pick = await pickCategory(
+          context,
+          categories: widget.categories,
+          kind: 'expense',
+          selected: name,
+          canCreate: true,
+        );
+        if (pick == null || !mounted) return;
+        var chosen = pick.name;
+        if (pick.isNew) {
+          try {
+            final created = await CategoryService().create(
+              householdId: widget.householdId,
+              name: pick.name,
+              kind: 'expense',
+              groupName: pick.group,
+            );
+            chosen = created.name;
+          } catch (error) {
+            if (mounted) {
+              setState(() => _validationError = 'Could not add it: $error');
+            }
+            return;
+          }
+        }
+        if (!mounted) return;
+        setState(() {
+          _categoryController.text = chosen;
+          _validationError = null;
+          if (widget.groupsAvailable) _group = guessBudgetGroup(chosen);
+        });
+      },
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+        decoration: BoxDecoration(
+          color: const Color(0xFFF8F7FD),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: const Color(0xFFE9E6F7)),
+        ),
+        child: Row(
+          children: [
+            Icon(name.isEmpty ? Icons.sell_outlined : categoryIcon(name),
+                size: 20, color: AppColors.violet),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(name.isEmpty ? 'Choose a category' : name,
+                  style: TextStyle(
+                      fontWeight: FontWeight.w600,
+                      color: name.isEmpty ? AppColors.inkSoft : AppColors.ink)),
+            ),
+            const Icon(Icons.chevron_right_rounded, color: AppColors.inkSoft),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Fixed / Flexible / Occasional, each with a few words under it.
+  Widget _groupTile(BudgetGroup group) {
+    final on = _group == group;
+    return InkWell(
+      borderRadius: BorderRadius.circular(14),
+      onTap: () => setState(() => _group = group),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+        decoration: BoxDecoration(
+          color: on ? const Color(0xFFF3EEFF) : Colors.white,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+              color: on ? AppColors.violet : const Color(0xFFE9E6F7),
+              width: on ? 1.5 : 1),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(budgetGroupLabel(group),
+                style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 13.5,
+                    color: on ? AppColors.violet : AppColors.ink)),
+            Text(
+              switch (group) {
+                BudgetGroup.fixed => 'bills, EMIs',
+                BudgetGroup.flexible => 'day-to-day',
+                BudgetGroup.occasional => 'yearly, festivals',
+              },
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style:
+                  const TextStyle(fontSize: 11.5, color: AppColors.inkSoft),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -2402,6 +2569,11 @@ class _BudgetDialogState extends State<_BudgetDialog> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              Text(editing ? 'Change budget' : 'Add a budget',
+                  style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.inkSoft)),
               Text(
                 editing
                     ? 'Budget for ${widget.initialCategory}'
@@ -2411,23 +2583,12 @@ class _BudgetDialogState extends State<_BudgetDialog> {
                 style:
                     const TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
               ),
-              Text('From ${widget.monthLabel}',
+              Text('From ${widget.monthLabel}, every month',
                   style: TextStyle(fontSize: 12.5, color: AppColors.inkSoft)),
               const SizedBox(height: 16),
               if (!editing && widget.initialCategory.isEmpty) ...[
                 if (widget.categories.isNotEmpty)
-                  CategoryField(
-                    controller: _categoryController,
-                    householdId: widget.householdId,
-                    categories: widget.categories,
-                    kind: 'expense',
-                    onChanged: () => setState(() {
-                      _validationError = null;
-                      if (widget.groupsAvailable) {
-                        _group = guessBudgetGroup(_categoryController.text);
-                      }
-                    }),
-                  )
+                  _categoryPicker()
                 else
                   TextField(
                     controller: _categoryController,
@@ -2476,18 +2637,13 @@ class _BudgetDialogState extends State<_BudgetDialog> {
                 Text('Group',
                     style: TextStyle(fontSize: 12.5, color: AppColors.inkSoft)),
                 const SizedBox(height: 6),
-                SegmentedButton<BudgetGroup>(
-                  showSelectedIcon: false,
-                  segments: [
-                    for (final group in BudgetGroup.values)
-                      ButtonSegment(
-                        value: group,
-                        label: Text(budgetGroupLabel(group)),
-                      ),
+                Row(
+                  children: [
+                    for (final (i, group) in BudgetGroup.values.indexed) ...[
+                      if (i > 0) const SizedBox(width: 8),
+                      Expanded(child: _groupTile(group)),
+                    ],
                   ],
-                  selected: {_group},
-                  onSelectionChanged: (value) =>
-                      setState(() => _group = value.first),
                 ),
                 const SizedBox(height: 4),
                 Text(
@@ -2538,12 +2694,27 @@ class _BudgetDialogState extends State<_BudgetDialog> {
                   ],
                 ),
               ] else if (widget.rolloverAvailable) ...[
-                const SizedBox(height: 8),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Carry what is left into next month'),
-                  value: _rollover,
-                  onChanged: (value) => setState(() => _rollover = value),
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.fromLTRB(14, 4, 6, 4),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF8F7FD),
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: Row(
+                    children: [
+                      const Expanded(
+                        child: Text("Carry what's left into next month",
+                            style: TextStyle(
+                                fontWeight: FontWeight.w600, fontSize: 13.5)),
+                      ),
+                      Switch(
+                        value: _rollover,
+                        onChanged: (value) =>
+                            setState(() => _rollover = value),
+                      ),
+                    ],
+                  ),
                 ),
               ],
               if (widget.canChoosePlanScope) ...[
@@ -2589,17 +2760,35 @@ class _BudgetDialogState extends State<_BudgetDialog> {
               Row(
                 children: [
                   Expanded(
-                    child: OutlinedButton(
-                      onPressed: () => Navigator.pop(context),
-                      child: const Text('Cancel'),
+                    child: SizedBox(
+                      height: 50,
+                      child: TextButton(
+                        onPressed: () => Navigator.pop(context),
+                        style: TextButton.styleFrom(
+                          backgroundColor: const Color(0xFFF3F1FB),
+                          foregroundColor: AppColors.ink,
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(16)),
+                        ),
+                        child: const Text('Cancel'),
+                      ),
                     ),
                   ),
                   const SizedBox(width: 8),
                   Expanded(
                     flex: 2,
-                    child: FilledButton(
-                      onPressed: _submit,
-                      child: const Text('Save budget'),
+                    child: SizedBox(
+                      height: 50,
+                      child: FilledButton(
+                        onPressed: _submit,
+                        style: FilledButton.styleFrom(
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(16)),
+                        ),
+                        child: Text(_amountMinor == null
+                            ? 'Save budget'
+                            : 'Save ${widget.money(_amountMinor!)} a month'),
+                      ),
                     ),
                   ),
                 ],
@@ -2697,11 +2886,15 @@ class _PacePainter extends CustomPainter {
     required this.series,
     required this.daysInMonth,
     required this.limit,
+    this.picked,
   });
 
   final List<int> series;
   final int daysInMonth;
   final int limit;
+
+  /// A day picked by touch (1-based), marked with a line and a dot.
+  final int? picked;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -2734,9 +2927,29 @@ class _PacePainter extends CustomPainter {
     canvas.drawPath(path, line);
     canvas.drawCircle(Offset(x(series.length), y(series.last)), 5,
         Paint()..color = const Color(0xFFFDE68A));
+
+    final day = picked;
+    if (day != null && day >= 1 && day <= series.length) {
+      final px = x(day);
+      canvas.drawLine(
+          Offset(px, 0),
+          Offset(px, size.height),
+          Paint()
+            ..color = Colors.white.withValues(alpha: 0.6)
+            ..strokeWidth = 1.5);
+      canvas.drawCircle(Offset(px, y(limit * day ~/ daysInMonth)), 4,
+          Paint()..color = Colors.white.withValues(alpha: 0.8));
+      canvas.drawCircle(
+          Offset(px, y(series[day - 1])), 6, Paint()..color = Colors.white);
+      canvas.drawCircle(Offset(px, y(series[day - 1])), 3.5,
+          Paint()..color = AppColors.violet);
+    }
   }
 
   @override
   bool shouldRepaint(_PacePainter old) =>
-      old.series != series || old.limit != limit || old.daysInMonth != daysInMonth;
+      old.series != series ||
+      old.limit != limit ||
+      old.daysInMonth != daysInMonth ||
+      old.picked != picked;
 }
