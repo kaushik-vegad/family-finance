@@ -100,6 +100,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
   /// "Money I lent" was picked: the loan form opens on I lent.
   bool _openAddLent = false;
 
+  /// Where to go back to once a form opened from Add account closes.
+  FinanceSection? _returnAfterAdd;
+
+  void _backFromAdd() {
+    final to = _returnAfterAdd;
+    _returnAfterAdd = null;
+    if (to != null && mounted) _selectSection(to);
+  }
+
   /// Money set aside for goals, by account: still in the account, but not
   /// counted as money you can spend.
   Map<String, int> _setAside = const {};
@@ -896,6 +905,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       setState(() {
         _openAddIn = section;
         _openAddLent = type == 'receivable';
+        _returnAfterAdd = _activeSection;
       });
       _selectSection(section);
       WidgetsBinding.instance
@@ -1867,6 +1877,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         role: _role ?? 'viewer',
         onChanged: _refresh,
         openAddOnStart: _openAddIn == FinanceSection.investments,
+        onStartAddDone: _returnAfterAdd == null ? null : _backFromAdd,
       );
     }
 
@@ -1880,6 +1891,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         role: _role ?? 'viewer',
         onChanged: _refresh,
         openAddOnStart: _openAddIn == FinanceSection.loans,
+        onStartAddDone: _returnAfterAdd == null ? null : _backFromAdd,
         openAddLent: _openAddLent,
       );
     }

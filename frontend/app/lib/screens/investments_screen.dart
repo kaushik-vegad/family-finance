@@ -3,6 +3,7 @@ import 'dart:async';
 import '../models/money_format.dart';
 import 'package:intl/intl.dart';
 import '../theme/app_theme.dart';
+import '../widgets/form_page.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../models/cash_forecast.dart' show daysBetween, forecastDate;
@@ -153,10 +154,15 @@ class InvestmentsScreen extends StatefulWidget {
     required this.role,
     required this.onChanged,
     this.openAddOnStart = false,
+    this.onStartAddDone,
     this.openAccountId,
   });
 
   /// Opens the add form as soon as the screen shows (from Add account).
+  /// After the form opened by [openAddOnStart] closes, saved or not: takes
+  /// the person back to where they started (Accounts).
+  final VoidCallback? onStartAddDone;
+
   final bool openAddOnStart;
 
   /// Opens this one's details once loaded (tapped on Accounts).
@@ -200,8 +206,10 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
     super.initState();
     _load().then((_) => _refreshNavs());
     if (widget.openAddOnStart && widget.role != 'viewer') {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _add();
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        if (!mounted) return;
+        await _add();
+        if (mounted) widget.onStartAddDone?.call();
       });
     }
   }
@@ -1287,8 +1295,8 @@ class _AddInvestmentDialogState extends State<_AddInvestmentDialog> {
               helperText: helper,
               helperMaxLines: 2,
               counterText: '',
-              prefixText:
-                  number ? '${currencySymbol(_currency).trim()} ' : null,
+              prefixIcon: number ? moneyPrefix(_currency) : null,
+              prefixIconConstraints: moneyPrefixConstraints,
             ),
             onChanged: (_) {
               if (_error != null) setState(() => _error = null);
@@ -1350,23 +1358,7 @@ class _AddInvestmentDialogState extends State<_AddInvestmentDialog> {
 
     final body = Column(
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(8, 8, 16, 0),
-          child: Row(
-            children: [
-              IconButton(
-                tooltip: 'Close',
-                onPressed: () => Navigator.of(context).pop(),
-                icon: const Icon(Icons.close),
-              ),
-              const Expanded(
-                child: Text('New investment',
-                    style:
-                        TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
-              ),
-            ],
-          ),
-        ),
+        FormPageHeader(title: 'New investment', onSave: _save),
         Expanded(
           child: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
@@ -1472,25 +1464,6 @@ class _AddInvestmentDialogState extends State<_AddInvestmentDialog> {
                       style: const TextStyle(color: AppColors.negative)),
                 ],
               ],
-            ),
-          ),
-        ),
-        SafeArea(
-          top: false,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
-            child: SizedBox(
-              width: double.infinity,
-              height: 50,
-              child: FilledButton(
-                onPressed: _save,
-                style: FilledButton.styleFrom(
-                    shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(16))),
-                child: const Text('Save',
-                    style:
-                        TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
-              ),
             ),
           ),
         ),

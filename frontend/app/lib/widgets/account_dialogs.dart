@@ -1,6 +1,7 @@
 import '../models/money_format.dart';
 import 'package:material_ui/material_ui.dart';
 import '../theme/app_theme.dart';
+import 'form_page.dart';
 
 class AccountInput {
   const AccountInput({
@@ -194,7 +195,10 @@ class _AccountDialogState extends State<AccountDialog> {
               helperText: helper,
               helperMaxLines: 2,
               counterText: '',
-              prefixText: number ? '${currencySymbol(_currency).trim()} ' : null,
+              prefixIcon: number && maxLength != 4
+                  ? moneyPrefix(_currency)
+                  : null,
+              prefixIconConstraints: moneyPrefixConstraints,
             ),
             onChanged: (_) {
               if (_validationError != null) {
@@ -371,23 +375,7 @@ class _AccountDialogState extends State<AccountDialog> {
     final phone = MediaQuery.sizeOf(context).width < 600;
     final body = Column(
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(8, 8, 16, 0),
-          child: Row(
-            children: [
-              IconButton(
-                tooltip: 'Close',
-                onPressed: () => Navigator.pop(context),
-                icon: const Icon(Icons.close),
-              ),
-              Expanded(
-                child: Text(_title,
-                    style: const TextStyle(
-                        fontSize: 18, fontWeight: FontWeight.w700)),
-              ),
-            ],
-          ),
-        ),
+        FormPageHeader(title: _title, onSave: _saveAccount),
         Expanded(
           child: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
@@ -428,20 +416,33 @@ class _AccountDialogState extends State<AccountDialog> {
                 ..._fields(),
                 const SizedBox(height: 14),
                 _label('Who can see it'),
-                SegmentedButton<String>(
-                  showSelectedIcon: false,
-                  segments: [
-                    ButtonSegment(
-                        value: 'personal',
-                        label: const Text('Only me'),
-                        enabled: widget.workspaceType == 'personal'),
-                    ButtonSegment(
-                        value: 'shared',
-                        label: const Text('Family workspace'),
-                        enabled: widget.workspaceType == 'family'),
+                Row(
+                  children: [
+                    for (final (value, label) in const [
+                      ('personal', 'Only me'),
+                      ('shared', 'Family workspace'),
+                    ])
+                      Padding(
+                        padding: const EdgeInsets.only(right: 6),
+                        child: ChoiceChip(
+                          label: Text(label),
+                          selected: _visibility == value,
+                          showCheckmark: false,
+                          selectedColor: AppColors.violet,
+                          labelStyle: TextStyle(
+                              color: _visibility == value
+                                  ? Colors.white
+                                  : (value == 'personal') ==
+                                          (widget.workspaceType == 'personal')
+                                      ? AppColors.ink
+                                      : AppColors.inkSoft,
+                              fontWeight: FontWeight.w600),
+                          // The workspace decides: a Personal Workspace
+                          // keeps accounts private, a Family one shares them.
+                          onSelected: (_) {},
+                        ),
+                      ),
                   ],
-                  selected: {_visibility},
-                  onSelectionChanged: (_) {},
                 ),
                 const SizedBox(height: 4),
                 Text(
@@ -456,25 +457,6 @@ class _AccountDialogState extends State<AccountDialog> {
                   DialogErrorText(_validationError!),
                 ],
               ],
-            ),
-          ),
-        ),
-        SafeArea(
-          top: false,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
-            child: SizedBox(
-              width: double.infinity,
-              height: 50,
-              child: FilledButton(
-                onPressed: _saveAccount,
-                style: FilledButton.styleFrom(
-                    shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(16))),
-                child: const Text('Save',
-                    style:
-                        TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
-              ),
             ),
           ),
         ),

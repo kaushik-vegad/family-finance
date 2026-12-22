@@ -2,6 +2,7 @@ import '../models/account_rules.dart';
 import '../models/money_format.dart';
 import 'package:intl/intl.dart';
 import '../theme/app_theme.dart';
+import '../widgets/form_page.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../models/cash_forecast.dart'
@@ -129,7 +130,12 @@ class LoansScreen extends StatefulWidget {
     this.openAddOnStart = false,
     this.openAddLent = false,
     this.openLoanId,
+    this.onStartAddDone,
   });
+
+  /// After the form opened by [openAddOnStart] closes, saved or not: takes
+  /// the person back to where they started (Accounts).
+  final VoidCallback? onStartAddDone;
 
   /// Opens the add form as soon as the screen shows (from Add account).
   final bool openAddOnStart;
@@ -171,8 +177,10 @@ class _LoansScreenState extends State<LoansScreen> {
     super.initState();
     _load();
     if (widget.openAddOnStart && _canEdit) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _add(lent: widget.openAddLent);
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        if (!mounted) return;
+        await _add(lent: widget.openAddLent);
+        if (mounted) widget.onStartAddDone?.call();
       });
     }
   }
@@ -1156,8 +1164,20 @@ class _AddLoanDialogState extends State<_AddLoanDialog> {
                 color: AppColors.inkSoft)),
       );
 
+  String get _formCurrency {
+    for (final a in widget.accounts) {
+      if (a['id']?.toString() == _accountId) {
+        return a['currency_code']?.toString() ?? 'INR';
+      }
+    }
+    return widget.accounts.isEmpty
+        ? 'INR'
+        : widget.accounts.first['currency_code']?.toString() ?? 'INR';
+  }
+
   Widget _box(String label, TextEditingController c,
           {bool number = false,
+          bool money = false,
           String? hint,
           String? helper,
           int? maxLength,
@@ -1178,7 +1198,9 @@ class _AddLoanDialogState extends State<_AddLoanDialog> {
                 hintText: hint,
                 helperText: helper,
                 helperMaxLines: 2,
-                counterText: ''),
+                counterText: '',
+                prefixIcon: money ? moneyPrefix(_formCurrency) : null,
+                prefixIconConstraints: moneyPrefixConstraints),
             onChanged: onChanged,
           ),
         ],
@@ -1231,23 +1253,7 @@ class _AddLoanDialogState extends State<_AddLoanDialog> {
 
     final body = Column(
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(8, 8, 16, 0),
-          child: Row(
-            children: [
-              IconButton(
-                tooltip: 'Close',
-                onPressed: () => Navigator.of(context).pop(),
-                icon: const Icon(Icons.close),
-              ),
-              Expanded(
-                child: Text(lent ? 'Money I lent' : 'New loan',
-                    style: const TextStyle(
-                        fontSize: 18, fontWeight: FontWeight.w700)),
-              ),
-            ],
-          ),
-        ),
+        FormPageHeader(title: lent ? 'Money I lent' : 'New loan', onSave: _save),
         Expanded(
           child: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
@@ -1292,6 +1298,7 @@ class _AddLoanDialogState extends State<_AddLoanDialog> {
                 _pair(
                   _box(amountLabel, _amount,
                       number: true,
+                      money: true,
                       hint: '0',
                       onChanged: (_) => setState(_recalcEmi)),
                   _box('Interest a year', _rate,
@@ -1309,6 +1316,7 @@ class _AddLoanDialogState extends State<_AddLoanDialog> {
                         onChanged: (_) => setState(_recalcEmi)),
                     _box('EMI', _emi,
                         number: true,
+                        money: true,
                         hint: 'Worked out',
                         onChanged: (_) => setState(() => _emiTouched = true)),
                   ),
@@ -1360,6 +1368,7 @@ class _AddLoanDialogState extends State<_AddLoanDialog> {
                 if (!_isNew)
                   _box('Original amount (optional)', _original,
                       number: true,
+                      money: true,
                       helper: 'Shows how much has been repaid so far.')
                 else
                   _dateBox(lent ? 'Lent on' : 'Started on', _start,
@@ -1410,25 +1419,6 @@ class _AddLoanDialogState extends State<_AddLoanDialog> {
                   DialogErrorText(_error!),
                 ],
               ],
-            ),
-          ),
-        ),
-        SafeArea(
-          top: false,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
-            child: SizedBox(
-              width: double.infinity,
-              height: 50,
-              child: FilledButton(
-                onPressed: _save,
-                style: FilledButton.styleFrom(
-                    shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(16))),
-                child: const Text('Save',
-                    style:
-                        TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
-              ),
             ),
           ),
         ),
