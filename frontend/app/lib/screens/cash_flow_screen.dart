@@ -302,7 +302,8 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
     final amount = minor / 100;
 
     try {
-      return moneyFormat(code, decimalDigits: 2).format(amount);
+      return moneyFormat(code, decimalDigits: minor % 100 == 0 ? 0 : 2)
+          .format(amount);
     } catch (_) {
       return '$code ${amount.toStringAsFixed(2)}';
     }
@@ -363,55 +364,150 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
     return '';
   }
 
+  /// How many entries the period has, for the download sheet.
+  Future<int?> _entryCount() async {
+    final range = _effectiveRange;
+    try {
+      final response = await _client
+          .from('transactions')
+          .select('id')
+          .eq('household_id', widget.householdId)
+          .gte('transaction_date', DateFormat('yyyy-MM-dd').format(range.start))
+          .lte('transaction_date', DateFormat('yyyy-MM-dd').format(range.end))
+          .count(CountOption.exact);
+      return response.count;
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<void> _showDownload() async {
+    final count = _entryCount();
     final choice = await showModalBottomSheet<String>(
       context: context,
       showDragHandle: true,
-      builder: (context) {
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(26))),
+      builder: (sheetContext) {
         final range = _effectiveRange;
-        return SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+        var picked = 'pdf';
+        return StatefulBuilder(builder: (context, setSheet) {
+          Widget option(String value, IconData icon, String title,
+              Widget subtitle) {
+            final on = picked == value;
+            return InkWell(
+              borderRadius: BorderRadius.circular(16),
+              onTap: () => setSheet(() => picked = value),
+              child: Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: on ? const Color(0xFFF5F0FF) : Colors.white,
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(
+                      color: on ? AppColors.violet : const Color(0xFFE9E6F7),
+                      width: on ? 1.5 : 1),
+                ),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 40,
+                      height: 40,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF3EEFF),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Icon(icon, color: AppColors.violet, size: 21),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(title,
+                              style: const TextStyle(
+                                  fontWeight: FontWeight.w700, fontSize: 14.5)),
+                          DefaultTextStyle.merge(
+                            style: const TextStyle(
+                                color: AppColors.inkSoft, fontSize: 12.5),
+                            child: subtitle,
+                          ),
+                        ],
+                      ),
+                    ),
+                    Icon(
+                      on
+                          ? Icons.radio_button_checked_rounded
+                          : Icons.radio_button_off_rounded,
+                      color: on ? AppColors.violet : AppColors.inkSoft,
+                    ),
+                  ],
+                ),
+              ),
+            );
+          }
+
+          return Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
             child: Column(
               mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 const Text('Download',
                     style:
-                        TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
-                const SizedBox(height: 4),
+                        TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
+                const SizedBox(height: 2),
                 Text(
-                  '${DateFormat('d MMM yyyy').format(range.start)} – '
-                  '${DateFormat('d MMM yyyy').format(range.end)} · every entry '
-                  'in this period, not just what is on screen.',
-                  style: TextStyle(color: AppColors.inkSoft, fontSize: 13),
+                  '${DateFormat('d MMM').format(range.start)} – '
+                  '${DateFormat('d MMM yyyy').format(range.end)} · every '
+                  'entry in this period, not just what is on screen',
+                  style:
+                      const TextStyle(color: AppColors.inkSoft, fontSize: 13),
+                ),
+                const SizedBox(height: 14),
+                option(
+                  'pdf',
+                  Icons.picture_as_pdf_outlined,
+                  'PDF report',
+                  const Text('Totals, chart and categories. To share or print.'),
+                ),
+                const SizedBox(height: 8),
+                option(
+                  'csv',
+                  Icons.table_chart_outlined,
+                  'Spreadsheet (CSV)',
+                  FutureBuilder<int?>(
+                    future: count,
+                    builder: (_, snap) => Text(
+                      '${snap.data == null ? 'Every entry' : 'All ${snap.data} entries'}'
+                      ', transfers included. Opens in Excel or Google Sheets.',
+                    ),
+                  ),
                 ),
                 const SizedBox(height: 12),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.picture_as_pdf_outlined,
-                      color: AppColors.violet),
-                  title: const Text('PDF report'),
-                  subtitle: const Text(
-                      'Totals, chart and categories. To share or print.'),
-                  onTap: () => Navigator.pop(context, 'pdf'),
+                const Text(
+                  'You choose where to save it, or share it on WhatsApp or '
+                  'email.',
+                  style: TextStyle(color: AppColors.inkSoft, fontSize: 12.5),
                 ),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.table_chart_outlined,
-                      color: AppColors.violet),
-                  title: const Text('Spreadsheet (CSV)'),
-                  subtitle: const Text(
-                      'Every entry, transfers included. Opens in Excel or Google Sheets.'),
-                  onTap: () => Navigator.pop(context, 'csv'),
+                const SizedBox(height: 14),
+                SizedBox(
+                  height: 50,
+                  child: FilledButton.icon(
+                    onPressed: () => Navigator.pop(sheetContext, picked),
+                    style: FilledButton.styleFrom(
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(16))),
+                    icon: const Icon(Icons.ios_share_rounded, size: 19),
+                    label: const Text('Save or share'),
+                  ),
                 ),
-                const SizedBox(height: 4),
-                Text('You choose where to save it.',
-                    style: TextStyle(color: AppColors.inkSoft, fontSize: 12.5)),
               ],
             ),
-          ),
-        );
+          );
+        });
       },
     );
     if (choice == null || !mounted) return;
@@ -1004,7 +1100,7 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
           constraints: const BoxConstraints(maxWidth: 1250),
           child: ListView(
             key: const PageStorageKey<String>('reports-page-list'),
-            padding: const EdgeInsets.fromLTRB(20, 28, 20, 40),
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 40),
             children: [
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -1016,6 +1112,13 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
                   ),
                   const SizedBox(width: 8),
                   OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      minimumSize: const Size(0, 36),
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      textStyle: const TextStyle(
+                          fontWeight: FontWeight.w600, fontSize: 13.5),
+                    ),
                     onPressed: _loading || _error != null || _exporting
                         ? null
                         : _showDownload,
@@ -1029,7 +1132,7 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
                   ),
                 ],
               ),
-              const SizedBox(height: 18),
+              const SizedBox(height: 14),
               // The common periods are one tap; the rest are in a menu.
               Row(
                 children: [
@@ -1050,7 +1153,7 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
                   ],
                 ],
               ),
-              const SizedBox(height: 6),
+              const SizedBox(height: 2),
               Row(
                 children: [
                   Expanded(
@@ -1091,7 +1194,7 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
                   ),
                 ],
               ),
-              const SizedBox(height: 18),
+              const SizedBox(height: 6),
               if (_loading)
                 const SkeletonPage(SkeletonLayout.report,
                     withTitle: false, scrollable: false)
