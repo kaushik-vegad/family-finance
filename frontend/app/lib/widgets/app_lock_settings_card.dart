@@ -104,7 +104,7 @@ class _AppLockSettingsCardState extends State<AppLockSettingsCard> {
     final settings = _service.settings.value;
     return SettingsSection(
       title: 'App lock',
-      description: 'A PIN to open the app.',
+      description: 'A PIN to open the app on this device.',
       icon: Icons.lock_outline,
       children: [
             if (settings == null)

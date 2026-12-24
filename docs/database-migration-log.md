@@ -111,7 +111,15 @@ These remaining checks are not represented as completed.
 ## Code Review Fixes
 
 - Migration: `20261228000100_code_review_fixes.sql`
-- Status: written and verified on a local scratch database. Not yet applied to Supabase.
+- Status: applied to Supabase on 24 December 2026.
 - Verify with `bash tools/verify_statements_local.sh` (runs `verify_code_review_fixes.sql`).
 - Back up first, apply this migration, then install the matching app version. The older app keeps working on the updated database; the newer app needs this migration.
 - Actual member removal is now verified locally, including moving a Personal goal and cancelling unused invites.
+
+## India Dates and Month Ends
+
+- Migration: `20261229000100_india_dates_and_month_end.sql`
+- Status: written and verified on a local scratch database. Not yet applied to Supabase.
+- Verify with `bash tools/verify_statements_local.sh` (runs `verify_india_dates.sql`).
+- Functions that use today's date now use India's. Any later CREATE OR REPLACE of them must repeat `SET timezone = 'Asia/Kolkata'`.
+- The app version that goes with it keeps the PIN on each device, not in the account.

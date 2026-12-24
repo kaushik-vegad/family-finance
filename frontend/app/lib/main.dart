@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'app.dart';
+import 'services/app_lock_service.dart';
 import 'services/local_snapshot.dart';
 import 'services/perf_log.dart';
 import 'services/network_client_stub.dart'
@@ -39,6 +40,9 @@ Future<void> main() async {
       debugPrint('Supabase initialization failed: $error');
     }
   }
+
+  // The PIN is kept on the phone: read it before anything is drawn.
+  if (configured) await AppLockService.instance.init();
 
   mark('start: first screen goes up');
   runApp(FamilyFinanceApp(supabaseConfigured: configured));

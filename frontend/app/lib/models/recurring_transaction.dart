@@ -37,18 +37,20 @@ String scheduleDescription({
   required String frequency,
   required int intervalCount,
   required DateTime startDate,
+  int? dueDay,
 }) {
+  final day = dueDay ?? startDate.day;
   final every = intervalCount <= 1 ? 'Every' : 'Every $intervalCount';
   if (frequency == 'weekly') {
     return intervalCount <= 1 ? 'Every week' : '$every weeks';
   }
   if (frequency == 'yearly') {
-    final yearOn = '${startDate.day} ${_monthNames[startDate.month - 1]}';
+    final yearOn = '$day ${_monthNames[startDate.month - 1]}';
     return intervalCount <= 1
         ? 'Every year on $yearOn'
         : '$every years on $yearOn';
   }
-  final monthOn = 'on the ${ordinal(startDate.day)}';
+  final monthOn = 'on the ${ordinal(day)}';
   return intervalCount <= 1 ? 'Every month $monthOn' : '$every months $monthOn';
 }
 
@@ -73,6 +75,7 @@ class RecurringTransaction {
     this.stepUpBps,
     this.stepUpMinor,
     this.stepUpFrom,
+    this.anchorDay,
   });
 
   factory RecurringTransaction.fromJson(Map<String, dynamic> json) {
@@ -97,6 +100,7 @@ class RecurringTransaction {
       autoPost: json['auto_post'] != false,
       isActive: json['is_active'] != false,
       stepUpBps: (json['step_up_bps'] as num?)?.toInt(),
+      anchorDay: (json['anchor_day'] as num?)?.toInt(),
       stepUpMinor: (json['step_up_minor'] as num?)?.toInt(),
       stepUpFrom: json['step_up_from'] == null
           ? null
@@ -130,6 +134,13 @@ class RecurringTransaction {
   /// next step-up is a year after it.
   final DateTime? stepUpFrom;
 
+  /// The day of the month it is meant for, when that is later than the day it
+  /// started on: due on the 31st, started on 28 February.
+  final int? anchorDay;
+
+  /// The day of the month it falls on, shortened only for short months.
+  int get dueDay => anchorDay ?? startDate.day;
+
   bool get isTransfer => type == 'transfer';
 
   /// A schedule that ran to its end date (as opposed to one the user stopped).
@@ -148,6 +159,7 @@ class RecurringTransaction {
         frequency: frequency,
         intervalCount: intervalCount,
         startDate: startDate,
+        dueDay: dueDay,
       );
 
   /// "Due today", "Due tomorrow", "Due in 5 days", "Overdue by 3 days".
@@ -170,4 +182,19 @@ String frequencyLabel(String frequency) {
     default:
       return 'Monthly';
   }
+}
+
+/// When an entry made on [from] comes round again: a week, month or year on,
+/// shortened to the end of a shorter month. The schedule itself keeps
+/// [from]'s day (see [RecurringTransaction.dueDay]), so 31 January is
+/// followed by 28 February and then by 31 March.
+DateTime firstRepeatDate(DateTime from, String frequency) {
+  if (frequency == 'weekly') {
+    return DateTime(from.year, from.month, from.day + 7);
+  }
+  final months = frequency == 'yearly' ? 12 : 1;
+  final last = DateTime(from.year, from.month + months + 1, 0);
+  return from.day > last.day
+      ? last
+      : DateTime(from.year, from.month + months, from.day);
 }

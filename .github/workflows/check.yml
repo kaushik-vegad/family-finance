@@ -1,9 +1,12 @@
 # Static analysis and the unit tests, without building an app.
-# Run it by hand: Actions > Check > Run workflow. Takes a few minutes and
-# needs no secrets, so it can check a change before anyone builds an APK.
+# Runs on every push to main and on pull requests, or by hand: Actions >
+# Check > Run workflow. Takes a few minutes and needs no secrets.
 name: Check
 
 on:
+  push:
+    branches: [main]
+  pull_request:
   workflow_dispatch:
 
 permissions:

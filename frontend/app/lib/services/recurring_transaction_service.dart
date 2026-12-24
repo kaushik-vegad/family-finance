@@ -38,6 +38,8 @@ class RecurringTransactionService {
     }
   }
 
+  /// [dayOfMonth] is given when [startDate] had to be shortened to fit its
+  /// month (the 31st, starting on 28 February), so later months go back to it.
   Future<void> create({
     required String householdId,
     required String type,
@@ -52,6 +54,7 @@ class RecurringTransactionService {
     required DateTime startDate,
     required DateTime? endDate,
     required bool autoPost,
+    int? dayOfMonth,
   }) async {
     await _client.from('recurring_transactions').insert({
       'household_id': householdId,
@@ -67,6 +70,10 @@ class RecurringTransactionService {
       'frequency': frequency,
       'interval_count': intervalCount,
       'start_date': toDbDate(startDate),
+      if (dayOfMonth != null &&
+          frequency != 'weekly' &&
+          dayOfMonth > startDate.day)
+        'anchor_day': dayOfMonth,
       'end_date': endDate == null ? null : toDbDate(endDate),
       'auto_post': autoPost,
       'created_by': _client.auth.currentUser!.id,

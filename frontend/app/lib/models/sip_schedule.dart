@@ -64,7 +64,7 @@ List<SipPayment> upcomingSipPayments(
         fromAccountId: sip.accountId,
       ));
       date = nextOccurrence(
-          date, sip.frequency, sip.intervalCount, sip.startDate.day);
+          date, sip.frequency, sip.intervalCount, sip.dueDay);
     }
   }
   all.sort((a, b) => a.date.compareTo(b.date));

@@ -15,6 +15,38 @@ const maxPinAttempts = 5;
 
 const _rounds = 5000;
 
+/// Counts wrong PINs. The number is kept on the phone, so closing the app does
+/// not give the tries back.
+///
+/// When the PIN's length is not known yet, the lock tries what was typed at
+/// four and again at five digits. Those are part of one try, so a miss is
+/// counted once until the person deletes a digit or starts again.
+class PinAttempts {
+  PinAttempts([this.failed = 0]);
+
+  int failed;
+  bool _counted = false;
+
+  bool get isOut => failed >= maxPinAttempts;
+  int get left => isOut ? 0 : maxPinAttempts - failed;
+
+  /// What was typed is not the PIN. Returns true when the count went up.
+  bool miss() {
+    if (_counted) return false;
+    _counted = true;
+    failed++;
+    return true;
+  }
+
+  /// A digit was deleted, or the entry was cleared: a new try begins.
+  void nextTry() => _counted = false;
+
+  void reset() {
+    failed = 0;
+    _counted = false;
+  }
+}
+
 /// When to lock again after leaving the app: minutes, where 0 means as soon
 /// as the app is left.
 const lockTimeoutOptions = <int>[0, 1, 5, 15, 30];

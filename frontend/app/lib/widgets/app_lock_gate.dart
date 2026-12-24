@@ -49,6 +49,8 @@ class _AppLockGateState extends State<AppLockGate>
         if (!_hadSession) {
           _unlockedOnce = true;
           _leftAt = null;
+          // The password was right, so the PIN tries start again.
+          unawaited(_service.saveFailedAttempts(0));
           if (_locked) setState(() => _locked = false);
         }
         _hadSession = true;
@@ -194,9 +196,40 @@ class _LockScreenState extends State<LockScreen> {
   /// phone's keyboard: it is what a lock screen is expected to look like,
   /// and it cannot be autofilled or autocorrected.
   String _entered = '';
-  int _failed = 0;
+  late final PinAttempts _attempts =
+      PinAttempts(AppLockService.instance.failedAttempts);
   String? _message;
   bool _checking = false;
+
+  @override
+  void initState() {
+    super.initState();
+    // Out of tries already, and the app was closed before it signed out.
+    if (_attempts.isOut) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _signOut());
+    }
+  }
+
+  /// Signing out happens on the phone first; without a connection the server
+  /// part fails, which must not leave the lock stuck.
+  Future<void> _signOut() async {
+    try {
+      await Supabase.instance.client.auth.signOut();
+    } catch (_) {
+      if (mounted) setState(() => _checking = false);
+    }
+  }
+
+  /// Counts a wrong PIN and saves the count before anything else is allowed.
+  Future<void> _missed() async {
+    if (_attempts.miss()) {
+      await AppLockService.instance.saveFailedAttempts(_attempts.failed);
+    }
+  }
+
+  String get _triesLeft => 'Wrong PIN. ${_attempts.left} '
+      '${_attempts.left == 1 ? 'try' : 'tries'} left before you '
+      'are signed out.';
 
   /// The PIN's length, when known: that many dots, and it unlocks as soon
   /// as the last digit is tapped.
@@ -209,6 +242,12 @@ class _LockScreenState extends State<LockScreen> {
 
   void _tap(String digit) {
     if (_checking || _entered.length >= (_pinLength ?? 6)) return;
+    // No tries left: only signing out is possible, also if it failed before.
+    // With digits showing, the last try is still being typed in.
+    if (_attempts.isOut && _entered.isEmpty) {
+      _signOut();
+      return;
+    }
     HapticFeedback.selectionClick();
     setState(() {
       _entered += digit;
@@ -219,7 +258,7 @@ class _LockScreenState extends State<LockScreen> {
       if (_entered.length == length) _submit();
     } else if (_entered.length == 4 || _entered.length == 5) {
       // The length is not known yet, so try quietly at four and five digits.
-      // A miss here is not counted: the PIN may simply be longer.
+      // The PIN may be longer, so nothing is said, but it counts as a try.
       _tryQuietly();
     } else if (_entered.length == 6) {
       _submit();
@@ -236,10 +275,14 @@ class _LockScreenState extends State<LockScreen> {
       _unlocked(pin);
       return;
     }
+    await _missed();
+    if (!mounted) return;
     setState(() => _checking = false);
   }
 
   void _unlocked(String pin) {
+    _attempts.reset();
+    unawaited(AppLockService.instance.saveFailedAttempts(0));
     // Kept from now on, so the right number of dots shows next time.
     if (_pinLength == null) {
       AppLockService.instance.rememberPinLength(pin.length);
@@ -250,6 +293,13 @@ class _LockScreenState extends State<LockScreen> {
   void _backspace() {
     if (_checking || _entered.isEmpty) return;
     HapticFeedback.selectionClick();
+    // A miss already counted for these digits was the last one allowed.
+    if (_attempts.isOut) {
+      _checking = true;
+      unawaited(_signOut());
+      return;
+    }
+    _attempts.nextTry();
     setState(() => _entered = _entered.substring(0, _entered.length - 1));
   }
 
@@ -269,17 +319,17 @@ class _LockScreenState extends State<LockScreen> {
       _unlocked(pin);
       return;
     }
-    _failed++;
+    await _missed();
+    if (!mounted) return;
     _entered = '';
-    if (_failed >= maxPinAttempts) {
-      await Supabase.instance.client.auth.signOut();
+    if (_attempts.isOut) {
+      await _signOut();
       return;
     }
+    _attempts.nextTry();
     setState(() {
       _checking = false;
-      _message = 'Wrong PIN. ${maxPinAttempts - _failed} '
-          '${maxPinAttempts - _failed == 1 ? 'try' : 'tries'} left before you '
-          'are signed out.';
+      _message = _triesLeft;
     });
   }
 
@@ -353,8 +403,18 @@ class _LockScreenState extends State<LockScreen> {
                             _keypad(),
                             const SizedBox(height: 12),
                             TextButton(
-                              onPressed: () =>
-                                  Supabase.instance.client.auth.signOut(),
+                              onPressed: () async {
+                                // Only once really signed out: the PIN must
+                                // not go while the figures are still open.
+                                final auth = Supabase.instance.client.auth;
+                                final userId = auth.currentUser?.id;
+                                await _signOut();
+                                if (userId != null &&
+                                    auth.currentSession == null) {
+                                  await AppLockService.instance
+                                      .forgetPin(userId);
+                                }
+                              },
                               child: const Text('Forgot PIN? Sign out'),
                             ),
                           ],

@@ -110,4 +110,7 @@ fi
 if [ -f "$ROOT/verify_code_review_fixes.sql" ]; then
   run_checks verify_code_review_fixes.sql "code review fix checks" "ALL CODE REVIEW FIX CHECKS PASSED"
 fi
+if [ -f "$ROOT/verify_india_dates.sql" ]; then
+  run_checks verify_india_dates.sql "India date checks" "ALL INDIA DATE CHECKS PASSED"
+fi
 echo "OK: all checks passed (throwaway database removed)."

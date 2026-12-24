@@ -20,6 +20,7 @@ import 'loans_screen.dart';
 import 'net_worth_screen.dart';
 import 'reminders_screen.dart';
 import '../models/cash_forecast.dart' show forecastDate;
+import '../models/recurring_transaction.dart' show firstRepeatDate;
 import '../models/reminders.dart';
 import '../services/bill_service.dart';
 import '../services/on_device_ai.dart';
@@ -1268,7 +1269,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
       if (result.repeatMonthly) {
         // The same entry, every month from a month on; each one waits for
         // the person to confirm it under Recurring.
-        final day = result.date.day > 28 ? 28 : result.date.day;
         try {
           await RecurringTransactionService().create(
             householdId: householdId,
@@ -1281,8 +1281,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
             description: result.description,
             frequency: 'monthly',
             intervalCount: 1,
-            startDate:
-                DateTime(result.date.year, result.date.month + 1, day),
+            startDate: firstRepeatDate(result.date, 'monthly'),
+            dayOfMonth: result.date.day,
             endDate: null,
             autoPost: false,
           );

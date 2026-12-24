@@ -157,7 +157,7 @@ List<ForecastEvent> recurringForecastEvents(
         due,
         item.frequency,
         item.intervalCount,
-        item.startDate.day,
+        item.dueDay,
       );
     }
   }

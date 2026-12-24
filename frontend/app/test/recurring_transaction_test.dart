@@ -144,4 +144,35 @@ void main() {
       'Every 11 months on the 10th',
     );
   });
+
+  group('month ends', () {
+    test('the first repeat is shortened to fit its month', () {
+      expect(firstRepeatDate(DateTime(2027, 1, 31), 'monthly'),
+          DateTime(2027, 2, 28));
+      expect(firstRepeatDate(DateTime(2027, 1, 15), 'monthly'),
+          DateTime(2027, 2, 15));
+      expect(firstRepeatDate(DateTime(2027, 12, 31), 'monthly'),
+          DateTime(2028, 1, 31));
+      expect(firstRepeatDate(DateTime(2028, 2, 29), 'yearly'),
+          DateTime(2029, 2, 28));
+      expect(firstRepeatDate(DateTime(2026, 12, 28), 'weekly'),
+          DateTime(2027, 1, 4));
+    });
+
+    test('the day it is meant for is kept and shown', () {
+      final item = RecurringTransaction.fromJson({
+        'id': 'r',
+        'household_id': 'h',
+        'account_id': 'a',
+        'amount_minor': 100,
+        'frequency': 'monthly',
+        'interval_count': 1,
+        'start_date': '2027-02-28',
+        'next_due_date': '2027-02-28',
+        'anchor_day': 31,
+      });
+      expect(item.dueDay, 31);
+      expect(item.scheduleLabel, 'Every month on the 31st');
+    });
+  });
 }

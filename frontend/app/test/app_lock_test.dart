@@ -86,4 +86,46 @@ void main() {
             timeoutMinutes: 5),
         isTrue);
   });
+
+  group('wrong PINs', () {
+    test('five and it is over, carrying on from what was saved', () {
+      final first = PinAttempts();
+      for (var i = 0; i < 3; i++) {
+        expect(first.miss(), isTrue);
+        first.nextTry();
+      }
+      expect(first.left, 2);
+
+      // The app was closed and opened again.
+      final again = PinAttempts(first.failed);
+      again.miss();
+      again.nextTry();
+      expect(again.isOut, isFalse);
+      again.miss();
+      expect(again.isOut, isTrue);
+      expect(again.left, 0);
+    });
+
+    test('checking at 4, 5 and 6 digits is one try', () {
+      final attempts = PinAttempts();
+      attempts.miss();
+      expect(attempts.miss(), isFalse);
+      attempts.miss();
+      expect(attempts.failed, 1);
+    });
+
+    test('deleting a digit and guessing again is another try', () {
+      final attempts = PinAttempts();
+      attempts.miss();
+      attempts.nextTry();
+      attempts.miss();
+      expect(attempts.failed, 2);
+    });
+
+    test('the right PIN starts the count again', () {
+      final attempts = PinAttempts(4)..reset();
+      expect(attempts.failed, 0);
+      expect(attempts.miss(), isTrue);
+    });
+  });
 }

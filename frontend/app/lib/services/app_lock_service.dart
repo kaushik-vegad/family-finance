@@ -1,12 +1,18 @@
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart' show ValueNotifier;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../models/app_lock.dart';
 
-/// Keeps the PIN settings with the signed-in account (as a salted hash in the
-/// account's own metadata), so the lock follows the person to every device
-/// without any database change. Only the hash is saved, never the PIN.
+/// Keeps the PIN settings on this phone only, as a salted hash, never the PIN.
+///
+/// They used to be kept in the account's own details, which travel inside the
+/// sign-in token: a 4 to 6 digit PIN can be worked out from its hash, so the
+/// hash must not leave the phone. An older one is moved here and removed from
+/// the account the first time this version runs. Each device has its own PIN.
 class AppLockService {
   AppLockService._();
 
@@ -69,37 +75,142 @@ class AppLockService {
 
   SupabaseClient get _client => Supabase.instance.client;
 
-  /// Reads the settings from the signed-in account.
+  SharedPreferences? _prefs;
+
+  /// Call once before the first screen, so that the lock can be decided
+  /// without waiting and nothing shows before it.
+  Future<void> init() async {
+    try {
+      _prefs = await SharedPreferences.getInstance();
+    } catch (_) {
+      // The account's older setting, if any, still applies (see [reload]).
+    }
+  }
+
+  String? get _userId => _client.auth.currentUser?.id;
+
+  static String _settingsKey(String userId) => 'app_lock.settings.$userId';
+  static String _failedKey(String userId) => 'app_lock.failed.$userId';
+
+  /// Saved in place of the settings when the lock is turned off, so that an
+  /// older setting in the account is not picked up again.
+  static const _off = 'off';
+
+  /// Reads the settings for the signed-in person from this phone.
   void reload() {
-    settings.value = AppLockSettings.fromMetadata(
-        _client.auth.currentUser?.userMetadata?['app_lock']);
+    final user = _client.auth.currentUser;
+    final prefs = _prefs;
+    if (user == null) {
+      settings.value = null;
+      return;
+    }
+    final inAccount = user.userMetadata?['app_lock'];
+    final saved = prefs?.getString(_settingsKey(user.id));
+    if (prefs == null || saved == null) {
+      settings.value = AppLockSettings.fromMetadata(inAccount);
+      if (prefs != null && inAccount != null) unawaited(_moveFromAccount());
+      return;
+    }
+    settings.value = _decode(saved);
+    // Left over from when there was no connection to remove it.
+    if (inAccount != null) unawaited(_removeFromAccount());
   }
 
-  Future<void> _save(Object? value) async {
-    final response = await _client.auth.updateUser(
-      UserAttributes(data: {'app_lock': value}),
-    );
-    settings.value =
-        AppLockSettings.fromMetadata(response.user?.userMetadata?['app_lock']);
+  static AppLockSettings? _decode(String saved) {
+    if (saved == _off) return null;
+    try {
+      return AppLockSettings.fromMetadata(jsonDecode(saved));
+    } catch (_) {
+      return null;
+    }
   }
 
-  Future<void> turnOn(String pin, int timeoutMinutes) =>
-      _save(AppLockSettings.create(pin, timeoutMinutes).toMetadata());
-
-  Future<void> changePin(String pin) {
+  Future<void> _moveFromAccount() async {
+    final userId = _userId;
     final current = settings.value;
-    return _save(
-      AppLockSettings.create(pin, current?.timeoutMinutes ?? 5).toMetadata(),
-    );
+    if (userId == null) return;
+    // On the phone first: the account's copy goes only once this one is safe.
+    try {
+      await _write(userId, current);
+    } catch (_) {
+      return;
+    }
+    await _removeFromAccount();
   }
 
-  Future<void> setTimeout(int minutes) {
+  bool _removing = false;
+
+  Future<void> _removeFromAccount() async {
+    if (_removing) return;
+    _removing = true;
+    try {
+      await _client.auth.updateUser(UserAttributes(data: {'app_lock': null}));
+    } catch (_) {
+      // No connection: tried again the next time the settings are read.
+    } finally {
+      _removing = false;
+    }
+  }
+
+  Future<void> _write(String userId, AppLockSettings? value) async {
+    final prefs = _prefs ??= await SharedPreferences.getInstance();
+    final saved = await prefs.setString(_settingsKey(userId),
+        value == null ? _off : jsonEncode(value.toMetadata()));
+    if (!saved) throw StateError('The PIN could not be saved on this phone.');
+  }
+
+  Future<void> _save(AppLockSettings? value) async {
+    final userId = _userId;
+    if (userId == null) throw StateError('You are not signed in.');
+    await _write(userId, value);
+    settings.value = value;
+    if (_client.auth.currentUser?.userMetadata?['app_lock'] != null) {
+      unawaited(_removeFromAccount());
+    }
+  }
+
+  Future<void> turnOn(String pin, int timeoutMinutes) async {
+    await _save(AppLockSettings.create(pin, timeoutMinutes));
+    await saveFailedAttempts(0);
+  }
+
+  Future<void> changePin(String pin) => _save(
+      AppLockSettings.create(pin, settings.value?.timeoutMinutes ?? 5));
+
+  Future<void> setTimeout(int minutes) async {
     final current = settings.value;
-    if (current == null) return Future.value();
-    return _save(current.withTimeout(minutes).toMetadata());
+    if (current == null) return;
+    await _save(current.withTimeout(minutes));
   }
 
   Future<void> turnOff() => _save(null);
+
+  /// "Forgot PIN": the password is asked for next, and then a new PIN can be
+  /// chosen. Without this the forgotten one would be asked for again.
+  /// Call it after signing out.
+  Future<void> forgetPin(String userId) async {
+    try {
+      await _write(userId, null);
+      await _prefs?.remove(_failedKey(userId));
+    } catch (_) {
+      // The old PIN simply stays.
+    }
+  }
+
+  /// Wrong PINs so far, kept through closing the app.
+  int get failedAttempts {
+    final userId = _userId;
+    return userId == null ? 0 : _prefs?.getInt(_failedKey(userId)) ?? 0;
+  }
+
+  Future<void> saveFailedAttempts(int count) async {
+    final userId = _userId;
+    if (userId == null) return;
+    try {
+      final prefs = _prefs ??= await SharedPreferences.getInstance();
+      await prefs.setInt(_failedKey(userId), count);
+    } catch (_) {}
+  }
 
   /// Keeps the PIN's length once it is known, for a PIN saved before the
   /// length was. Only the number of digits is kept, never the digits.
@@ -107,7 +218,7 @@ class AppLockService {
     final current = settings.value;
     if (current == null || current.pinLength != null) return;
     try {
-      await _save(current.withPinLength(length).toMetadata());
+      await _save(current.withPinLength(length));
     } catch (_) {
       // Learned again at the next unlock.
     }

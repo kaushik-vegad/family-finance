@@ -23,7 +23,7 @@ a screenshot if it looks wrong. "Pass" for the rest is enough.
 - [ ] **A3** Correct password signs in and lands on the dashboard.
 - [ ] **A4** Close the app from recents, reopen → still signed in.
 - [ ] **A5** Settings → App lock → turn on, set a PIN. Close, reopen → asks for the PIN.
-- [ ] **A6** Wrong PIN refuses; correct PIN opens.
+- [ ] **A6** Wrong PIN refuses; correct PIN opens. Enter two wrong PINs, close the app fully, reopen: the tries left carry on from there.
 - [ ] **A7** Leave the app for a few minutes, come back → asks for the PIN again.
 - [ ] **A8** Rotate the phone on the dashboard → layout adapts, nothing cut off.
 

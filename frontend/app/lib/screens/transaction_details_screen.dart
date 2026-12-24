@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../models/account_rules.dart';
 import '../models/finance_category.dart';
 import '../models/money_format.dart';
+import '../models/recurring_transaction.dart' show firstRepeatDate;
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../services/bill_service.dart';
@@ -326,7 +327,8 @@ class _TransactionDetailsScreenState extends State<TransactionDetailsScreen> {
         frequency: choice.frequency,
         intervalCount: 1,
         // The next one is due a period after this transaction, not today.
-        startDate: _nextDate(date, choice.frequency),
+        startDate: firstRepeatDate(date, choice.frequency),
+        dayOfMonth: date.day,
         endDate: null,
         autoPost: choice.autoPost,
       );
@@ -338,21 +340,6 @@ class _TransactionDetailsScreenState extends State<TransactionDetailsScreen> {
       _show('Could not set this up: $error');
     } finally {
       if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  DateTime _nextDate(DateTime from, String frequency) {
-    switch (frequency) {
-      case 'weekly':
-        return from.add(const Duration(days: 7));
-      case 'yearly':
-        return DateTime(from.year + 1, from.month, from.day);
-      case 'monthly':
-      default:
-        final month = from.month == 12 ? 1 : from.month + 1;
-        final year = from.month == 12 ? from.year + 1 : from.year;
-        final lastDay = DateTime(year, month + 1, 0).day;
-        return DateTime(year, month, from.day > lastDay ? lastDay : from.day);
     }
   }
 
