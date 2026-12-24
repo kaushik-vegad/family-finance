@@ -6,6 +6,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'app.dart';
 import 'services/app_lock_service.dart';
 import 'services/local_snapshot.dart';
+import 'services/outbox.dart';
 import 'services/perf_log.dart';
 import 'services/reminder_alert_service.dart';
 import 'services/network_client_stub.dart'
@@ -39,6 +40,9 @@ Future<void> main() async {
         if (state.event == AuthChangeEvent.signedOut) {
           const LocalSnapshot().clearAll();
           unawaited(ReminderAlertService.instance.signedOut());
+          // Entries not saved yet stay on the phone, out of sight, until the
+          // same person signs in again.
+          unawaited(Outbox.instance.load());
         }
       });
     } catch (error) {

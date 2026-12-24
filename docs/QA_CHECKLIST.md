@@ -194,3 +194,11 @@ Cross-check the same month across screens — the numbers must agree.
 - [ ] Home opens quickly after closing the app fully (figures kept encrypted on the phone).
 - [ ] Account menu → Speed check lists any "problem:" lines. Send them along when something looks wrong.
 - [ ] Web, after a deploy: sign in, open Home, Investments and a PDF bill. A blank page means the security policy blocked something; the browser console names it.
+
+## Adding without a connection
+
+- [ ] Airplane mode on, app already opened once today: add an expense → "Kept on this phone"; Home shows "1 entry not saved yet"; balances unchanged.
+- [ ] Close the app fully and reopen it, still in airplane mode → the entry is still listed.
+- [ ] Airplane mode off → within a minute it is saved, exactly once, and the balance changes.
+- [ ] Offline, add an expense larger than the account holds, then go online → it says "Not accepted" with the reason; Remove works.
+- [ ] Offline, add one, sign out, go online, sign in again → it is saved.

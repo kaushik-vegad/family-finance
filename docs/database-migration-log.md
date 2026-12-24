@@ -142,7 +142,14 @@ These remaining checks are not represented as completed.
 ## New Version Message, Live Updates and Invite Emails
 
 - Migration: `20270101000100_release_live_and_invite_email.sql`
-- Status: written and verified on a local scratch database. Not yet applied to Supabase.
+- Status: applied to Supabase on 24 December 2026.
 - Verify with `bash tools/verify_statements_local.sh` (runs `supabase/tests/verify_release_live_and_invite_email.sql`).
 - Adds `accounts` and `transactions` to the `supabase_realtime` publication; row rules still decide who hears about a row.
 - Goes with the `send-invite` Edge Function (see `docs/RELEASE.md`). Without it, invites work and are sent by hand.
+
+## Entries Without a Connection
+
+- Migration: `20270102000100_offline_entries.sql`
+- Status: written and verified on a local scratch database. Not yet applied to Supabase.
+- Verify with `bash tools/verify_statements_local.sh` (runs `supabase/tests/verify_offline_entries.sql`).
+- Every entry added by hand carries a `client_ref`; the unique index makes sending it again harmless.

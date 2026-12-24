@@ -1,5 +1,6 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'local_snapshot.dart';
 import 'perf_log.dart';
 import '../models/finance_category.dart';
 
@@ -41,22 +42,49 @@ class CategoryService {
   /// Loads the workspace's categories. When there are none yet, people who can
   /// write add the default list and import the names already in use. Never
   /// throws: if the migration is not installed yet, the result is an empty
-  /// list and the app falls back to free-text categories.
+  /// list and the app falls back to free-text categories. Without a
+  /// connection, the list from last time is used, after a few seconds at most.
   Future<List<FinanceCategory>> loadOrSeed(
     String householdId, {
     required bool canWrite,
   }) async {
+    final userId = _client.auth.currentUser?.id;
+    final name = 'categories.$householdId';
+    final kept = userId == null ? null : await _kept(userId, name);
     try {
-      var list = await load(householdId);
+      var list = kept == null
+          ? await load(householdId)
+          : await load(householdId).timeout(const Duration(seconds: 4));
       if (list.isEmpty && canWrite) {
         await _client.rpc('ensure_categories',
             params: {'p_household_id': householdId});
         list = await load(householdId);
       }
+      if (userId != null && list.isNotEmpty) {
+        await const LocalSnapshot()
+            .save(userId, name, [for (final c in list) c.toJson()]);
+      }
       return list;
     } catch (failure) {
       noteProblem('category: loadOrSeed', failure);
-      return const [];
+      return kept ?? const [];
+    }
+  }
+
+  static Future<List<FinanceCategory>?> _kept(
+      String userId, String name) async {
+    final rows = await const LocalSnapshot()
+        .load(userId, name, maxAge: const Duration(days: 60));
+    if (rows is! List || rows.isEmpty) return null;
+    try {
+      final list = [
+        for (final row in rows)
+          FinanceCategory.fromJson(Map<String, dynamic>.from(row as Map)),
+      ];
+      remember(list);
+      return list;
+    } catch (_) {
+      return null;
     }
   }
 

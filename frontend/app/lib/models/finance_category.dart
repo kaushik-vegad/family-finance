@@ -39,6 +39,17 @@ class FinanceCategory {
       isActive: json['is_active'] != false,
     );
   }
+
+  Map<String, Object?> toJson() => {
+        'id': id,
+        'name': name,
+        'kind': kind,
+        'group_name': groupName,
+        'icon': icon,
+        'sort_order': sortOrder,
+        'is_default': isDefault,
+        'is_active': isActive,
+      };
 }
 
 String categoryKey(String name) => name.trim().toLowerCase();

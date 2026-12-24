@@ -122,4 +122,7 @@ fi
 if [ -f "$ROOT/supabase/tests/verify_release_live_and_invite_email.sql" ]; then
   run_checks verify_release_live_and_invite_email.sql "release, live and email checks" "ALL RELEASE, LIVE AND EMAIL CHECKS PASSED"
 fi
+if [ -f "$ROOT/supabase/tests/verify_offline_entries.sql" ]; then
+  run_checks verify_offline_entries.sql "offline entry checks" "ALL OFFLINE ENTRY CHECKS PASSED"
+fi
 echo "OK: all checks passed (throwaway database removed)."

@@ -28,9 +28,11 @@ import '../models/usage_ranking.dart';
 import '../models/app_release.dart';
 import '../services/app_release_service.dart';
 import '../services/invite_service.dart';
+import '../services/connection_trouble.dart';
 import '../services/live_updates.dart';
 import '../services/local_snapshot.dart';
 import '../widgets/skeleton.dart';
+import '../services/outbox.dart';
 import '../services/perf_log.dart';
 import '../services/reminder_alert_service.dart';
 import '../services/reminder_service.dart';
@@ -60,6 +62,7 @@ import '../services/recurring_transaction_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/finance_sidebar.dart';
 import '../widgets/members_sheet.dart';
+import '../widgets/pending_entries_card.dart';
 import '../widgets/phone_nav_bar.dart';
 import '../widgets/reminder_alert_card.dart';
 import '../models/daily_totals.dart';
@@ -295,6 +298,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
     _loadNewVersion();
     _maybeShowWelcome();
     LiveUpdates.instance.changes.addListener(_onLiveChange);
+    Outbox.instance.sent.addListener(_onWaitingSaved);
+    Outbox.instance.load().then((_) => Outbox.instance.sync());
+  }
+
+  /// Entries added without a connection have been saved.
+  void _onWaitingSaved() {
+    if (!mounted) return;
+    _show('Entries added without a connection are saved now.');
+    _refresh();
   }
 
   /// Someone else in the family added or changed something.
@@ -322,6 +334,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   void dispose() {
     LiveUpdates.instance.changes.removeListener(_onLiveChange);
     LiveUpdates.instance.stop();
+    Outbox.instance.sent.removeListener(_onWaitingSaved);
     _accountSearchController.dispose();
     super.dispose();
   }
@@ -439,6 +452,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
         // its own refresh.
         _postDueRecurring();
       }
+      // There is a connection: send what was waiting for one.
+      unawaited(Outbox.instance.sync());
       // Neither of these is awaited: they take several round trips each, and
       // the dashboard is useful before they arrive. Each one updates what it
       // owns when it is ready.
@@ -587,8 +602,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
     // Arrived meanwhile, or the person moved on to another workspace.
     if (_hasData || householdId != _selectedHouseholdId) return;
     final home = Map<String, dynamic>.from(kept);
-    // A new month has begun: last month's "this month" would mislead.
-    if (home['monthStart'] != _monthStart()) return;
+    // A new month has begun: last month's "this month" would mislead. The
+    // accounts are still good, to add an entry without a connection.
+    if (home['monthStart'] != _monthStart()) home['monthly'] = const [];
     try {
       setState(() {
         _applyHome(home, householdId);
@@ -1327,8 +1343,17 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 ? 'Saved.'
                 : 'Could not save the bill.');
       } else if (bill == null) {
-        await timed('save transaction',
-            () => _client.from('transactions').insert(row));
+        final outcome = await timed(
+            'save transaction', () => Outbox.instance.save(row));
+        if (outcome == SaveOutcome.waiting) {
+          _show('No connection. Kept on this phone, and saved when you are '
+              'online.${result.repeatMonthly ? ' Set up the monthly repeat under Recurring then.' : ''}');
+          if (input.addAnother && mounted) {
+            unawaited(_addTransaction(
+                chooser: false, type: input.type, accountId: input.accountId));
+          }
+          return;
+        }
       } else {
         // Keep the bill itself with the transaction: the shop, the invoice
         // number, the tax and what was bought.
@@ -1381,10 +1406,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
         unawaited(_addTransaction(
             chooser: false, type: input.type, accountId: input.accountId));
       }
+    } on EntryRefused catch (error) {
+      _show(error.message);
     } on PostgrestException catch (error) {
       _show(error.message);
     } catch (error) {
-      _show('Could not save transaction: $error');
+      _show(isConnectionTrouble(error)
+          ? 'The connection was lost. Check Transactions before saving this '
+              'again.'
+          : 'Could not save transaction: $error');
     }
   }
 
@@ -2177,6 +2207,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
             key: const PageStorageKey<String>('dashboard-page-list'),
             padding: const EdgeInsets.fromLTRB(20, 18, 20, 100),
             children: [
+              const PendingEntriesCard(space: 14),
               if (_newVersion case final release?) ...[
                 UpdateCard(
                   release: release,
