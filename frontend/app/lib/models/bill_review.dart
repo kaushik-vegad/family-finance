@@ -124,6 +124,39 @@ List<int> shareAcross(List<int> amounts, int extra) {
   return [for (var j = 0; j < amounts.length; j++) amounts[j] + shares[j]];
 }
 
+/// What each category comes to when an entry of [totalMinor] is split by its
+/// bill's [lines] (category, amount). The amounts always add up to
+/// [totalMinor] and are all above zero. Empty when the lines are all under
+/// one category, so there is nothing to split.
+///
+/// When the lines come to less than the total, the rest (delivery, handling)
+/// goes to [fallback]. When they come to more, the bill had a discount, and
+/// it is shared across the categories in proportion.
+Map<String, int> splitAmounts(
+  List<(String, int)> lines, {
+  required int totalMinor,
+  required String fallback,
+}) {
+  final groups = <String, int>{};
+  for (final (category, amount) in lines) {
+    if (amount <= 0) continue;
+    groups[category] = (groups[category] ?? 0) + amount;
+  }
+  if (groups.length < 2 || totalMinor <= 0) return const {};
+  final covered = groups.values.fold<int>(0, (sum, value) => sum + value);
+  final extra = totalMinor - covered;
+  if (extra > 0) {
+    groups[fallback] = (groups[fallback] ?? 0) + extra;
+    return groups;
+  }
+  final names = groups.keys.toList();
+  final amounts = shareAcross(groups.values.toList(), extra);
+  return {
+    for (var i = 0; i < names.length; i++)
+      if (amounts[i] > 0) names[i]: amounts[i],
+  };
+}
+
 /// One line as the person left it in the review.
 class ReviewLine {
   ReviewLine({

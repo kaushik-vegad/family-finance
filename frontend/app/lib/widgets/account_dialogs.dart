@@ -106,12 +106,15 @@ class _AccountDialogState extends State<AccountDialog> {
     String? fail;
     if (name.isEmpty) {
       fail = 'Give the account a name.';
-    } else if (amount == null) {
+    } else if (amount == null || !amount.isFinite || amount.abs() > 1e13) {
       fail = _type == 'credit_card'
           ? 'Enter what is owed right now, or 0.'
           : 'Enter the balance as a number, or leave it empty for 0.';
     } else if (_type == 'credit_card' &&
-        (creditLimit == null || creditLimit <= 0)) {
+        (creditLimit == null ||
+            !creditLimit.isFinite ||
+            creditLimit <= 0 ||
+            creditLimit > 1e13)) {
       fail = 'Enter the credit limit.';
     } else if (_type == 'credit_card' && amount < 0) {
       fail = 'Enter what is owed as a positive amount.';
@@ -537,9 +540,13 @@ class _EditAccountDialogState extends State<EditAccountDialog> {
     final name = _name.text.trim();
     final institution = _institution.text.trim();
     final lastFour = _lastFour.text.trim();
-    final openingBalance = double.tryParse(_openingBalance.text.trim());
+    final openingBalance = double.tryParse(
+        _openingBalance.text.trim().replaceAll(',', ''));
 
-    if (name.isEmpty || name.length > 80 || openingBalance == null) {
+    if (name.isEmpty || name.length > 80 ||
+        openingBalance == null ||
+        !openingBalance.isFinite ||
+        openingBalance.abs() > 1e13) {
       setState(() => _error =
           'Enter an account name (1–80 characters) and a valid opening balance.');
       return;
@@ -776,8 +783,9 @@ class _CreditCardSettingsDialogState extends State<CreditCardSettingsDialog> {
   }
 
   void _save() {
-    final limit = double.tryParse(_creditLimit.text.trim());
-    if (limit == null || limit <= 0) {
+    final limit = double.tryParse(
+        _creditLimit.text.trim().replaceAll(',', ''));
+    if (limit == null || !limit.isFinite || limit <= 0 || limit > 1e13) {
       setState(() => _error = 'Enter a valid credit limit greater than zero.');
       return;
     }

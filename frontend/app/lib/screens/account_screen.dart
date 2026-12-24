@@ -250,6 +250,9 @@ class _AccountScreenState extends State<AccountScreen> {
             .or('account_id.eq.$_id,transfer_account_id.eq.$_id')
             .order('transaction_date', ascending: false)
             .order('created_at', ascending: false)
+            // Imported rows share a date and a time: without this, a page
+            // could repeat one entry and miss another.
+            .order('id', ascending: false)
             .range(offset, offset + _pageSize - 1),
         if (reset)
           _client

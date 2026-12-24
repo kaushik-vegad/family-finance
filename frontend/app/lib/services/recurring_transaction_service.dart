@@ -158,10 +158,17 @@ class RecurringTransactionService {
         .update({'is_active': active}).eq('id', id);
   }
 
-  /// Posts the next occurrence now, optionally with a different amount.
-  Future<void> confirm(String id, {int? amountMinor}) async {
+  /// Posts the occurrence due on [dueDate] now, optionally with a different
+  /// amount. It is refused if that one was already posted or skipped, for
+  /// example from another phone.
+  Future<void> confirm(
+    String id, {
+    required DateTime dueDate,
+    int? amountMinor,
+  }) async {
     await _client.rpc('confirm_recurring_occurrence', params: {
       'p_id': id,
+      'p_expected_date': toDbDate(dueDate),
       if (amountMinor != null) 'p_amount_minor': amountMinor,
     });
   }

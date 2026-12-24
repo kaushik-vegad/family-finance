@@ -295,6 +295,7 @@ class _RecurringScreenState extends State<RecurringScreen> {
     await _run(
       () => _service.confirm(
         item.id,
+        dueDate: item.nextDueDate,
         amountMinor: amount == item.amountMinor ? null : amount,
       ),
       failure: 'Could not post the transaction',

@@ -456,8 +456,7 @@ class BillService {
   /// The original is reversed, so the ledger still shows what was recorded at
   /// the time, and a new transaction is written for each category found on
   /// the lines. Lines with no category of their own stay under the
-  /// transaction's category, and anything the lines do not account for
-  /// (delivery, handling, rounding) goes there too.
+  /// transaction's category. See [splitAmounts] for delivery and discounts.
   ///
   /// Returns how many transactions were written.
   Future<int> splitByCategory({
@@ -472,51 +471,31 @@ class BillService {
       return raw == null || raw.isEmpty ? 'Uncategorised' : raw;
     }();
 
-    final groups = <String, int>{};
-    for (final item in bill.items) {
-      final key = (item.categoryName?.trim().isNotEmpty ?? false)
-          ? item.categoryName!.trim()
-          : fallback;
-      groups[key] = (groups[key] ?? 0) + item.amountMinor;
-    }
-    if (groups.length < 2) return 0;
-
-    // Whatever the lines do not cover belongs with the transaction's own
-    // category: it is the delivery charge, the tip or the rounding.
     final total = ((transaction['amount_minor'] as num?) ?? 0).toInt();
-    final covered = groups.values.fold<int>(0, (sum, value) => sum + value);
-    final remainder = total - covered;
-    if (remainder != 0) {
-      groups[fallback] = (groups[fallback] ?? 0) + remainder;
-    }
-    groups.removeWhere((_, value) => value == 0);
+    final groups = splitAmounts(
+      [
+        for (final item in bill.items)
+          (
+            (item.categoryName?.trim().isNotEmpty ?? false)
+                ? item.categoryName!.trim()
+                : fallback,
+            item.amountMinor,
+          ),
+      ],
+      totalMinor: total,
+      fallback: fallback,
+    );
     if (groups.length < 2) return 0;
 
-    await _client.rpc('reverse_transaction', params: {
+    // One call: the original is reversed and the new entries written
+    // together, or nothing changes.
+    final written = await _client.rpc('split_transaction', params: {
       'p_transaction_id': transaction['id'],
-      'p_reason': 'Split into categories from the bill',
+      'p_entries': [
+        for (final entry in groups.entries)
+          {'category': entry.key, 'amount_minor': entry.value},
+      ],
     });
-
-    final baseDescription =
-        transaction['description']?.toString().trim() ?? '';
-    final rows = <Map<String, dynamic>>[
-      for (final entry in groups.entries)
-        {
-          'household_id': transaction['household_id'],
-          'transaction_type': transaction['transaction_type'],
-          'account_id': transaction['account_id'],
-          'transfer_account_id': transaction['transfer_account_id'],
-          'amount_minor': entry.value,
-          'currency_code': transaction['currency_code'],
-          'category_name': entry.key,
-          'description': baseDescription.isEmpty
-              ? entry.key
-              : '$baseDescription · ${entry.key}',
-          'transaction_date': transaction['transaction_date'],
-          'created_by': user.id,
-        },
-    ];
-    await _client.from('transactions').insert(rows);
-    return rows.length;
+    return written is num ? written.toInt() : groups.length;
   }
 }

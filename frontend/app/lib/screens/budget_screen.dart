@@ -238,18 +238,21 @@ class _BudgetScreenState extends State<BudgetScreen> {
           'budget: all queries',
           () => Future.wait<Object?>([
                 _loadBudgetRows(),
-                _client
-                    .from('transactions')
-                    .select(
-                      'id, transaction_type, amount_minor, currency_code, '
-                      'category_name, description, transaction_date, '
-                      'reversal_of_id',
-                    )
-                    .eq('household_id', transactionWorkspaceId)
-                    .eq('transaction_type', 'expense')
-                    .gte('transaction_date', _monthStart)
-                    .lte('transaction_date', _monthEnd)
-                    .order('transaction_date', ascending: false),
+                _fetchAll((from, to) async =>
+                    List<Map<String, dynamic>>.from(await _client
+                        .from('transactions')
+                        .select(
+                          'id, transaction_type, amount_minor, currency_code, '
+                          'category_name, description, transaction_date, '
+                          'reversal_of_id',
+                        )
+                        .eq('household_id', transactionWorkspaceId)
+                        .eq('transaction_type', 'expense')
+                        .gte('transaction_date', _monthStart)
+                        .lte('transaction_date', _monthEnd)
+                        .order('transaction_date', ascending: false)
+                        .order('id')
+                        .range(from, to))),
                 // All reversal links, so an original expense is excluded even
                 // when its reversal was recorded in a different month.
                 _fetchAll((from, to) async =>
@@ -2831,7 +2834,7 @@ class _IncomePlanDialogState extends State<_IncomePlanDialog> {
   }
 
   void _submit() {
-    final value = double.tryParse(_controller.text.trim());
+    final value = double.tryParse(_controller.text.trim().replaceAll(',', ''));
     if (value == null || !value.isFinite || value < 0) {
       setState(() => _error = 'Enter an amount of zero or more.');
       return;

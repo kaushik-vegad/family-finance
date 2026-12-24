@@ -10,6 +10,7 @@ import '../models/recurring_transaction.dart';
 import '../models/reminders.dart';
 import '../services/recurring_transaction_service.dart';
 import '../services/reminder_service.dart';
+import '../services/transaction_queries.dart';
 import '../widgets/skeleton.dart';
 
 /// Bills, EMIs and recurring payments that need you, with the thing to do
@@ -238,15 +239,7 @@ class _RemindersScreenState extends State<RemindersScreen> {
           }
         }
         if (counts.isNotEmpty) {
-          final people = await client
-              .from('profiles')
-              .select('id, display_name')
-              .inFilter('id', counts.keys.toList());
-          final display = {
-            for (final p in people)
-              p['id'].toString():
-                  (p['display_name']?.toString() ?? '').trim(),
-          };
+          final display = await fetchMemberNames(client, widget.householdId);
           for (final who in counts.keys) {
             final name = display[who] ?? '';
             final n = counts[who]!;

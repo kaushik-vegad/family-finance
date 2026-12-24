@@ -462,8 +462,10 @@ class _TransactionDialogState extends State<TransactionDialog> {
     String? problem;
     if (source == null) {
       problem = 'Choose an account.';
-    } else if (amount == null || amount <= 0) {
+    } else if (amount == null || !amount.isFinite || amount <= 0) {
       problem = 'Enter an amount greater than zero.';
+    } else if (amount > 1e13) {
+      problem = 'That amount is too large.';
     } else if (transfer && _targetId == null) {
       problem = 'Choose the account to transfer to.';
     } else if (!transfer && _twoStep && (_subCategory ?? '').trim().isEmpty) {

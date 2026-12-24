@@ -107,3 +107,11 @@
 - Do not remove actual Family members just for testing.
 
 These remaining checks are not represented as completed.
+
+## Code Review Fixes
+
+- Migration: `20261228000100_code_review_fixes.sql`
+- Status: written and verified on a local scratch database. Not yet applied to Supabase.
+- Verify with `bash tools/verify_statements_local.sh` (runs `verify_code_review_fixes.sql`).
+- Back up first, apply this migration, then install the matching app version. The older app keeps working on the updated database; the newer app needs this migration.
+- Actual member removal is now verified locally, including moving a Personal goal and cancelling unused invites.

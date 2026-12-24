@@ -9,6 +9,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../services/bill_service.dart';
 import '../services/category_service.dart';
 import '../services/recurring_transaction_service.dart';
+import '../services/transaction_queries.dart';
 import '../theme/app_theme.dart';
 import '../widgets/category_field.dart';
 
@@ -100,12 +101,9 @@ class _TransactionDetailsScreenState extends State<TransactionDetailsScreen> {
       return;
     }
     try {
-      final row = await client
-          .from('profiles')
-          .select('display_name')
-          .eq('id', who)
-          .maybeSingle();
-      final name = row?['display_name']?.toString().trim() ?? '';
+      final names = await fetchMemberNames(client,
+          _row['household_id']?.toString() ?? widget.householdId);
+      final name = names[who] ?? '';
       if (mounted) {
         setState(() => _addedBy = name.isEmpty ? 'Someone else' : name);
       }

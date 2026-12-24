@@ -40,6 +40,7 @@ import '../services/bill_picker.dart';
 import '../services/category_service.dart';
 import '../widgets/category_field.dart' show categoryIconForName;
 import '../services/statement_import_service.dart';
+import '../services/transaction_queries.dart';
 import '../widgets/account_dialogs.dart';
 import '../widgets/add_transaction_chooser.dart';
 import '../widgets/dashboard_cards.dart';
@@ -352,18 +353,18 @@ class _DashboardScreenState extends State<DashboardScreen> {
             .eq('household_id', householdId)
             .order('transaction_date', ascending: false)
             .limit(100)),
-        timed('  this month', () => _client
-            .from('transactions')
-            .select(
-                'id, transaction_type, amount_minor, currency_code, category_name, transaction_date, reversal_of_id')
-            .eq('household_id', householdId)
-            .gte('transaction_date', monthStart)
-            .order('transaction_date', ascending: false)),
-        timed('  reversals', () => _client
-            .from('transactions')
-            .select('reversal_of_id')
-            .eq('household_id', householdId)
-            .not('reversal_of_id', 'is', null)),
+        timed('  this month', () => fetchAllPages((from, to) async =>
+            List<Map<String, dynamic>>.from(await _client
+                .from('transactions')
+                .select(
+                    'id, transaction_type, amount_minor, currency_code, category_name, transaction_date, reversal_of_id')
+                .eq('household_id', householdId)
+                .gte('transaction_date', monthStart)
+                .order('transaction_date', ascending: false)
+                .order('id')
+                .range(from, to)))),
+        timed('  reversals',
+            () => fetchReversalRows(_client, householdId.toString())),
       ]));
 
       mark('dashboard: data in hand');
@@ -612,16 +613,19 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final start = DateTime(now.year, now.month - 1, 1);
     final end = DateTime(now.year, now.month, 0);
     try {
-      final rows = await _client
-          .from('transactions')
-          .select('id, transaction_type, amount_minor, currency_code, '
-              'transaction_date, reversal_of_id')
-          .eq('household_id', householdId)
-          .eq('transaction_type', 'expense')
-          .gte('transaction_date', DateFormat('yyyy-MM-dd').format(start))
-          .lte('transaction_date', DateFormat('yyyy-MM-dd').format(end));
+      final rows = await fetchAllPages((first, last) async =>
+          List<Map<String, dynamic>>.from(await _client
+              .from('transactions')
+              .select('id, transaction_type, amount_minor, currency_code, '
+                  'transaction_date, reversal_of_id')
+              .eq('household_id', householdId)
+              .eq('transaction_type', 'expense')
+              .gte('transaction_date', DateFormat('yyyy-MM-dd').format(start))
+              .lte('transaction_date', DateFormat('yyyy-MM-dd').format(end))
+              .order('id')
+              .range(first, last)));
       final daily = dailyTotalsMinor(
-        rows: [for (final r in rows) Map<String, dynamic>.from(r)],
+        rows: rows,
         month: start,
         type: 'expense',
         currency: _household?['base_currency']?.toString() ?? 'INR',
@@ -685,14 +689,21 @@ class _DashboardScreenState extends State<DashboardScreen> {
     }
   }
 
-  /// This month's budgets, for Home's budget line.
+  /// This month's budgets, for Home's budget line: the workspace's own ones,
+  /// in its own currency. Personal budgets kept in a family workspace are
+  /// about other spending.
   Future<void> _loadBudgetLine(String householdId) async {
+    final scope =
+        _household?['workspace_type'] == 'personal' ? 'personal' : 'family';
+    final currency = _household?['base_currency']?.toString() ?? 'INR';
     try {
       final rows = await _client
           .from('budgets')
           .select('category_name, limit_minor')
           .eq('household_id', householdId)
-          .eq('month_start', _monthStart());
+          .eq('month_start', _monthStart())
+          .eq('plan_scope', scope)
+          .eq('currency_code', currency);
       if (!mounted || _selectedHouseholdId != householdId) return;
       final categories = <String>{};
       var limit = 0;
@@ -704,6 +715,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       var spent = 0;
       for (final row in _monthlyTransactions) {
         if (row['transaction_type'] != 'expense' ||
+            row['currency_code'] != currency ||
             row['reversal_of_id'] != null ||
             _reversedTransactionIds.contains(row['id']?.toString())) {
           continue;
@@ -1638,26 +1650,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
           .select('user_id, role')
           .eq('household_id', household['id'])
           .order('role');
-      final memberIds =
-          memberRows.map((row) => row['user_id'].toString()).toList();
-      final names = <String, String>{};
-      try {
-        if (memberIds.isNotEmpty) {
-          final profileRows = await _client
-              .from('profiles')
-              .select('id, display_name')
-              .inFilter('id', memberIds);
-          for (final profile in profileRows) {
-            final id = profile['id']?.toString();
-            final name = profile['display_name']?.toString();
-            if (id != null && name != null && name.trim().isNotEmpty) {
-              names[id] = name;
-            }
-          }
-        }
-      } catch (_) {
-        // Member IDs and roles remain available even if profile names are hidden by RLS.
-      }
+      final names =
+          await fetchMemberNames(_client, household['id'].toString());
       if (!mounted) return;
       final me = _client.auth.currentUser?.id;
       final members = [

@@ -78,6 +78,35 @@ void main() {
     expect(shareAcross([100], 0), [100]);
   });
 
+  group('splitAmounts', () {
+    test('delivery goes to the entry\'s own category', () {
+      expect(
+        splitAmounts([('Clothing', 40000), ('Toys', 10000)],
+            totalMinor: 54000, fallback: 'Shopping'),
+        {'Clothing': 40000, 'Toys': 10000, 'Shopping': 4000},
+      );
+    });
+
+    test('a discount is shared and never makes an amount negative', () {
+      final split = splitAmounts([('Clothing', 70000), ('Toys', 10000)],
+          totalMinor: 60000, fallback: 'Groceries');
+      expect(split, {'Clothing': 52500, 'Toys': 7500});
+    });
+
+    test('odd amounts still add up exactly', () {
+      final split = splitAmounts([('A', 333), ('B', 333), ('C', 335)],
+          totalMinor: 1000, fallback: 'A');
+      expect(split.values.fold<int>(0, (s, v) => s + v), 1000);
+      expect(split.values.every((v) => v > 0), isTrue);
+    });
+
+    test('nothing to split without lines, or with one category', () {
+      expect(splitAmounts([], totalMinor: 100, fallback: 'A'), isEmpty);
+      expect(splitAmounts([('B', 60), ('B', 30)], totalMinor: 100, fallback: 'A'),
+          isEmpty);
+    });
+  });
+
   group('planBillEntries', () {
     List<ReviewLine> bill() => [
           line('Milk', 27200, 'Milk & Vegetables'),

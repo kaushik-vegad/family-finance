@@ -600,17 +600,18 @@ class _StatementImportScreenState extends State<StatementImportScreen> {
       _importing = true;
       _progress = 0;
     });
+    final ordered = inSavingOrder(chosen);
     final result = await _service.importDrafts(
       householdId: widget.householdId,
       accountId: accountId,
       currency: _currency,
-      drafts: chosen,
+      drafts: ordered,
       onProgress: (done, total) {
         if (mounted) setState(() => _progress = done / total);
       },
     );
 
-    final savedRows = result.ok ? chosen : chosen.sublist(0, result.imported);
+    final savedRows = result.ok ? ordered : ordered.sublist(0, result.imported);
     final saved = summariseDrafts(savedRows);
     final duplicates =
         _drafts.where((d) => d.status == DraftStatus.duplicate).length;

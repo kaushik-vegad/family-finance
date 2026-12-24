@@ -323,7 +323,7 @@ ParsedAmount? parseStatementAmount(String text) {
   if (value.isEmpty) return null;
 
   String? marker;
-  final suffix = RegExp(r'\s*\b(dr|cr|debit|credit)\.?\s*$', caseSensitive: false)
+  final suffix = RegExp(r'\s*(?<![a-z])(dr|cr|debit|credit)\.?\s*$', caseSensitive: false)
       .firstMatch(value);
   final prefix = RegExp(r'^\s*(dr|cr|debit|credit)\.?\s+', caseSensitive: false)
       .firstMatch(value);
@@ -336,7 +336,7 @@ ParsedAmount? parseStatementAmount(String text) {
   }
 
   value = value
-      .replaceAll(RegExp(r'\b(rs|inr)\b\.?', caseSensitive: false), '')
+      .replaceAll(RegExp(r'(?<![a-z])(rs|inr)(?![a-z])\.?', caseSensitive: false), '')
       .replaceAll('₹', '')
       .replaceAll(',', '')
       .replaceAll(RegExp(r'\s'), '');
@@ -358,6 +358,8 @@ ParsedAmount? parseStatementAmount(String text) {
   final m = RegExp(r'^(\d*)(?:\.(\d*))?$').firstMatch(value);
   if (m == null || (m[1]!.isEmpty && (m[2] ?? '').isEmpty)) return null;
 
+  // More digits than any amount has: a card, account or reference number.
+  if (m[1]!.length > 13) return null;
   final whole = m[1]!.isEmpty ? 0 : int.parse(m[1]!);
   var fraction = m[2] ?? '';
   var roundUp = false;
@@ -833,6 +835,23 @@ class ImportDraft {
   String? note;
 
   bool get needsCategory => category.trim().isEmpty;
+}
+
+/// [drafts] in the order to save them: oldest first and, within a day, money
+/// in before money out, as many statements list the newest first. Saved the
+/// other way, spending could be refused because the salary that paid for it
+/// had not been saved yet.
+List<ImportDraft> inSavingOrder(List<ImportDraft> drafts) {
+  final indexed = [for (var i = 0; i < drafts.length; i++) (i, drafts[i])];
+  indexed.sort((a, b) {
+    final byDate = a.$2.row.date!.compareTo(b.$2.row.date!);
+    if (byDate != 0) return byDate;
+    if (a.$2.row.moneyOut != b.$2.row.moneyOut) {
+      return a.$2.row.moneyOut ? 1 : -1;
+    }
+    return a.$1.compareTo(b.$1);
+  });
+  return [for (final (_, draft) in indexed) draft];
 }
 
 /// Builds the preview from parsed rows.

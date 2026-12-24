@@ -40,11 +40,51 @@ void main() {
       expect(parseStatementAmount('40 CREDIT')!.marker, 'cr');
     });
 
+    test('markers and currency with no space', () {
+      expect(parseStatementAmount('1,200.00Cr')!.minor, 120000);
+      expect(parseStatementAmount('1,200.00Cr')!.marker, 'cr');
+      expect(parseStatementAmount('500.00DR')!.marker, 'dr');
+      expect(minor('Rs500'), 50000);
+      expect(minor('INR500'), 50000);
+    });
+
+    test('a long reference number is not an amount', () {
+      expect(parseStatementAmount('12345678901234567890123'), isNull);
+      expect(parseStatementAmount('4111111111111111'), isNull);
+    });
+
     test('not a number', () {
       expect(parseStatementAmount(''), isNull);
       expect(parseStatementAmount('abc'), isNull);
       expect(parseStatementAmount('-'), isNull);
     });
+  });
+
+  test('saves oldest first, money in before money out on the same day', () {
+    ImportDraft draft(int day, {required bool out, String text = ''}) =>
+        ImportDraft(
+          row: ImportRow(
+            lineNumber: day,
+            raw: const [],
+            date: DateTime(2026, 11, day),
+            description: text,
+            amountMinor: 100,
+            moneyOut: out,
+          ),
+          status: DraftStatus.ready,
+          include: true,
+          type: out ? 'expense' : 'income',
+          category: '',
+          source: CategorySource.none,
+        );
+    final ordered = inSavingOrder([
+      draft(20, out: true, text: 'newest'),
+      draft(5, out: true, text: 'first spend'),
+      draft(5, out: true, text: 'second spend'),
+      draft(5, out: false, text: 'salary'),
+    ]);
+    expect([for (final d in ordered) d.row.description],
+        ['salary', 'first spend', 'second spend', 'newest']);
   });
 
   group('dates', () {

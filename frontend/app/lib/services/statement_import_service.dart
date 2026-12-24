@@ -176,7 +176,8 @@ class StatementImportService {
     return result;
   }
 
-  /// Saves the ticked rows in batches of 200. Stops at the first failed batch;
+  /// Saves the ticked rows, in the order given (see [inSavingOrder]), up to
+  /// 1000 in one go. Each batch is saved whole or not at all. Stops at the first failed batch;
   /// rows before it stay saved, and importing the same file again skips them as
   /// duplicates.
   Future<ImportResult> importDrafts({
@@ -226,8 +227,8 @@ class StatementImportService {
     ];
 
     var done = 0;
-    for (var start = 0; start < rows.length; start += 200) {
-      final end = start + 200 < rows.length ? start + 200 : rows.length;
+    for (var start = 0; start < rows.length; start += 1000) {
+      final end = start + 1000 < rows.length ? start + 1000 : rows.length;
       try {
         await _client.from('transactions').insert(rows.sublist(start, end));
       } on PostgrestException catch (error) {

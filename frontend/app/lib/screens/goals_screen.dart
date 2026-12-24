@@ -413,54 +413,20 @@ class _GoalsScreenState extends State<GoalsScreen> {
 
     try {
       final day = DateFormat('yyyy-MM-dd').format(result.contributionDate);
-      String? transferId;
-      if (result.method == 'moved' || result.method == 'invested') {
-        // A real transfer, so the account balances follow the money.
-        final saved = await _client
-            .from('transactions')
-            .insert({
-              'household_id': widget.householdId,
-              'transaction_type': 'transfer',
-              'account_id': result.fromAccountId,
-              'transfer_account_id': result.toAccountId,
-              'amount_minor': result.amountMinor,
-              'currency_code': _selectedCurrency,
-              'category_name': 'Transfer',
-              'description': 'Goal: ${goal['name'] ?? ''}',
-              'transaction_date': day,
-              'created_by': _client.auth.currentUser!.id,
-            })
-            .select('id')
-            .single();
-        transferId = saved['id']?.toString();
-      }
-      final id = await _client.rpc('add_goal_contribution', params: {
+      // One call: the transfer, the contribution and the link between them
+      // are saved together, or nothing is.
+      await _client.rpc('record_goal_contribution', params: {
         'p_goal_id': goal['id'],
         'p_amount_minor': result.amountMinor,
         'p_contribution_date': day,
         'p_note': result.note.isEmpty ? null : result.note,
+        'p_method': result.method,
+        'p_from_account_id': result.fromAccountId,
+        'p_to_account_id': result.toAccountId,
       });
-      var linked = true;
-      if (result.method != null && id != null) {
-        try {
-          await _client.rpc('link_goal_contribution', params: {
-            'p_contribution_id': id.toString(),
-            'p_account_id': result.method == 'set_aside'
-                ? result.fromAccountId
-                : result.toAccountId,
-            'p_method': result.method,
-            'p_transaction_id': transferId,
-          });
-        } on PostgrestException {
-          linked = false;
-        }
-      }
-      _show(linked
-          ? result.method == 'set_aside'
-              ? 'Set aside. It is no longer counted as money to spend.'
-              : 'Added to the goal.'
-          : 'Added to the goal. Run the latest database update to keep '
-              'which account it is in.');
+      _show(result.method == 'set_aside'
+          ? 'Set aside. It is no longer counted as money to spend.'
+          : 'Added to the goal.');
       await _loadData();
     } on PostgrestException catch (error) {
       _show(error.message);
@@ -1606,7 +1572,7 @@ class _GoalDialogState extends State<_GoalDialog> {
 
   void _save() {
     final name = _name.text.trim();
-    final parsed = double.tryParse(_target.text.trim());
+    final parsed = double.tryParse(_target.text.trim().replaceAll(',', ''));
     if (name.length < 2 || name.length > 100) {
       setState(
           () => _validationError = 'Enter a goal name (2–100 characters).');
@@ -1856,7 +1822,7 @@ class _ContributionDialogState extends State<_ContributionDialog> {
   }
 
   void _save() {
-    final parsed = double.tryParse(_amount.text.trim());
+    final parsed = double.tryParse(_amount.text.trim().replaceAll(',', ''));
     if (parsed == null ||
         !parsed.isFinite ||
         parsed <= 0 ||
@@ -2181,7 +2147,7 @@ class _MilestoneDialogState extends State<_MilestoneDialog> {
 
   void _save() {
     final title = _title.text.trim();
-    final parsed = double.tryParse(_amount.text.trim());
+    final parsed = double.tryParse(_amount.text.trim().replaceAll(',', ''));
     if (title.length < 2 || title.length > 100) {
       setState(() =>
           _validationError = 'Enter a milestone name (2–100 characters).');

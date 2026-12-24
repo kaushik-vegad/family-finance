@@ -1,5 +1,6 @@
 import 'package:intl/intl.dart';
 import '../models/money_format.dart';
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
@@ -7,6 +8,7 @@ import '../theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../services/transaction_queries.dart';
 import '../widgets/skeleton.dart';
 
 /// When work could become optional: the result first, then what it is
@@ -147,19 +149,23 @@ class _FirePlanningScreenState extends State<FirePlanningScreen> {
     try {
       final now = DateTime.now();
       String day(DateTime d) => DateFormat('yyyy-MM-dd').format(d);
-      final rows = await _client
-          .from('transactions')
-          .select('id, amount_minor, reversal_of_id, transaction_date')
-          .eq('household_id', widget.householdId)
-          .eq('transaction_type', 'expense')
-          .eq('currency_code', currency)
-          .gte('transaction_date', day(DateTime(now.year, now.month - 6, 1)))
-          .lt('transaction_date', day(DateTime(now.year, now.month, 1)))
-          .limit(10000);
-      final reversed = {
-        for (final r in rows)
-          if (r['reversal_of_id'] != null) r['reversal_of_id'].toString(),
-      };
+      final client = _client;
+      final start = day(DateTime(now.year, now.month - 6, 1));
+      final end = day(DateTime(now.year, now.month, 1));
+      final (rows, reversed) = await (
+        fetchAllPages((first, last) async => List<Map<String, dynamic>>.from(
+            await client
+                .from('transactions')
+                .select('id, amount_minor, reversal_of_id, transaction_date')
+                .eq('household_id', widget.householdId)
+                .eq('transaction_type', 'expense')
+                .eq('currency_code', currency)
+                .gte('transaction_date', start)
+                .lt('transaction_date', end)
+                .order('id')
+                .range(first, last))),
+        fetchReversedIds(client, widget.householdId),
+      ).wait;
       var total = 0;
       final months = <int>{};
       for (final r in rows) {

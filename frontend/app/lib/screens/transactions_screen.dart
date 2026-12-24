@@ -244,6 +244,9 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
           .eq('household_id', widget.householdId)
           .order('transaction_date', ascending: false)
           .order('created_at', ascending: false)
+          // Imported rows share a date and a time: without this, a page
+          // could repeat one entry and miss another.
+          .order('id', ascending: false)
           .range(offset, offset + _pageSize - 1);
       // On a fresh load the reversal links go out at the same time as the
       // page, not after it.
