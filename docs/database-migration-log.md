@@ -138,3 +138,11 @@ These remaining checks are not represented as completed.
 - Verify with `bash tools/verify_statements_local.sh` (runs `supabase/tests/verify_join_without_code.sql`).
 - Invites are matched to the signed-in person's confirmed email. Keep "Confirm email" switched on in Supabase.
 - Codes sent by the older app keep working in the older app, and show as a Join button in the new one.
+
+## New Version Message, Live Updates and Invite Emails
+
+- Migration: `20270101000100_release_live_and_invite_email.sql`
+- Status: written and verified on a local scratch database. Not yet applied to Supabase.
+- Verify with `bash tools/verify_statements_local.sh` (runs `supabase/tests/verify_release_live_and_invite_email.sql`).
+- Adds `accounts` and `transactions` to the `supabase_realtime` publication; row rules still decide who hears about a row.
+- Goes with the `send-invite` Edge Function (see `docs/RELEASE.md`). Without it, invites work and are sent by hand.

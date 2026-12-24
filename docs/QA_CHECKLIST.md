@@ -167,6 +167,9 @@ Cross-check the same month across screens — the numbers must agree.
 - [ ] **O1** Create a Family Workspace from the ⋮ menu.
 - [ ] **O2** Invite the second user by email → "Invite ready"; Send message opens the share menu with their email in the text.
 - [ ] **O3** On the other phone, sign in with that email → Home shows the invite; Join opens the family workspace. Decline removes it.
+- [ ] The invited person also gets an email, with "Invite emailed" shown to you.
+- [ ] Both phones open on the family workspace: an expense added on one shows on the other's Home within a few seconds. A private account's entries do not cause anything on the other phone.
+- [ ] After `tools/announce_release.sql` with a higher number, Home shows "Version ... is ready"; Update opens the link; Later hides it.
 - [ ] **O4** A shared account added by you is visible to them.
 - [ ] **O5** **Your personal accounts are NOT visible to them** — check carefully.
 - [ ] **O6** Their personal accounts are not visible to you.

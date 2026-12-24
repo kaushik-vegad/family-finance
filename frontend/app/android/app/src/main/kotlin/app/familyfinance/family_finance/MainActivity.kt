@@ -1,6 +1,7 @@
 package app.familyfinance.family_finance
 
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.view.WindowManager
 import io.flutter.embedding.android.FlutterActivity
@@ -28,10 +29,10 @@ class MainActivity : FlutterActivity() {
         paymentReminders = PaymentReminders(this, flutterEngine.dartExecutor.binaryMessenger)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "family_finance/share")
             .setMethodCallHandler { call, result ->
-                if (call.method == "text") {
-                    result.success(shareText(call.argument<String>("text") ?: ""))
-                } else {
-                    result.notImplemented()
+                when (call.method) {
+                    "text" -> result.success(shareText(call.argument<String>("text") ?: ""))
+                    "open" -> result.success(openLink(call.argument<String>("url") ?: ""))
+                    else -> result.notImplemented()
                 }
             }
     }
@@ -43,6 +44,17 @@ class MainActivity : FlutterActivity() {
             .putExtra(Intent.EXTRA_TEXT, text)
         return try {
             startActivity(Intent.createChooser(send, null))
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /** Opens a web address in the browser. Only secure ones. */
+    private fun openLink(url: String): Boolean {
+        if (!url.startsWith("https://")) return false
+        return try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
             true
         } catch (_: Exception) {
             false

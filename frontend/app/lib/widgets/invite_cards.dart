@@ -11,8 +11,9 @@ Future<void> shareInvite(
   required String email,
 }) async {
   final messenger = ScaffoldMessenger.of(context);
-  final opened = await InviteService()
-      .share(inviteMessage(workspace: workspace, email: email));
+  final service = InviteService();
+  final opened = await service
+      .share(await service.messageFor(workspace: workspace, email: email));
   if (!opened) {
     messenger.showSnackBar(const SnackBar(
         content: Text('Message copied. Paste it in WhatsApp or email.')));

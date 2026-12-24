@@ -119,4 +119,7 @@ fi
 if [ -f "$ROOT/supabase/tests/verify_join_without_code.sql" ]; then
   run_checks verify_join_without_code.sql "join without a code checks" "ALL JOIN WITHOUT CODE CHECKS PASSED"
 fi
+if [ -f "$ROOT/supabase/tests/verify_release_live_and_invite_email.sql" ]; then
+  run_checks verify_release_live_and_invite_email.sql "release, live and email checks" "ALL RELEASE, LIVE AND EMAIL CHECKS PASSED"
+fi
 echo "OK: all checks passed (throwaway database removed)."

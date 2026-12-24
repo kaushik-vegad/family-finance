@@ -71,6 +71,27 @@ much faster than the debug build.
 3. In Supabase: Authentication > URL Configuration. Set **Site URL** to your
    `pages.dev` address and add it to **Redirect URLs**.
 
+## Tell family about a new version
+
+1. Raise the version in `frontend/app/pubspec.yaml`. The number after `+` must
+   go up, and the APK must be signed with the same key.
+2. Build the APK and put it where the link points (a Google Drive file shared
+   with "Anyone with the link", for example).
+3. Run `tools/announce_release.sql` in the Supabase SQL Editor with the new
+   numbers and link. Older versions then show "Version ... is ready" on Home,
+   and invite messages carry the link.
+
+## Invite emails (once)
+
+1. Supabase > Edge Functions > Secrets: add `INVITE_SMTP_USER` (the Gmail
+   address) and `INVITE_SMTP_PASSWORD` (a Google app password).
+2. Supabase > Edge Functions > Deploy a new function > Via Editor. Name it
+   `send-invite`, paste `supabase/functions/send-invite/index.ts`, deploy. Leave
+   JWT verification on.
+
+If an email does not arrive, look at the function's logs: `EAUTH` means the app
+password is wrong. The invite itself works without the email.
+
 ## 5. GitHub secrets (only for the workflows)
 
 Settings > Secrets and variables > Actions:

@@ -46,6 +46,7 @@ Reviewed SECURITY DEFINER functions include:
 - accept_household_invite
 - answer_household_invite, my_household_invites (only for the invited, confirmed email; keep "Confirm email" on in Supabase)
 - invite_household_member
+- prepare_invite_email (called by the send-invite function as the person inviting; needs an open invite; daily limits: 10 per person, 3 per address, 100 in all)
 - create_household
 - create_household_invite
 - remove_household_member

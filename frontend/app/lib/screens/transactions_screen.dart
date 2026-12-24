@@ -17,6 +17,7 @@ import 'transaction_details_screen.dart';
 import '../services/category_service.dart';
 import '../widgets/category_field.dart';
 import '../widgets/skeleton.dart';
+import '../services/live_updates.dart';
 import '../services/local_snapshot.dart';
 import '../services/perf_log.dart';
 import '../widgets/load_on_scroll.dart';
@@ -98,6 +99,24 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
     _showKept();
     _loadTransactions(reset: true);
     _loadCategoryGroups();
+    LiveUpdates.instance.changes.addListener(_onLiveChange);
+  }
+
+  /// Someone else changed something. The list stays where it is until the
+  /// person asks for the new one.
+  void _onLiveChange() {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+        content: const Text('Your family changed something here.'),
+        action: SnackBarAction(
+          label: 'Show',
+          onPressed: () {
+            if (mounted) _loadTransactions(reset: true);
+          },
+        ),
+      ));
   }
 
   /// Each category's main category, for filtering by a whole group.
@@ -199,6 +218,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
 
   @override
   void dispose() {
+    LiveUpdates.instance.changes.removeListener(_onLiveChange);
     _searchController.dispose();
     super.dispose();
   }

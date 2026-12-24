@@ -81,6 +81,9 @@ class _MembersSheetState extends State<MembersSheet> {
 
   /// Who was just invited.
   String? _readyFor;
+
+  /// Whether they also got an email.
+  bool _emailed = false;
   late List<MemberRow> _members = widget.members;
 
   /// Invites sent and not used yet.
@@ -176,11 +179,12 @@ class _MembersSheetState extends State<MembersSheet> {
     }
     setState(() => _busy = true);
     try {
-      await InviteService().invite(
+      final emailed = await InviteService().invite(
           householdId: widget.householdId, email: email, role: _role);
       if (!mounted) return;
       setState(() {
         _readyFor = email;
+        _emailed = emailed;
         _email.clear();
       });
       _loadInvites();
@@ -402,13 +406,16 @@ class _MembersSheetState extends State<MembersSheet> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('Invite ready for $_readyFor',
+                  Text(
+                      _emailed
+                          ? 'Invite emailed to $_readyFor'
+                          : 'Invite ready for $_readyFor',
                       style: const TextStyle(fontWeight: FontWeight.w700)),
                   const SizedBox(height: 4),
-                  const Text(
+                  Text(
                     'They will see a Join button when they sign in with that '
-                    'email. Send them a message so they know.',
-                    style: TextStyle(color: AppColors.inkSoft, fontSize: 12),
+                    'email. ${_emailed ? 'You can send a message as well.' : 'Send them a message so they know.'}',
+                    style: const TextStyle(color: AppColors.inkSoft, fontSize: 12),
                   ),
                   const SizedBox(height: 8),
                   FilledButton.icon(

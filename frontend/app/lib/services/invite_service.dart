@@ -2,11 +2,8 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'app_release_service.dart';
 import 'perf_log.dart';
-
-/// A link where family can get the app, added to the invite message. Leave it
-/// empty to send the message without one.
-const inviteAppLink = '';
 
 /// An invite waiting for the signed-in person.
 class WorkspaceInvite {
@@ -42,11 +39,12 @@ class WorkspaceInvite {
       };
 }
 
-/// The message sent to someone who has been invited.
+/// The message sent to someone who has been invited. [appLink] is where to get
+/// the app, when known.
 String inviteMessage({
   required String workspace,
   required String email,
-  String appLink = inviteAppLink,
+  String appLink = '',
 }) =>
     'I have invited you to "$workspace" on Family Finance.\n\n'
     '${appLink.isEmpty ? '' : 'Get the app: $appLink\n'}'
@@ -85,7 +83,9 @@ class InviteService {
         params: {'p_invite_id': invite.id, 'p_join': false});
   }
 
-  Future<void> invite({
+  /// Creates the invite and emails it. Returns whether the email was sent;
+  /// if not, the invite is there all the same.
+  Future<bool> invite({
     required String householdId,
     required String email,
     required String role,
@@ -95,6 +95,28 @@ class InviteService {
       'p_email': email,
       'p_role': role,
     });
+    try {
+      final response = await _client.functions.invoke('send-invite', body: {
+        'household_id': householdId,
+        'email': email,
+      }).timeout(const Duration(seconds: 30));
+      final data = response.data;
+      if (data is Map && data['sent'] == true) return true;
+      noteProblem('invites: email', data ?? 'no answer');
+    } catch (error) {
+      noteProblem('invites: email', error);
+    }
+    return false;
+  }
+
+  /// The message for this invite, with the link to the app if there is one.
+  Future<String> messageFor(
+      {required String workspace, required String email}) async {
+    final release = await AppReleaseService().newest();
+    return inviteMessage(
+        workspace: workspace,
+        email: email,
+        appLink: release?.downloadUrl ?? '');
   }
 
   /// Opens the phone's share menu (WhatsApp, Messages, email). Returns false

@@ -25,7 +25,10 @@ import '../models/reminders.dart';
 import '../services/bill_service.dart';
 import '../services/on_device_ai.dart';
 import '../models/usage_ranking.dart';
+import '../models/app_release.dart';
+import '../services/app_release_service.dart';
 import '../services/invite_service.dart';
+import '../services/live_updates.dart';
 import '../services/local_snapshot.dart';
 import '../widgets/skeleton.dart';
 import '../services/perf_log.dart';
@@ -50,6 +53,7 @@ import '../widgets/dashboard_cards.dart';
 import '../widgets/invite_cards.dart';
 import '../widgets/invite_dialog.dart';
 import '../widgets/transaction_dialog.dart';
+import '../widgets/update_card.dart';
 import '../models/credit_card_math.dart';
 import '../services/investment_service.dart';
 import '../services/recurring_transaction_service.dart';
@@ -86,6 +90,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   /// Family Workspaces this person has been invited to, shown on Home.
   List<WorkspaceInvite> _invites = const [];
+
+  /// A newer version of the app, when there is one.
+  AppRelease? _newVersion;
 
   /// What is due in the next two weeks, for Home's Needs attention and
   /// Coming up.
@@ -285,7 +292,19 @@ class _DashboardScreenState extends State<DashboardScreen> {
     _refresh();
     _loadProfileSummary();
     _loadInvites();
+    _loadNewVersion();
     _maybeShowWelcome();
+    LiveUpdates.instance.changes.addListener(_onLiveChange);
+  }
+
+  /// Someone else in the family added or changed something.
+  void _onLiveChange() {
+    if (mounted) _refresh();
+  }
+
+  Future<void> _loadNewVersion() async {
+    final release = await AppReleaseService().update();
+    if (mounted) setState(() => _newVersion = release);
   }
 
   Future<void> _loadInvites() async {
@@ -301,6 +320,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   @override
   void dispose() {
+    LiveUpdates.instance.changes.removeListener(_onLiveChange);
+    LiveUpdates.instance.stop();
     _accountSearchController.dispose();
     super.dispose();
   }
@@ -330,6 +351,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final household = _household;
     final user = _client.auth.currentUser;
     if (household == null || user == null) return;
+    LiveUpdates.instance.watch(household['workspace_type'] == 'family'
+        ? household['id'].toString()
+        : null);
     // Show the last figures kept on the phone straight away, if the ones on
     // screen are not this workspace's.
     if (!_hasData) await _restoreSnapshot();
@@ -1572,7 +1596,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     if (result == null) return;
     try {
       final workspace = _household!['name']?.toString() ?? 'Family Workspace';
-      await InviteService().invite(
+      final emailed = await InviteService().invite(
         householdId: _household!['id'].toString(),
         email: result.email,
         role: result.role,
@@ -1581,9 +1605,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
       final share = await showDialog<bool>(
         context: context,
         builder: (dialogContext) => AlertDialog(
-          title: const Text('Invite ready'),
+          title: Text(emailed ? 'Invite emailed' : 'Invite ready'),
           content: Text('${result.email} will see a Join button when they sign '
-              'in with that email. Send them a message so they know.\n\n'
+              'in with that email. '
+              '${emailed ? 'You can send a message as well.' : 'Send them a message so they know.'}\n\n'
               'The invite is open for 7 days.'),
           actions: [
             TextButton(
@@ -2142,6 +2167,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     return RefreshIndicator(
       onRefresh: () async {
         _loadInvites();
+        _loadNewVersion();
         await _refresh(postDueRecurring: true);
       },
       child: Center(
@@ -2151,6 +2177,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
             key: const PageStorageKey<String>('dashboard-page-list'),
             padding: const EdgeInsets.fromLTRB(20, 18, 20, 100),
             children: [
+              if (_newVersion case final release?) ...[
+                UpdateCard(
+                  release: release,
+                  onLater: () {
+                    setState(() => _newVersion = null);
+                    AppReleaseService().later(release);
+                  },
+                ),
+                const SizedBox(height: 14),
+              ],
               for (final invite in _invites) ...[
                 InviteCard(
                   key: ValueKey(invite.id),
