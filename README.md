@@ -18,7 +18,7 @@ This patch replaces the six Dart files supplied for review and includes the revi
 - Default the dashboard to the user's Personal Workspace.
 - Switch between Personal and Family Workspaces.
 - Create a new Family Workspace without converting the Personal Workspace.
-- Join an existing Family Workspace using an invitation code.
+- Join an existing Family Workspace with the Join button shown to the invited email address.
 - Show Family invitation and member-management actions only in a Family Workspace for owners/admins.
 - Present Personal accounts only inside the Personal Workspace; Family accounts are shared accounts.
 - Allow a new budget, savings goal or FIRE plan in a Family Workspace to be marked Personal or Family.

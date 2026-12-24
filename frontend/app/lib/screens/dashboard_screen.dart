@@ -25,6 +25,7 @@ import '../models/reminders.dart';
 import '../services/bill_service.dart';
 import '../services/on_device_ai.dart';
 import '../models/usage_ranking.dart';
+import '../services/invite_service.dart';
 import '../services/local_snapshot.dart';
 import '../widgets/skeleton.dart';
 import '../services/perf_log.dart';
@@ -45,6 +46,7 @@ import '../services/transaction_queries.dart';
 import '../widgets/account_dialogs.dart';
 import '../widgets/add_transaction_chooser.dart';
 import '../widgets/dashboard_cards.dart';
+import '../widgets/invite_cards.dart';
 import '../widgets/invite_dialog.dart';
 import '../widgets/transaction_dialog.dart';
 import '../models/credit_card_math.dart';
@@ -79,6 +81,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
   FinanceSection _activeSection = FinanceSection.dashboard;
   List<Map<String, dynamic>> _accounts = [];
   int _urgentReminders = 0;
+
+  /// Family Workspaces this person has been invited to, shown on Home.
+  List<WorkspaceInvite> _invites = const [];
 
   /// What is due in the next two weeks, for Home's Needs attention and
   /// Coming up.
@@ -277,7 +282,19 @@ class _DashboardScreenState extends State<DashboardScreen> {
         (personalWorkspace ?? _households.first)['id'] as String;
     _refresh();
     _loadProfileSummary();
+    _loadInvites();
     _maybeShowWelcome();
+  }
+
+  Future<void> _loadInvites() async {
+    final invites = await InviteService().waitingForMe();
+    if (mounted) setState(() => _invites = invites);
+  }
+
+  Future<void> _joined(String householdId) async {
+    _show('You joined the Family Workspace.');
+    await _reloadWorkspaces(selectWorkspaceId: householdId);
+    await _loadInvites();
   }
 
   @override
@@ -1520,32 +1537,34 @@ class _DashboardScreenState extends State<DashboardScreen> {
         context: context, builder: (_) => const InviteDialog());
     if (result == null) return;
     try {
-      final token = await _client.rpc('create_household_invite', params: {
-        'p_household_id': _household!['id'],
-        'p_email': result.email,
-        'p_role': result.role,
-      });
+      final workspace = _household!['name']?.toString() ?? 'Family Workspace';
+      await InviteService().invite(
+        householdId: _household!['id'].toString(),
+        email: result.email,
+        role: result.role,
+      );
       if (!mounted) return;
-      await showDialog<void>(
+      final share = await showDialog<bool>(
         context: context,
         builder: (dialogContext) => AlertDialog(
-          title: const Text('Invitation created'),
-          content: SelectableText(
-              'Share this one-time invitation code with ${result.email}:\n\n$token\n\nIt expires in 7 days. The invited person must sign in using the invited email address.'),
+          title: const Text('Invite ready'),
+          content: Text('${result.email} will see a Join button when they sign '
+              'in with that email. Send them a message so they know.\n\n'
+              'The invite is open for 7 days.'),
           actions: [
             TextButton(
-                onPressed: () async {
-                  await Clipboard.setData(
-                      ClipboardData(text: token.toString()));
-                  if (dialogContext.mounted) Navigator.pop(dialogContext);
-                },
-                child: const Text('Copy code')),
-            FilledButton(
-                onPressed: () => Navigator.pop(dialogContext),
+                onPressed: () => Navigator.pop(dialogContext, false),
                 child: const Text('Done')),
+            FilledButton.icon(
+                onPressed: () => Navigator.pop(dialogContext, true),
+                icon: const Icon(Icons.share_rounded, size: 18),
+                label: const Text('Send message')),
           ],
         ),
       );
+      if (share == true && mounted) {
+        await shareInvite(context, workspace: workspace, email: result.email);
+      }
     } on PostgrestException catch (error) {
       _show(error.message);
     } catch (error) {
@@ -1617,6 +1636,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         },
       ),
     );
+    await _loadInvites();
   }
 
   /// New users see the welcome once: only a Personal Workspace, no accounts
@@ -2086,7 +2106,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   Widget _dashboardContent({required String currency, required bool isWide}) {
     return RefreshIndicator(
-      onRefresh: () => _refresh(postDueRecurring: true),
+      onRefresh: () async {
+        _loadInvites();
+        await _refresh(postDueRecurring: true);
+      },
       child: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 1180),
@@ -2094,6 +2117,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
             key: const PageStorageKey<String>('dashboard-page-list'),
             padding: const EdgeInsets.fromLTRB(20, 18, 20, 100),
             children: [
+              for (final invite in _invites) ...[
+                InviteCard(
+                  key: ValueKey(invite.id),
+                  invite: invite,
+                  onJoined: _joined,
+                  onGone: _loadInvites,
+                ),
+                const SizedBox(height: 14),
+              ],
               _summarySection(currency),
               ..._attentionAndComingUp(currency),
               const SizedBox(height: 14),

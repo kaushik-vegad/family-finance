@@ -14,6 +14,7 @@ class InviteDialog extends StatefulWidget {
 class _InviteDialogState extends State<InviteDialog> {
   final _email = TextEditingController();
   String _role = 'member';
+  String? _error;
   @override
   void dispose() {
     _email.dispose();
@@ -27,7 +28,9 @@ class _InviteDialogState extends State<InviteDialog> {
           TextField(
               controller: _email,
               keyboardType: TextInputType.emailAddress,
-              decoration: const InputDecoration(labelText: 'Email address')),
+              autocorrect: false,
+              decoration: InputDecoration(
+                  labelText: 'Their email', errorText: _error)),
           const SizedBox(height: 12),
           DropdownButtonFormField<String>(
               initialValue: _role,
@@ -49,11 +52,15 @@ class _InviteDialogState extends State<InviteDialog> {
               child: const Text('Cancel')),
           FilledButton(
               onPressed: () {
-                final email = _email.text.trim();
-                if (!email.contains('@')) return;
+                final email = _email.text.trim().toLowerCase();
+                if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(email)) {
+                  setState(() =>
+                      _error = 'Enter the email they sign in with.');
+                  return;
+                }
                 Navigator.pop(context, InviteInput(email: email, role: _role));
               },
-              child: const Text('Create invitation'))
+              child: const Text('Invite'))
         ],
       );
 }

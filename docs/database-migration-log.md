@@ -127,6 +127,14 @@ These remaining checks are not represented as completed.
 ## Family Controls, Goal Undo and Faster Home
 
 - Migration: `20261230000100_family_controls_and_goal_undo.sql`
-- Status: written and verified on a local scratch database. Not yet applied to Supabase.
+- Status: applied to Supabase on 24 December 2026.
 - Verify with `bash tools/verify_statements_local.sh` (runs `supabase/tests/verify_family_controls_and_goal_undo.sql`).
 - The database checks (`verify_*.sql`) now live in `supabase/tests/`.
+
+## Join Without a Code
+
+- Migration: `20261231000100_join_without_code.sql`
+- Status: written and verified on a local scratch database. Not yet applied to Supabase.
+- Verify with `bash tools/verify_statements_local.sh` (runs `supabase/tests/verify_join_without_code.sql`).
+- Invites are matched to the signed-in person's confirmed email. Keep "Confirm email" switched on in Supabase.
+- Codes sent by the older app keep working in the older app, and show as a Join button in the new one.

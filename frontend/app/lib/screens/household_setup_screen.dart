@@ -1,5 +1,7 @@
 import '../models/money_format.dart';
+import '../services/invite_service.dart';
 import '../theme/app_theme.dart';
+import '../widgets/invite_cards.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -31,8 +33,8 @@ class HouseholdSetupScreen extends StatelessWidget {
         body: SafeArea(
           child: WorkspaceSetupView(
             title: 'Welcome',
-            subtitle: 'Create a Family Workspace, or join one with the code '
-                'someone sent you.',
+            subtitle: 'Create a Family Workspace, or join one you have been '
+                'invited to.',
             onReady: (id, {required created}) => _open(context, id),
             showSignOut: true,
           ),
@@ -73,19 +75,26 @@ class WorkspaceSetupView extends StatefulWidget {
 
 class _WorkspaceSetupViewState extends State<WorkspaceSetupView> {
   final _name = TextEditingController();
-  final _code = TextEditingController();
   late String _currency = _currencies.contains(widget.defaultCurrency)
       ? widget.defaultCurrency
       : 'INR';
   bool _creating = false;
-  bool _joining = false;
+  bool _checking = false;
+  List<WorkspaceInvite> _invites = const [];
 
-  bool get _busy => _creating || _joining;
+  bool get _busy => _creating;
+
+  String? get _myEmail => Supabase.instance.client.auth.currentUser?.email;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadInvites();
+  }
 
   @override
   void dispose() {
     _name.dispose();
-    _code.dispose();
     super.dispose();
   }
 
@@ -114,24 +123,14 @@ class _WorkspaceSetupViewState extends State<WorkspaceSetupView> {
     }
   }
 
-  Future<void> _join() async {
-    final code = _code.text.trim();
-    if (code.length < 32) {
-      _message('Paste the whole invite code. It is a long code.');
-      return;
-    }
-    setState(() => _joining = true);
-    try {
-      final id = await Supabase.instance.client
-          .rpc('accept_household_invite', params: {'p_token': code});
-      widget.onReady(id.toString(), created: false);
-    } on PostgrestException catch (error) {
-      _message(error.message);
-    } catch (error) {
-      _message('Could not join the workspace: $error');
-    } finally {
-      if (mounted) setState(() => _joining = false);
-    }
+  Future<void> _loadInvites() async {
+    setState(() => _checking = true);
+    final invites = await InviteService().waitingForMe();
+    if (!mounted) return;
+    setState(() {
+      _invites = invites;
+      _checking = false;
+    });
   }
 
   Widget _iconBox(IconData icon, Color background, Color color) => Container(
@@ -219,6 +218,15 @@ class _WorkspaceSetupViewState extends State<WorkspaceSetupView> {
                 style:
                     const TextStyle(color: AppColors.inkSoft, fontSize: 14.5)),
             const SizedBox(height: 20),
+            for (final invite in _invites) ...[
+              InviteCard(
+                key: ValueKey(invite.id),
+                invite: invite,
+                onJoined: (id) async => widget.onReady(id, created: false),
+                onGone: _loadInvites,
+              ),
+              const SizedBox(height: 14),
+            ],
             if (widget.onStart != null) ...[
               SoftCard(
                 padding: EdgeInsets.zero,
@@ -292,44 +300,43 @@ class _WorkspaceSetupViewState extends State<WorkspaceSetupView> {
               ),
             ),
             const SizedBox(height: 14),
-            SoftCard(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  _cardHead(
-                    Icons.mail_outline_rounded,
-                    const Color(0xFFE0F2FE),
-                    const Color(0xFF0369A1),
-                    'Join with a code',
-                    'Someone sent you an invite',
-                  ),
-                  const SizedBox(height: 14),
-                  TextField(
-                    controller: _code,
-                    enabled: !_busy,
-                    decoration: const InputDecoration(
-                      labelText: 'Invite code',
-                      hintText: 'Paste the code here',
-                      helperText:
-                          'The invite must be for the email you signed in with.',
+            if (_invites.isEmpty)
+              SoftCard(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _cardHead(
+                      Icons.mail_outline_rounded,
+                      const Color(0xFFE0F2FE),
+                      const Color(0xFF0369A1),
+                      'Join your family',
+                      _checking
+                          ? 'Looking for invites…'
+                          : 'No invite found yet',
                     ),
-                  ),
-                  const SizedBox(height: 12),
-                  SizedBox(
-                    height: 46,
-                    child: OutlinedButton(
-                      style: OutlinedButton.styleFrom(
-                        shape: buttonShape,
-                        backgroundColor: Colors.white,
+                    const SizedBox(height: 12),
+                    Text(
+                      'Ask them to invite ${_myEmail ?? 'your email address'}. '
+                      'The invite then shows here and on Home.',
+                      style: const TextStyle(
+                          color: AppColors.inkSoft, fontSize: 13),
+                    ),
+                    const SizedBox(height: 12),
+                    SizedBox(
+                      height: 46,
+                      child: OutlinedButton(
+                        style: OutlinedButton.styleFrom(
+                          shape: buttonShape,
+                          backgroundColor: Colors.white,
+                        ),
+                        onPressed: _busy || _checking ? null : _loadInvites,
+                        child: Text(_checking ? 'Checking…' : 'Check again'),
                       ),
-                      onPressed: _busy ? null : _join,
-                      child: Text(_joining ? 'Joining…' : 'Join'),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ),
             if (widget.showSignOut) ...[
               const SizedBox(height: 18),
               Center(

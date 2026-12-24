@@ -1,9 +1,10 @@
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../services/invite_service.dart';
 import '../services/perf_log.dart';
 import '../theme/app_theme.dart';
+import 'invite_cards.dart';
 
 /// One person in the workspace, as the Members page shows them.
 class MemberRow {
@@ -77,8 +78,9 @@ class _MembersSheetState extends State<MembersSheet> {
   final _email = TextEditingController();
   String _role = 'member';
   bool _busy = false;
-  String? _code;
-  String? _codeFor;
+
+  /// Who was just invited.
+  String? _readyFor;
   late List<MemberRow> _members = widget.members;
 
   /// Invites sent and not used yet.
@@ -111,8 +113,8 @@ class _MembersSheetState extends State<MembersSheet> {
       await Supabase.instance.client.rpc('cancel_household_invite',
           params: {'p_invite_id': invite['id']});
       _show('Invite for ${invite['invite_email']} cancelled.');
-      if (mounted && _codeFor == invite['invite_email']) {
-        setState(() => _code = null);
+      if (mounted && _readyFor == invite['invite_email']) {
+        setState(() => _readyFor = null);
       }
     } on PostgrestException catch (error) {
       _show(error.message);
@@ -163,6 +165,9 @@ class _MembersSheetState extends State<MembersSheet> {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
   }
 
+  Future<void> _share(String email) =>
+      shareInvite(context, workspace: widget.householdName, email: email);
+
   Future<void> _invite() async {
     final email = _email.text.trim().toLowerCase();
     if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(email)) {
@@ -171,15 +176,11 @@ class _MembersSheetState extends State<MembersSheet> {
     }
     setState(() => _busy = true);
     try {
-      final token =
-          await Supabase.instance.client.rpc('create_household_invite', params: {
-        'p_household_id': widget.householdId,
-        'p_email': email,
-        'p_role': _role,
-      });
+      await InviteService().invite(
+          householdId: widget.householdId, email: email, role: _role);
+      if (!mounted) return;
       setState(() {
-        _code = token.toString();
-        _codeFor = email;
+        _readyFor = email;
         _email.clear();
       });
       _loadInvites();
@@ -390,7 +391,7 @@ class _MembersSheetState extends State<MembersSheet> {
               ],
             ),
           ),
-          if (_code != null) ...[
+          if (_readyFor != null) ...[
             const SizedBox(height: 12),
             Container(
               padding: const EdgeInsets.all(14),
@@ -401,26 +402,19 @@ class _MembersSheetState extends State<MembersSheet> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('Invite ready for $_codeFor',
+                  Text('Invite ready for $_readyFor',
                       style: const TextStyle(fontWeight: FontWeight.w700)),
                   const SizedBox(height: 4),
-                  SelectableText(_code!,
-                      style: const TextStyle(
-                          fontFamily: 'monospace', fontSize: 12.5)),
-                  const SizedBox(height: 4),
                   const Text(
-                    'Ends in 7 days. Send it on WhatsApp; they sign in with '
-                    'that email and enter it under Join with a code.',
+                    'They will see a Join button when they sign in with that '
+                    'email. Send them a message so they know.',
                     style: TextStyle(color: AppColors.inkSoft, fontSize: 12),
                   ),
                   const SizedBox(height: 8),
-                  OutlinedButton.icon(
-                    onPressed: () async {
-                      await Clipboard.setData(ClipboardData(text: _code!));
-                      _show('Code copied.');
-                    },
-                    icon: const Icon(Icons.copy_rounded, size: 18),
-                    label: const Text('Copy code'),
+                  FilledButton.icon(
+                    onPressed: () => _share(_readyFor!),
+                    icon: const Icon(Icons.share_rounded, size: 18),
+                    label: const Text('Send message'),
                   ),
                 ],
               ),
@@ -445,9 +439,20 @@ class _MembersSheetState extends State<MembersSheet> {
                       subtitle: Text(
                           '${_roleLook(invite['invited_role']?.toString() ?? '').$1}'
                           '${_endsIn(invite['expires_at'])}'),
-                      trailing: TextButton(
-                        onPressed: () => _cancelInvite(invite),
-                        child: const Text('Cancel'),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          IconButton(
+                            tooltip: 'Send message',
+                            onPressed: () => _share(
+                                invite['invite_email']?.toString() ?? ''),
+                            icon: const Icon(Icons.share_rounded, size: 20),
+                          ),
+                          TextButton(
+                            onPressed: () => _cancelInvite(invite),
+                            child: const Text('Cancel'),
+                          ),
+                        ],
                       ),
                     ),
                 ],
@@ -493,7 +498,7 @@ class _MembersSheetState extends State<MembersSheet> {
                     style: FilledButton.styleFrom(
                         shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(14))),
-                    child: Text(_busy ? 'Creating…' : 'Create invite code'),
+                    child: Text(_busy ? 'Inviting…' : 'Invite'),
                   ),
                 ),
               ],

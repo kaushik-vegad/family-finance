@@ -44,6 +44,8 @@ Normal client access to financial transactions is append-only. Corrections use c
 
 Reviewed SECURITY DEFINER functions include:
 - accept_household_invite
+- answer_household_invite, my_household_invites (only for the invited, confirmed email; keep "Confirm email" on in Supabase)
+- invite_household_member
 - create_household
 - create_household_invite
 - remove_household_member

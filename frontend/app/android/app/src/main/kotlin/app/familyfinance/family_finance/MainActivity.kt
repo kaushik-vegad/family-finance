@@ -1,9 +1,11 @@
 package app.familyfinance.family_finance
 
+import android.content.Intent
 import android.os.Bundle
 import android.view.WindowManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
     private var onDeviceAi: OnDeviceAi? = null
@@ -20,6 +22,27 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         onDeviceAi = OnDeviceAi(flutterEngine.dartExecutor.binaryMessenger)
         snapshotCrypto = SnapshotCrypto(flutterEngine.dartExecutor.binaryMessenger)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "family_finance/share")
+            .setMethodCallHandler { call, result ->
+                if (call.method == "text") {
+                    result.success(shareText(call.argument<String>("text") ?: ""))
+                } else {
+                    result.notImplemented()
+                }
+            }
+    }
+
+    /** Opens the phone's share menu. False when it could not be opened. */
+    private fun shareText(text: String): Boolean {
+        val send = Intent(Intent.ACTION_SEND)
+            .setType("text/plain")
+            .putExtra(Intent.EXTRA_TEXT, text)
+        return try {
+            startActivity(Intent.createChooser(send, null))
+            true
+        } catch (_: Exception) {
+            false
+        }
     }
 
     override fun onDestroy() {

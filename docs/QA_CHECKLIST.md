@@ -162,8 +162,8 @@ Cross-check the same month across screens — the numbers must agree.
 ## O. Family workspace and sharing (do this with the second account)
 
 - [ ] **O1** Create a Family Workspace from the ⋮ menu.
-- [ ] **O2** Invite the second user by email → an invite code is produced.
-- [ ] **O3** On the other phone, join with that code → they see the family workspace.
+- [ ] **O2** Invite the second user by email → "Invite ready"; Send message opens the share menu with their email in the text.
+- [ ] **O3** On the other phone, sign in with that email → Home shows the invite; Join opens the family workspace. Decline removes it.
 - [ ] **O4** A shared account added by you is visible to them.
 - [ ] **O5** **Your personal accounts are NOT visible to them** — check carefully.
 - [ ] **O6** Their personal accounts are not visible to you.

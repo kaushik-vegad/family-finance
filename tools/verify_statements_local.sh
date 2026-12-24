@@ -48,7 +48,7 @@ create role authenticated nologin;
 create role service_role nologin;
 create role supabase_admin nologin;
 grant usage on schema public, extensions to anon, authenticated, service_role;
-create table auth.users(id uuid primary key default gen_random_uuid(), email text, raw_user_meta_data jsonb);
+create table auth.users(id uuid primary key default gen_random_uuid(), email text, raw_user_meta_data jsonb, email_confirmed_at timestamptz default now());
 create function auth.uid() returns uuid language sql stable as
   $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
 grant usage on schema auth to authenticated, anon, service_role;
@@ -115,5 +115,8 @@ if [ -f "$ROOT/supabase/tests/verify_india_dates.sql" ]; then
 fi
 if [ -f "$ROOT/supabase/tests/verify_family_controls_and_goal_undo.sql" ]; then
   run_checks verify_family_controls_and_goal_undo.sql "family and goal undo checks" "ALL FAMILY AND GOAL UNDO CHECKS PASSED"
+fi
+if [ -f "$ROOT/supabase/tests/verify_join_without_code.sql" ]; then
+  run_checks verify_join_without_code.sql "join without a code checks" "ALL JOIN WITHOUT CODE CHECKS PASSED"
 fi
 echo "OK: all checks passed (throwaway database removed)."
