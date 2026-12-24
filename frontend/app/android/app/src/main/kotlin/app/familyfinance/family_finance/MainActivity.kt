@@ -10,6 +10,8 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : FlutterActivity() {
     private var onDeviceAi: OnDeviceAi? = null
     private var snapshotCrypto: SnapshotCrypto? = null
+    private var fingerprint: Fingerprint? = null
+    private var paymentReminders: PaymentReminders? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -22,6 +24,8 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         onDeviceAi = OnDeviceAi(flutterEngine.dartExecutor.binaryMessenger)
         snapshotCrypto = SnapshotCrypto(flutterEngine.dartExecutor.binaryMessenger)
+        fingerprint = Fingerprint(this, flutterEngine.dartExecutor.binaryMessenger)
+        paymentReminders = PaymentReminders(this, flutterEngine.dartExecutor.binaryMessenger)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "family_finance/share")
             .setMethodCallHandler { call, result ->
                 if (call.method == "text") {
@@ -45,7 +49,20 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        paymentReminders?.answered(requestCode)
+    }
+
     override fun onDestroy() {
+        fingerprint?.close()
+        fingerprint = null
+        paymentReminders?.close()
+        paymentReminders = null
         onDeviceAi?.close()
         onDeviceAi = null
         snapshotCrypto?.close()

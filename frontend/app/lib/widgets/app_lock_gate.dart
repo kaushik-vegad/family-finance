@@ -7,6 +7,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../models/app_lock.dart';
 import '../services/app_lock_service.dart';
+import '../services/fingerprint_service.dart';
 import '../services/perf_log.dart';
 
 /// Covers the app with a PIN screen when the app lock is on: when the app is
@@ -207,6 +208,51 @@ class _LockScreenState extends State<LockScreen> {
     // Out of tries already, and the app was closed before it signed out.
     if (_attempts.isOut) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _signOut());
+    } else if (AppLockService.instance.fingerprintOn) {
+      _offerFingerprint();
+    }
+  }
+
+  static const _fingerprint = FingerprintService();
+
+  /// Shows the fingerprint key, which opens the prompt again.
+  bool _fingerprintReady = false;
+  bool _prompting = false;
+
+  Future<void> _offerFingerprint() async {
+    final available = await _fingerprint.available();
+    // The lock can go again at once, when the time away was short.
+    await Future<void>.delayed(const Duration(milliseconds: 150));
+    if (!mounted || !available) return;
+    setState(() => _fingerprintReady = true);
+    await _askFingerprint();
+  }
+
+  Future<void> _askFingerprint() async {
+    if (_prompting || _checking || _attempts.isOut) return;
+    _prompting = true;
+    final answer = await _fingerprint.ask();
+    _prompting = false;
+    // Too many wrong PINs meanwhile: only signing in again helps.
+    if (!mounted || _attempts.isOut) return;
+    switch (answer) {
+      case FingerprintAnswer.ok:
+        _attempts.reset();
+        unawaited(AppLockService.instance.saveFailedAttempts(0));
+        widget.onUnlocked();
+      case FingerprintAnswer.changed:
+        setState(() {
+          _fingerprintReady = false;
+          _message = 'The fingerprints on this phone changed. Enter your PIN, '
+              'then turn this on again in Settings.';
+        });
+        try {
+          await AppLockService.instance.setFingerprint(false);
+        } catch (failure) {
+          noteProblem('app lock gate: fingerprint off', failure);
+        }
+      case FingerprintAnswer.no:
+        break;
     }
   }
 
@@ -385,8 +431,9 @@ class _LockScreenState extends State<LockScreen> {
                             ),
                             const SizedBox(height: 28),
                             _dots(),
-                            SizedBox(
-                              height: 40,
+                            ConstrainedBox(
+                              constraints:
+                                  const BoxConstraints(minHeight: 40),
                               child: _message == null
                                   ? null
                                   : Padding(
@@ -476,7 +523,14 @@ class _LockScreenState extends State<LockScreen> {
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             // Keeps the 0 under the 8, the way a phone's own keypad sits.
-            _blank(),
+            if (_fingerprintReady)
+              _action(
+                icon: Icons.fingerprint_rounded,
+                onTap: _askFingerprint,
+                semantics: 'Unlock with your fingerprint',
+              )
+            else
+              _blank(),
             _key('0'),
             _action(
               icon: Icons.backspace_outlined,

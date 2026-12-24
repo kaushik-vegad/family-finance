@@ -96,6 +96,8 @@ class AppLockService {
 
   static String _settingsKey(String userId) => 'app_lock.settings.$userId';
   static String _failedKey(String userId) => 'app_lock.failed.$userId';
+  static String _fingerprintKey(String userId) =>
+      'app_lock.fingerprint.$userId';
 
   /// Saved in place of the settings when the lock is turned off, so that an
   /// older setting in the account is not picked up again.
@@ -190,7 +192,29 @@ class AppLockService {
     await _save(current.withTimeout(minutes));
   }
 
-  Future<void> turnOff() => _save(null);
+  Future<void> turnOff() async {
+    await _save(null);
+    await setFingerprint(false);
+  }
+
+  /// Whether a fingerprint may be used in place of the PIN on this phone.
+  bool get fingerprintOn {
+    final userId = _userId;
+    return userId != null &&
+        settings.value != null &&
+        _prefs?.getBool(_fingerprintKey(userId)) == true;
+  }
+
+  Future<void> setFingerprint(bool on) async {
+    final userId = _userId;
+    if (userId == null) return;
+    final prefs = _prefs ??= await SharedPreferences.getInstance();
+    if (on) {
+      await prefs.setBool(_fingerprintKey(userId), true);
+    } else {
+      await prefs.remove(_fingerprintKey(userId));
+    }
+  }
 
   /// "Forgot PIN": the password is asked for next, and then a new PIN can be
   /// chosen. Without this the forgotten one would be asked for again.
@@ -199,6 +223,7 @@ class AppLockService {
     try {
       await _write(userId, null);
       await _prefs?.remove(_failedKey(userId));
+      await _prefs?.remove(_fingerprintKey(userId));
     } catch (failure) {
       noteProblem('app lock: forgetPin', failure);
       // The old PIN simply stays.

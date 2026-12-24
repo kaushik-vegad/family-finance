@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../models/app_lock.dart';
 import '../services/app_lock_service.dart';
+import '../services/fingerprint_service.dart';
 import 'settings_section.dart';
 
 /// Turn the app lock on or off, change the PIN and choose when it locks.
@@ -16,12 +17,32 @@ class AppLockSettingsCard extends StatefulWidget {
 
 class _AppLockSettingsCardState extends State<AppLockSettingsCard> {
   final AppLockService _service = AppLockService.instance;
+  static const _fingerprint = FingerprintService();
   bool _busy = false;
+  bool _hasFingerprint = false;
 
   @override
   void initState() {
     super.initState();
     _service.settings.addListener(_changed);
+    _fingerprint.available().then((has) {
+      if (mounted) setState(() => _hasFingerprint = has);
+    });
+  }
+
+  Future<void> _setFingerprint(bool on) async {
+    if (on) {
+      setState(() => _busy = true);
+      final answer = await _fingerprint.turnOn();
+      if (!mounted) return;
+      setState(() => _busy = false);
+      if (answer != FingerprintAnswer.ok) {
+        _toast('Fingerprint unlock was not turned on.');
+        return;
+      }
+    }
+    await _run(() => _service.setFingerprint(on),
+        on ? 'Fingerprint unlock is on.' : 'Fingerprint unlock is off.');
   }
 
   @override
@@ -141,6 +162,32 @@ class _AppLockSettingsCardState extends State<AppLockSettingsCard> {
                   ),
                 ),
               ),
+              if (_hasFingerprint) ...[
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    const Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('Unlock with fingerprint',
+                              style: TextStyle(fontWeight: FontWeight.w600)),
+                          Text(
+                              'Any fingerprint set up on this phone can open '
+                              'the app. The PIN keeps working.',
+                              style: TextStyle(
+                                  color: AppColors.inkSoft, fontSize: 12.5)),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Switch(
+                      value: _service.fingerprintOn,
+                      onChanged: _busy ? null : _setFingerprint,
+                    ),
+                  ],
+                ),
+              ],
               const SizedBox(height: 12),
               Row(
                 children: [

@@ -10,8 +10,10 @@ import '../models/cash_forecast.dart' show forecastDate;
 import '../models/recurring_transaction.dart';
 import '../models/reminders.dart';
 import '../services/recurring_transaction_service.dart';
+import '../services/reminder_alert_service.dart';
 import '../services/reminder_service.dart';
 import '../services/transaction_queries.dart';
+import '../widgets/reminder_alert_card.dart';
 import '../widgets/skeleton.dart';
 
 /// Bills, EMIs and recurring payments that need you, with the thing to do
@@ -651,6 +653,10 @@ class _RemindersScreenState extends State<RemindersScreen> {
                 subtitle: 'Bills, EMIs and things that need you.',
               ),
               const SizedBox(height: 14),
+              if (ReminderAlertService.instance.supported) ...[
+                const ReminderAlertCard(),
+                const SizedBox(height: 14),
+              ],
               if (needsYou.isEmpty)
                 SoftCard(
                   padding: const EdgeInsets.all(20),

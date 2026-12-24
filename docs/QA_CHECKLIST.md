@@ -25,6 +25,9 @@ a screenshot if it looks wrong. "Pass" for the rest is enough.
 - [ ] **A5** Settings → App lock → turn on, set a PIN. Close, reopen → asks for the PIN.
 - [ ] **A6** Wrong PIN refuses; correct PIN opens. Enter two wrong PINs, close the app fully, reopen: the tries left carry on from there.
 - [ ] **A7** Leave the app for a few minutes, come back → asks for the PIN again.
+- [ ] Settings → App lock → **Unlock with fingerprint** on. Lock, reopen → the prompt opens the app; "Use PIN" goes back to the keypad.
+- [ ] Add a new fingerprint in the phone's settings → the app asks for the PIN and turns fingerprint unlock off.
+- [ ] Notifications → **Remind me on this phone** on, allow it, **Try it** → a notification shows. With a bill due tomorrow, one shows around the chosen hour, also after a phone restart.
 - [ ] **A8** Rotate the phone on the dashboard → layout adapts, nothing cut off.
 
 ## B. Accounts

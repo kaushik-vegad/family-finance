@@ -7,6 +7,7 @@ import 'app.dart';
 import 'services/app_lock_service.dart';
 import 'services/local_snapshot.dart';
 import 'services/perf_log.dart';
+import 'services/reminder_alert_service.dart';
 import 'services/network_client_stub.dart'
     if (dart.library.io) 'services/network_client_io.dart';
 
@@ -32,10 +33,12 @@ Future<void> main() async {
               ));
       configured = true;
       // However someone signs out (the menu, the lock screen, too many wrong
-      // PINs), the figures kept on this phone go with them.
+      // PINs), the figures and reminders kept on this phone
+      // go with them.
       Supabase.instance.client.auth.onAuthStateChange.listen((state) {
         if (state.event == AuthChangeEvent.signedOut) {
           const LocalSnapshot().clearAll();
+          unawaited(ReminderAlertService.instance.signedOut());
         }
       });
     } catch (error) {

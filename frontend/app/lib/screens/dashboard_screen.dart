@@ -29,6 +29,7 @@ import '../services/invite_service.dart';
 import '../services/local_snapshot.dart';
 import '../widgets/skeleton.dart';
 import '../services/perf_log.dart';
+import '../services/reminder_alert_service.dart';
 import '../services/reminder_service.dart';
 import 'statement_import_screen.dart';
 import '../models/bill_category.dart';
@@ -56,6 +57,7 @@ import '../theme/app_theme.dart';
 import '../widgets/finance_sidebar.dart';
 import '../widgets/members_sheet.dart';
 import '../widgets/phone_nav_bar.dart';
+import '../widgets/reminder_alert_card.dart';
 import '../models/daily_totals.dart';
 import 'cash_flow_screen.dart';
 import 'budget_screen.dart';
@@ -624,10 +626,42 @@ class _DashboardScreenState extends State<DashboardScreen> {
         _urgentReminders = count;
         _upcoming = soon;
       });
+      unawaited(ReminderAlertService.instance.update(householdId, data,
+          [for (final h in _households) h['id'].toString()]));
+      if (soon.isNotEmpty) unawaited(_offerReminders());
     } catch (failure) {
       noteProblem('dashboard: loadReminderBadge', failure);
       // The bell is a convenience; never let it break the dashboard.
     }
+  }
+
+  /// Offered once, when there is something to be reminded about.
+  Future<void> _offerReminders() async {
+    final alerts = ReminderAlertService.instance;
+    if (!await alerts.shouldOffer() || !mounted) return;
+    // Not on top of another page or dialog; the next refresh asks again.
+    if (ModalRoute.of(context)?.isCurrent != true) return;
+    await alerts.markOffered();
+    if (!mounted) return;
+    final yes = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Remind you about payments?'),
+        content: const Text(
+            'This phone can show a message at 9 am the day before a bill or '
+            'EMI is due, and on the day. You can change this under '
+            'Notifications.'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Not now')),
+          FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('Remind me')),
+        ],
+      ),
+    );
+    if (yes == true && mounted) await turnOnReminders(context);
   }
 
   Future<void> _loadLastMonthSpend(String householdId) async {
