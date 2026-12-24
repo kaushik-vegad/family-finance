@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:ui' as ui;
+import '../services/perf_log.dart';
 import '../models/money_format.dart';
 import 'package:intl/intl.dart';
 import '../theme/app_theme.dart';
@@ -96,7 +97,8 @@ class _ForecastScreenState extends State<ForecastScreen> {
           if (custom != null) _bufferCustom = custom;
         });
       }
-    } catch (_) {
+    } catch (failure) {
+      noteProblem('forecast: initState', failure);
       // Defaults stay.
     }
   }
@@ -110,7 +112,8 @@ class _ForecastScreenState extends State<ForecastScreen> {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(_bufferModeKey, mode);
       await prefs.setInt(_bufferCustomKey, custom);
-    } catch (_) {
+    } catch (failure) {
+      noteProblem('forecast: saveBuffer', failure);
       // Used for now even if it cannot be remembered.
     }
   }
@@ -153,7 +156,8 @@ class _ForecastScreenState extends State<ForecastScreen> {
       }
       final count = months.isEmpty ? 1 : months.length;
       if (mounted) setState(() => _usualMonthly = total ~/ count);
-    } catch (_) {
+    } catch (failure) {
+      noteProblem('forecast: loadUsualSpending', failure);
       if (mounted) setState(() => _usualMonthly = 0);
     }
   }
@@ -219,13 +223,15 @@ class _ForecastScreenState extends State<ForecastScreen> {
       ];
       try {
         statements = await _statementService.loadOpenStatements(cardIds);
-      } catch (_) {
+      } catch (failure) {
+        noteProblem('forecast: load', failure);
         missing = true;
       }
       var loanDetails = <Map<String, dynamic>>[];
       try {
         loanDetails = await _loanService.loadDetails(widget.householdId);
-      } catch (_) {
+      } catch (failure) {
+        noteProblem('forecast: load', failure);
         // Loans may not be installed yet; the forecast works without them.
       }
       if (!mounted) return;

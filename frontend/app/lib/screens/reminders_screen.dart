@@ -1,3 +1,4 @@
+import '../services/perf_log.dart';
 import '../models/money_format.dart';
 import 'package:intl/intl.dart';
 import '../theme/app_theme.dart';
@@ -133,7 +134,8 @@ class _RemindersScreenState extends State<RemindersScreen> {
         if (until.compareTo(today) > 0) kept[entry.substring(0, at)] = until;
       }
       return kept;
-    } catch (_) {
+    } catch (failure) {
+      noteProblem('reminders: loadLater', failure);
       return const {};
     }
   }
@@ -146,7 +148,8 @@ class _RemindersScreenState extends State<RemindersScreen> {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setStringList(_laterKey,
           [for (final e in next.entries) '${e.key}|${e.value}']);
-    } catch (_) {
+    } catch (failure) {
+      noteProblem('reminders: hideUntilTomorrow', failure);
       // Only hidden for now if it cannot be remembered.
     }
     if (!mounted) return;
@@ -161,7 +164,9 @@ class _RemindersScreenState extends State<RemindersScreen> {
             final prefs = await SharedPreferences.getInstance();
             await prefs.setStringList(_laterKey,
                 [for (final e in back.entries) '${e.key}|${e.value}']);
-          } catch (_) {}
+          } catch (failure) {
+            noteProblem('reminders: hideUntilTomorrow', failure);
+          }
         },
       ),
     ));
@@ -212,7 +217,8 @@ class _RemindersScreenState extends State<RemindersScreen> {
           color: posted ? const Color(0xFF15803D) : const Color(0xFFB45309),
         ));
       }
-    } catch (_) {
+    } catch (failure) {
+      noteProblem('reminders: loadEvents', failure);
       // Leave this part out.
     }
     try {
@@ -255,7 +261,8 @@ class _RemindersScreenState extends State<RemindersScreen> {
           }
         }
       }
-    } catch (_) {
+    } catch (failure) {
+      noteProblem('reminders: loadEvents', failure);
       // Leave this part out.
     }
     events.sort((a, b) => b.when.compareTo(a.when));

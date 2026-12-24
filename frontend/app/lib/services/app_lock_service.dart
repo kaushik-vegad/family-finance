@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart' show ValueNotifier;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'perf_log.dart';
 import '../models/app_lock.dart';
 
 /// Keeps the PIN settings on this phone only, as a salted hash, never the PIN.
@@ -60,7 +61,9 @@ class AppLockService {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setInt(_leftAtKey, when.millisecondsSinceEpoch);
-    } catch (_) {}
+    } catch (failure) {
+      noteProblem('app lock: rememberLeftAt', failure);
+    }
   }
 
   Future<DateTime?> lastLeftAt() async {
@@ -68,7 +71,8 @@ class AppLockService {
       final prefs = await SharedPreferences.getInstance();
       final ms = prefs.getInt(_leftAtKey);
       return ms == null ? null : DateTime.fromMillisecondsSinceEpoch(ms);
-    } catch (_) {
+    } catch (failure) {
+      noteProblem('app lock: lastLeftAt', failure);
       return null;
     }
   }
@@ -82,7 +86,8 @@ class AppLockService {
   Future<void> init() async {
     try {
       _prefs = await SharedPreferences.getInstance();
-    } catch (_) {
+    } catch (failure) {
+      noteProblem('app lock: init', failure);
       // The account's older setting, if any, still applies (see [reload]).
     }
   }
@@ -132,7 +137,8 @@ class AppLockService {
     // On the phone first: the account's copy goes only once this one is safe.
     try {
       await _write(userId, current);
-    } catch (_) {
+    } catch (failure) {
+      noteProblem('app lock: moveFromAccount', failure);
       return;
     }
     await _removeFromAccount();
@@ -145,7 +151,8 @@ class AppLockService {
     _removing = true;
     try {
       await _client.auth.updateUser(UserAttributes(data: {'app_lock': null}));
-    } catch (_) {
+    } catch (failure) {
+      noteProblem('app lock: removeFromAccount', failure);
       // No connection: tried again the next time the settings are read.
     } finally {
       _removing = false;
@@ -192,7 +199,8 @@ class AppLockService {
     try {
       await _write(userId, null);
       await _prefs?.remove(_failedKey(userId));
-    } catch (_) {
+    } catch (failure) {
+      noteProblem('app lock: forgetPin', failure);
       // The old PIN simply stays.
     }
   }
@@ -209,7 +217,9 @@ class AppLockService {
     try {
       final prefs = _prefs ??= await SharedPreferences.getInstance();
       await prefs.setInt(_failedKey(userId), count);
-    } catch (_) {}
+    } catch (failure) {
+      noteProblem('app lock: saveFailedAttempts', failure);
+    }
   }
 
   /// Keeps the PIN's length once it is known, for a PIN saved before the
@@ -219,7 +229,8 @@ class AppLockService {
     if (current == null || current.pinLength != null) return;
     try {
       await _save(current.withPinLength(length));
-    } catch (_) {
+    } catch (failure) {
+      noteProblem('app lock: rememberPinLength', failure);
       // Learned again at the next unlock.
     }
   }

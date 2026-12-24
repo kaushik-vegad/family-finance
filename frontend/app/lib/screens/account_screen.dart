@@ -9,6 +9,7 @@ import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../services/perf_log.dart';
 import '../models/account_rules.dart';
 import '../models/credit_card_math.dart';
 import '../models/credit_card_statement.dart';
@@ -92,7 +93,8 @@ class _AccountScreenState extends State<AccountScreen> {
       final all = await CreditCardStatementService().loadStatements(_id);
       all.sort((a, b) => b.statementDate.compareTo(a.statementDate));
       if (mounted) setState(() => _bills = all.take(4).toList());
-    } catch (_) {
+    } catch (failure) {
+      noteProblem('account: loadBills', failure);
       // Bills are a nicety; the page works without them.
     }
   }
@@ -327,7 +329,8 @@ class _AccountScreenState extends State<AccountScreen> {
         _monthOut = moneyOut;
         _monthCount = count;
       });
-    } catch (_) {
+    } catch (failure) {
+      noteProblem('account: loadMonth', failure);
       // The month's figures are a nicety; the page works without them.
     }
   }
@@ -349,7 +352,9 @@ class _AccountScreenState extends State<AccountScreen> {
               'current_balance_minor': row['current_balance_minor'],
             });
       }
-    } catch (_) {}
+    } catch (failure) {
+      noteProblem('account: refreshAfter', failure);
+    }
     _paidOff = _type == 'credit_card' && _balance >= 0;
     await Future.wait([_load(reset: true), _loadMonth(), _loadBills()]);
   }

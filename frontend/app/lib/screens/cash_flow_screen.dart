@@ -1,3 +1,4 @@
+import '../services/perf_log.dart';
 import '../models/money_format.dart';
 import 'dart:math' as math;
 
@@ -376,7 +377,8 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
           .lte('transaction_date', DateFormat('yyyy-MM-dd').format(range.end))
           .count(CountOption.exact);
       return response.count;
-    } catch (_) {
+    } catch (failure) {
+      noteProblem('cash flow: entryCount', failure);
       return null;
     }
   }

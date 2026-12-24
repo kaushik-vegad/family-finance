@@ -1,6 +1,8 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'perf_log.dart';
 import '../models/cash_forecast.dart' show forecastDate;
+import '../models/credit_card_statement.dart' show toDbDate;
 import '../models/investment.dart';
 import '../models/investment_auto.dart';
 import '../models/net_worth_history.dart';
@@ -44,28 +46,33 @@ class NetWorthService {
     return all;
   }
 
-  Future<NetWorthData> load(String householdId) async {
-    final accountRows = await _client
-        .from('account_balances')
-        .select(
-            'id, name, account_type, currency_code, opening_balance_minor, created_at')
-        .eq('household_id', householdId);
-
-    final accounts = <HistoryAccount>[];
-    final currencyOf = <String, String>{};
-    for (final row in accountRows) {
-      final id = row['id'].toString();
-      final created = DateTime.tryParse(row['created_at']?.toString() ?? '');
-      accounts.add(HistoryAccount(
-        id: id,
-        name: row['name']?.toString() ?? '',
-        type: row['account_type']?.toString() ?? 'other',
-        openingMinor: (row['opening_balance_minor'] as num?)?.toInt() ?? 0,
-        createdAt: (created ?? DateTime.now()).toLocal(),
-      ));
-      currencyOf[id] = row['currency_code']?.toString() ?? 'INR';
+  /// How each account's balance moved, month by month, added up by the
+  /// database. The figures at month ends and today are the same as from every
+  /// entry, without downloading them. Null when it cannot be read this way,
+  /// for example before migration 20261230000100.
+  Future<List<BalanceEvent>?> _monthlyChanges(String householdId) async {
+    try {
+      final now = DateTime.now();
+      final rows = await _client.rpc('monthly_balance_changes', params: {
+        'p_household_id': householdId,
+        'p_today': toDbDate(DateTime(now.year, now.month, now.day)),
+      });
+      return [
+        for (final row in rows as List)
+          BalanceEvent(
+            (row as List)[0].toString(),
+            DateTime.parse(row[1].toString()),
+            (row[2] as num).toInt(),
+          ),
+      ];
+    } catch (error) {
+      noteProblem('net worth: monthly changes', error);
+      return null;
     }
+  }
 
+  /// The same from the entries themselves, a page at a time.
+  Future<List<BalanceEvent>> _everyChange(String householdId) async {
     final transactionRows = await _fetchAll((from, to) async =>
         List<Map<String, dynamic>>.from(await _client
             .from('transactions')
@@ -89,6 +96,33 @@ class NetWorthService {
         date: date,
       ));
     }
+    return events;
+  }
+
+  Future<NetWorthData> load(String householdId) async {
+    final accountRows = await _client
+        .from('account_balances')
+        .select(
+            'id, name, account_type, currency_code, opening_balance_minor, created_at')
+        .eq('household_id', householdId);
+
+    final accounts = <HistoryAccount>[];
+    final currencyOf = <String, String>{};
+    for (final row in accountRows) {
+      final id = row['id'].toString();
+      final created = DateTime.tryParse(row['created_at']?.toString() ?? '');
+      accounts.add(HistoryAccount(
+        id: id,
+        name: row['name']?.toString() ?? '',
+        type: row['account_type']?.toString() ?? 'other',
+        openingMinor: (row['opening_balance_minor'] as num?)?.toInt() ?? 0,
+        createdAt: (created ?? DateTime.now()).toLocal(),
+      ));
+      currencyOf[id] = row['currency_code']?.toString() ?? 'INR';
+    }
+
+    final events =
+        await _monthlyChanges(householdId) ?? await _everyChange(householdId);
 
     var valuations = <Valuation>[];
     try {
@@ -106,7 +140,8 @@ class NetWorthService {
           for (final h in auto) ...accruedValuations(h, today),
         ];
       }
-    } catch (_) {
+    } catch (failure) {
+      noteProblem('net worth: load', failure);
       // Investments may not be installed yet; net worth works without them.
     }
 

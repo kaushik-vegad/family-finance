@@ -1,4 +1,5 @@
 import 'package:intl/intl.dart';
+import '../services/perf_log.dart';
 import '../models/money_format.dart';
 import 'dart:async';
 import 'dart:math' as math;
@@ -95,7 +96,9 @@ class _FirePlanningScreenState extends State<FirePlanningScreen> {
       final prefs = await SharedPreferences.getInstance();
       final age = prefs.getInt(_ageKey);
       if (mounted && age != null) setState(() => _age = age);
-    } catch (_) {}
+    } catch (failure) {
+      noteProblem('fire planning: loadAge', failure);
+    }
   }
 
   Future<void> _saveAge(int? age) async {
@@ -107,7 +110,9 @@ class _FirePlanningScreenState extends State<FirePlanningScreen> {
       } else {
         await prefs.setInt(_ageKey, age);
       }
-    } catch (_) {}
+    } catch (failure) {
+      noteProblem('fire planning: saveAge', failure);
+    }
   }
 
   /// Spending a month (last six full months), invested now (investment
@@ -143,7 +148,8 @@ class _FirePlanningScreenState extends State<FirePlanningScreen> {
         };
       }
       _dataInvesting = monthly;
-    } catch (_) {
+    } catch (failure) {
+      noteProblem('fire planning: loadData', failure);
       // Leave it at zero.
     }
     try {
@@ -176,7 +182,8 @@ class _FirePlanningScreenState extends State<FirePlanningScreen> {
         if (d != null) months.add(d.year * 12 + d.month);
       }
       _dataSpending = months.isEmpty ? null : total ~/ months.length;
-    } catch (_) {
+    } catch (failure) {
+      noteProblem('fire planning: loadData', failure);
       _dataSpending = null;
     }
     if (!mounted) return;

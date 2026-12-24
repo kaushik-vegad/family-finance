@@ -1,5 +1,6 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'perf_log.dart';
 import '../models/credit_card_statement.dart' show toDbDate;
 import '../models/loan.dart';
 import '../models/loan_history.dart';
@@ -150,7 +151,8 @@ class LoanService {
         kind: kind,
         groupName: group,
       );
-    } catch (_) {
+    } catch (failure) {
+      noteProblem('loan: ensureCategory', failure);
       // The category list may not be installed; the name still works.
     }
   }

@@ -1,6 +1,7 @@
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../services/perf_log.dart';
 import '../models/account_rules.dart';
 import '../models/finance_category.dart';
 import '../models/money_format.dart';
@@ -108,7 +109,9 @@ class _TransactionDetailsScreenState extends State<TransactionDetailsScreen> {
       if (mounted) {
         setState(() => _addedBy = name.isEmpty ? 'Someone else' : name);
       }
-    } catch (_) {}
+    } catch (failure) {
+      noteProblem('transaction details: loadAddedBy', failure);
+    }
   }
 
   /// Earlier categories of this entry, newest first.
@@ -128,7 +131,8 @@ class _TransactionDetailsScreenState extends State<TransactionDetailsScreen> {
         setState(() =>
             _categoryChanges = List<Map<String, dynamic>>.from(rows));
       }
-    } catch (_) {
+    } catch (failure) {
+      noteProblem('transaction details: loadCategoryChanges', failure);
       // Before the database update there is no history to show.
     }
   }
@@ -144,7 +148,9 @@ class _TransactionDetailsScreenState extends State<TransactionDetailsScreen> {
         final list =
             await CategoryService().loadOrSeed(householdId, canWrite: false);
         if (mounted) setState(() => _categories = list);
-      } catch (_) {}
+      } catch (failure) {
+        noteProblem('transaction details: changeCategory', failure);
+      }
     }
     if (!mounted) return;
     final pick = await pickCategory(
@@ -208,7 +214,8 @@ class _TransactionDetailsScreenState extends State<TransactionDetailsScreen> {
           .limit(1);
       if (!mounted || rows.isEmpty) return;
       setState(() => _reversal = Map<String, dynamic>.from(rows.first));
-    } catch (_) {
+    } catch (failure) {
+      noteProblem('transaction details: loadReversal', failure);
       // The plain notice still says it was reversed.
     }
   }
@@ -254,7 +261,8 @@ class _TransactionDetailsScreenState extends State<TransactionDetailsScreen> {
       final categories =
           await CategoryService().loadOrSeed(householdId, canWrite: false);
       if (mounted) setState(() => _categories = categories);
-    } catch (_) {
+    } catch (failure) {
+      noteProblem('transaction details: loadBill', failure);
       // The picker falls back to free text.
     }
   }

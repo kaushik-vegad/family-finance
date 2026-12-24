@@ -1,12 +1,10 @@
 # Security headers for Cloudflare Pages. Flutter copies this file into
 # build/web, and Cloudflare reads it from the root of the deployed folder.
 #
-# Content-Security-Policy (enforced) stops other sites putting the app in a
-# frame, and blocks plugins and foreign form posts. It cannot break the app.
-#
-# Content-Security-Policy-Report-Only is the full script policy. It logs
-# problems in the browser console but blocks nothing. Once the deployed app
-# runs with no reports, it can be turned into an enforced policy.
+# Content-Security-Policy lets the app load and talk to only what it uses:
+# itself, Flutter's own files on gstatic, Supabase, and mfapi.in for mutual
+# fund prices. If a page stays blank after a deploy, open the browser console:
+# it names what was blocked, and that address goes in the matching list.
 
 /*
   X-Content-Type-Options: nosniff
@@ -14,5 +12,4 @@
   Referrer-Policy: strict-origin-when-cross-origin
   Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()
   Cross-Origin-Opener-Policy: same-origin
-  Content-Security-Policy: frame-ancestors 'none'; base-uri 'self'; object-src 'none'; form-action 'self'
-  Content-Security-Policy-Report-Only: default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'unsafe-inline' https://www.gstatic.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://www.gstatic.com; font-src 'self' data: https://fonts.gstatic.com https://www.gstatic.com; connect-src 'self' https://*.supabase.co wss://*.supabase.co https://api.mfapi.in https://www.gstatic.com https://fonts.gstatic.com; worker-src 'self' blob:
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'unsafe-inline' https://www.gstatic.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://www.gstatic.com; font-src 'self' data: https://fonts.gstatic.com https://www.gstatic.com; connect-src 'self' data: blob: https://*.supabase.co wss://*.supabase.co https://api.mfapi.in https://www.gstatic.com https://fonts.gstatic.com; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'; object-src 'none'; form-action 'self'

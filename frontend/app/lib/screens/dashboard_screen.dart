@@ -253,7 +253,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
       setState(() {
         _profileDisplayName = profile?['display_name']?.toString();
       });
-    } catch (_) {
+    } catch (failure) {
+      noteProblem('dashboard: loadProfileSummary', failure);
       // Keep the account menu usable if profile loading fails.
     }
   }
@@ -460,7 +461,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
       });
       unawaited(
           const LocalSnapshot().save(user.id, snapshotName, usage.toJson()));
-    } catch (_) {
+    } catch (failure) {
+      noteProblem('dashboard: loadUsage', failure);
       // The form still works, with the accounts in their usual order.
     }
   }
@@ -580,7 +582,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
               account,
         ];
       });
-    } catch (_) {
+    } catch (failure) {
+      noteProblem('dashboard: loadMarketValues', failure);
       // Values are a nicety: without them balances stay as they are.
     }
   }
@@ -604,7 +607,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
         _urgentReminders = count;
         _upcoming = soon;
       });
-    } catch (_) {
+    } catch (failure) {
+      noteProblem('dashboard: loadReminderBadge', failure);
       // The bell is a convenience; never let it break the dashboard.
     }
   }
@@ -634,7 +638,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
       );
       if (!mounted || _selectedHouseholdId != householdId) return;
       setState(() => _lastMonthDaily = daily);
-    } catch (_) {
+    } catch (failure) {
+      noteProblem('dashboard: loadLastMonthSpend', failure);
       // Without last month the chart shows this month alone.
     }
   }
@@ -663,7 +668,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
       final change = summariseNetWorth(points)?.changeSinceLastMonthMinor;
       if (!mounted || _selectedHouseholdId != householdId) return;
       setState(() => _netWorthChange = change);
-    } catch (_) {
+    } catch (failure) {
+      noteProblem('dashboard: loadNetWorthChange', failure);
       // The change is a nicety; the tile works without it.
     }
   }
@@ -685,7 +691,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
       }
       if (!mounted || _selectedHouseholdId != householdId) return;
       setState(() => _setAside = byAccount);
-    } catch (_) {
+    } catch (failure) {
+      noteProblem('dashboard: loadSetAside', failure);
       // Before the database update there is nothing set aside.
     }
   }
@@ -730,7 +737,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
         _budgetLimitMinor = rows.isEmpty || limit <= 0 ? null : limit;
         _budgetSpentMinor = spent;
       });
-    } catch (_) {
+    } catch (failure) {
+      noteProblem('dashboard: loadBudgetLine', failure);
       // The budget line is a nicety; Home works without it.
     }
   }
@@ -1493,7 +1501,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
         ),
       );
       return proceed == true;
-    } catch (_) {
+    } catch (failure) {
+      noteProblem('dashboard: confirmNotDuplicate', failure);
       return true;
     }
   }
@@ -1631,19 +1640,19 @@ class _DashboardScreenState extends State<DashboardScreen> {
       await prefs.setBool(key, true);
       if (any.isNotEmpty || !mounted) return;
       await _openWorkspaceSetup(welcome: true);
-    } catch (_) {
+    } catch (failure) {
+      noteProblem('dashboard: maybeShowWelcome', failure);
       // The welcome is a nicety; the app works without it.
     }
   }
 
   Future<void> _manageMembers() async {
     final household = _household;
-    if (household == null ||
-        household['workspace_type'] != 'family' ||
-        (_role != 'owner' && _role != 'admin')) {
-      _show('Only Family Workspace owners and admins can manage members.');
+    if (household == null || household['workspace_type'] != 'family') {
+      _show('Members are for a Family Workspace.');
       return;
     }
+    final canManage = _role == 'owner' || _role == 'admin';
     try {
       final memberRows = await _client
           .from('household_members')
@@ -1662,13 +1671,26 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 '${row['user_id'].toString().substring(0, 8)}…',
             role: row['role'].toString(),
             isSelf: row['user_id'].toString() == me,
-            canRemove: row['user_id'].toString() != me &&
+            canRemove: canManage &&
+                row['user_id'].toString() != me &&
                 (_role == 'owner' ||
                     row['role'] == 'member' ||
                     row['role'] == 'viewer'),
+            // The same rules the database applies. An owner steps down by
+            // being switched by another owner.
+            canBe: row['user_id'].toString() == me
+                ? const []
+                : _role == 'owner'
+                    ? const ['owner', 'admin', 'member', 'viewer']
+                    : _role == 'admin' &&
+                            (row['role'] == 'member' ||
+                                row['role'] == 'viewer')
+                        ? const ['member', 'viewer']
+                        : const [],
           ),
       ];
       var changed = false;
+      var left = false;
       await showModalBottomSheet<void>(
         context: context,
         isScrollControlled: true,
@@ -1682,7 +1704,41 @@ class _DashboardScreenState extends State<DashboardScreen> {
           householdName: household['name']?.toString() ?? 'Family Workspace',
           currency: household['base_currency']?.toString() ?? 'INR',
           members: members,
-          canInviteAdmins: _role == 'owner' || _role == 'admin',
+          canManage: canManage,
+          canInviteAdmins: canManage,
+          onLeave: () async {
+            final confirmed = await showDialog<bool>(
+              context: sheetContext,
+              builder: (dialogContext) => AlertDialog(
+                title: const Text('Leave this workspace?'),
+                content: Text(
+                    'You will no longer see ${household['name']}. What you '
+                    'added stays there for the others. Your Personal '
+                    'Workspace and Personal plans stay yours. You need a new '
+                    'invite to come back.'),
+                actions: [
+                  TextButton(
+                      onPressed: () => Navigator.pop(dialogContext, false),
+                      child: const Text('Stay')),
+                  FilledButton(
+                      onPressed: () => Navigator.pop(dialogContext, true),
+                      child: const Text('Leave')),
+                ],
+              ),
+            );
+            if (confirmed != true) return;
+            try {
+              await _client.rpc('leave_household',
+                  params: {'p_household_id': household['id']});
+              left = true;
+              _show('You left ${household['name']}.');
+              if (sheetContext.mounted) Navigator.of(sheetContext).pop();
+            } on PostgrestException catch (error) {
+              _show(error.message);
+            } catch (error) {
+              _show('Could not leave: $error');
+            }
+          },
           onRemove: (member) async {
             final confirmed = await showDialog<bool>(
               context: sheetContext,
@@ -1716,6 +1772,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
           },
         ),
       );
+      if (left) {
+        if (mounted) await _reloadWorkspaces();
+        return;
+      }
       if (changed && mounted) await _refresh();
     } on PostgrestException catch (error) {
       _show(error.message);
@@ -2012,8 +2072,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         role: _role ?? 'viewer',
         onHouseholdUpdated: _updateHousehold,
         onProfileUpdated: _updateProfileDisplayName,
-        onOpenMembers: household['workspace_type'] == 'family' &&
-                (_role == 'owner' || _role == 'admin')
+        onOpenMembers: household['workspace_type'] == 'family'
             ? _manageMembers
             : null,
         onOpenNotifications: () => _selectSection(FinanceSection.reminders),
@@ -2364,7 +2423,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
               accounts: _accounts,
               currency: currency,
               isFamily: isFamilyWorkspace,
-              onOpenMembers: canManageFamily ? _manageMembers : null,
+              onOpenMembers: isFamilyWorkspace ? _manageMembers : null,
             )
           : null,
       appBar: AppBar(
@@ -2560,7 +2619,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   iconColor: AppColors.violet,
                   ),
                 ),
-              if (canManageFamily)
+              if (isFamilyWorkspace)
                 const PopupMenuItem(
                   value: 'members',
                   child: ListTile(

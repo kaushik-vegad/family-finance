@@ -1,6 +1,6 @@
 -- Read-only verification checks for Family Finance migration 0008.
 -- Run against the LOCAL Supabase database only:
--- npx supabase db query --file verify_workspace_migration_0008.sql --read-only
+-- npx supabase db query --file supabase/tests/verify_workspace_migration_0008.sql --read-only
 
 WITH plan_rows AS (
   SELECT 'budgets'::text AS plan_table, household_id, plan_scope, owner_user_id

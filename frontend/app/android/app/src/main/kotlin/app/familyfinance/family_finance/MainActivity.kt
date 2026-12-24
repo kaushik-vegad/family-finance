@@ -7,6 +7,7 @@ import io.flutter.embedding.engine.FlutterEngine
 
 class MainActivity : FlutterActivity() {
     private var onDeviceAi: OnDeviceAi? = null
+    private var snapshotCrypto: SnapshotCrypto? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -18,11 +19,14 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         onDeviceAi = OnDeviceAi(flutterEngine.dartExecutor.binaryMessenger)
+        snapshotCrypto = SnapshotCrypto(flutterEngine.dartExecutor.binaryMessenger)
     }
 
     override fun onDestroy() {
         onDeviceAi?.close()
         onDeviceAi = null
+        snapshotCrypto?.close()
+        snapshotCrypto = null
         super.onDestroy()
     }
 }

@@ -1,3 +1,4 @@
+import '../services/perf_log.dart';
 import '../models/money_format.dart';
 import 'package:intl/intl.dart';
 import '../theme/app_theme.dart';
@@ -204,7 +205,8 @@ class _CreditCardStatementsScreenState
       List<CardLedgerEntry> ledger = const [];
       try {
         ledger = await _service.loadCardLedger(_accountId);
-      } catch (_) {
+      } catch (failure) {
+        noteProblem('credit card statements: initState', failure);
         ledger = const [];
       }
 
@@ -253,7 +255,8 @@ class _CreditCardStatementsScreenState
           openingBalanceMinor: opening,
         );
         if (updated != null) changed = true;
-      } catch (_) {
+      } catch (failure) {
+        noteProblem('credit card statements: keepStatementsCurrent', failure);
         // Leave this statement as it is.
       }
     }
@@ -299,7 +302,8 @@ class _CreditCardStatementsScreenState
           }
         }
       }
-    } catch (_) {
+    } catch (failure) {
+      noteProblem('credit card statements: keepStatementsCurrent', failure);
       // Another statement may already exist for that date; ignore.
     }
     return (changed: changed, notice: notice);

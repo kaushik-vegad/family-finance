@@ -5,6 +5,8 @@
 
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'perf_log.dart';
+
 const _rowsPerPage = 1000;
 
 /// Reads every page. [page] must order by something unique (end with `id`),
@@ -66,7 +68,8 @@ Future<Map<String, String>> fetchMemberNames(
       if (id != null && name.isNotEmpty) names[id] = name;
     }
     return names;
-  } catch (_) {
+  } catch (failure) {
+    noteProblem('workspace: member names', failure);
     return const {};
   }
 }

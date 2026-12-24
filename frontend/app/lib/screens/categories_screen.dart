@@ -1,3 +1,4 @@
+import '../services/perf_log.dart';
 import '../theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -101,7 +102,8 @@ class _CategoriesScreenState extends State<CategoriesScreen> {
         _currency = r['currency_code']?.toString() ?? _currency;
       }
       if (mounted) setState(() => _month = totals);
-    } catch (_) {
+    } catch (failure) {
+      noteProblem('categories: loadMonth', failure);
       // The amounts are a nicety; the list works without them.
     }
   }

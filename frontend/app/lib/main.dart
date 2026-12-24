@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -40,6 +42,9 @@ Future<void> main() async {
       debugPrint('Supabase initialization failed: $error');
     }
   }
+
+  // Figures kept unencrypted by an earlier version.
+  unawaited(const LocalSnapshot().removeOldVersions());
 
   // The PIN is kept on the phone: read it before anything is drawn.
   if (configured) await AppLockService.instance.init();

@@ -1,6 +1,7 @@
 import 'package:intl/intl.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'perf_log.dart';
 import '../models/statement_import.dart';
 
 class ImportRules {
@@ -73,7 +74,8 @@ class StatementImportService {
         ],
         available: true,
       );
-    } catch (_) {
+    } catch (failure) {
+      noteProblem('statement import: loadRules', failure);
       return const ImportRules(rules: [], available: false);
     }
   }
@@ -276,6 +278,8 @@ class StatementImportService {
         'imported_income_minor': incomeMinor,
         'created_by': _client.auth.currentUser!.id,
       });
-    } catch (_) {}
+    } catch (failure) {
+      noteProblem('statement import: history', failure);
+    }
   }
 }

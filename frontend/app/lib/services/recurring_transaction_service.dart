@@ -1,5 +1,6 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'perf_log.dart';
 import '../models/credit_card_statement.dart' show toDbDate;
 import '../models/recurring_transaction.dart';
 
@@ -33,7 +34,8 @@ class RecurringTransactionService {
         params: {'p_household_id': householdId},
       );
       return result is num ? result.toInt() : 0;
-    } catch (_) {
+    } catch (failure) {
+      noteProblem('recurring transaction: postDue', failure);
       return 0;
     }
   }

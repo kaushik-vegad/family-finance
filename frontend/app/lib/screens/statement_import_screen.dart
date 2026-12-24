@@ -1,3 +1,4 @@
+import '../services/perf_log.dart';
 import '../models/money_format.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:intl/intl.dart';
@@ -121,7 +122,8 @@ class _StatementImportScreenState extends State<StatementImportScreen> {
       setState(() => _lastEntry = rows.isEmpty
           ? null
           : DateTime.tryParse(rows.first['transaction_date'].toString()));
-    } catch (_) {
+    } catch (failure) {
+      noteProblem('statement import: loadLastEntry', failure);
       // Only a hint; the import works without it.
     }
   }
@@ -378,7 +380,8 @@ class _StatementImportScreenState extends State<StatementImportScreen> {
             created,
           ];
         });
-      } catch (_) {
+      } catch (failure) {
+        noteProblem('statement import: chooseCategory', failure);
         // The category list may not exist yet; the name is still saved as text.
       }
     }

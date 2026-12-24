@@ -112,7 +112,8 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
               if ((c.groupName ?? '').trim().isNotEmpty)
                 c.name: c.groupName!.trim(),
           });
-    } catch (_) {
+    } catch (failure) {
+      noteProblem('transactions: loadCategoryGroups', failure);
       // Without groups the lists are still searchable, just not grouped.
     }
   }

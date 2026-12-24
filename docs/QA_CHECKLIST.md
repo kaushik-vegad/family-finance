@@ -180,3 +180,11 @@ Cross-check the same month across screens — the numbers must agree.
 - [ ] **P6** Phone back button never leaves you on a blank screen.
 - [ ] **P7** Leave the app open for ten minutes, come back → it still works (session refresh).
 - [ ] **P8** Text stays inside its box on every screen you visit (no overflow stripes).
+
+## Family controls and goal undo
+
+- [ ] Goals → open a goal → History → undo on a "moved" contribution: the goal goes down and the transfer is reversed.
+- [ ] Family workspace → Members: tap a role to change it; cancel a waiting invite; a member sees the list and can leave.
+- [ ] Home opens quickly after closing the app fully (figures kept encrypted on the phone).
+- [ ] Account menu → Speed check lists any "problem:" lines. Send them along when something looks wrong.
+- [ ] Web, after a deploy: sign in, open Home, Investments and a PDF bill. A blank page means the security policy blocked something; the browser console names it.

@@ -1,5 +1,6 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'perf_log.dart';
 import '../models/finance_category.dart';
 
 /// Data access for categories. Permissions are enforced by the database.
@@ -53,7 +54,8 @@ class CategoryService {
         list = await load(householdId);
       }
       return list;
-    } catch (_) {
+    } catch (failure) {
+      noteProblem('category: loadOrSeed', failure);
       return const [];
     }
   }

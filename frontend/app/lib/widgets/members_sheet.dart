@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../services/perf_log.dart';
 import '../theme/app_theme.dart';
 
 /// One person in the workspace, as the Members page shows them.
@@ -12,6 +13,7 @@ class MemberRow {
     required this.role,
     required this.isSelf,
     required this.canRemove,
+    this.canBe = const [],
   });
 
   final String userId;
@@ -19,11 +21,24 @@ class MemberRow {
   final String role;
   final bool isSelf;
   final bool canRemove;
+
+  /// The roles this person can be switched to, by whoever is looking.
+  final List<String> canBe;
+
+  MemberRow withRole(String role) => MemberRow(
+        userId: userId,
+        name: name,
+        role: role,
+        isSelf: isSelf,
+        canRemove: canRemove,
+        canBe: canBe,
+      );
 }
 
 /// Members & invite, as a full-height page: the workspace, who is in it,
 /// and an invite form. Removing someone is left to [onRemove], which asks
-/// first; inviting uses the existing invite function.
+/// first; so is leaving, to [onLeave]. Without [canManage] it only shows who
+/// is in it, and lets the person leave.
 class MembersSheet extends StatefulWidget {
   const MembersSheet({
     super.key,
@@ -32,6 +47,8 @@ class MembersSheet extends StatefulWidget {
     required this.currency,
     required this.members,
     required this.onRemove,
+    required this.onLeave,
+    this.canManage = false,
     this.canInviteAdmins = false,
   });
 
@@ -42,6 +59,12 @@ class MembersSheet extends StatefulWidget {
 
   /// Asks, removes, and returns true when the person was removed.
   final Future<bool> Function(MemberRow member) onRemove;
+
+  /// Asks, and leaves the workspace.
+  final Future<void> Function() onLeave;
+
+  /// Owners and admins: roles, removing and invites.
+  final bool canManage;
 
   /// Owners may also invite admins.
   final bool canInviteAdmins;
@@ -57,6 +80,77 @@ class _MembersSheetState extends State<MembersSheet> {
   String? _code;
   String? _codeFor;
   late List<MemberRow> _members = widget.members;
+
+  /// Invites sent and not used yet.
+  List<Map<String, dynamic>> _invites = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.canManage) _loadInvites();
+  }
+
+  Future<void> _loadInvites() async {
+    try {
+      final rows = await Supabase.instance.client.rpc(
+          'household_pending_invites',
+          params: {'p_household_id': widget.householdId});
+      if (!mounted) return;
+      setState(() => _invites = [
+            for (final row in rows as List)
+              Map<String, dynamic>.from(row as Map),
+          ]);
+    } catch (error) {
+      // The page works without the list.
+      noteProblem('members: waiting invites', error);
+    }
+  }
+
+  Future<void> _cancelInvite(Map<String, dynamic> invite) async {
+    try {
+      await Supabase.instance.client.rpc('cancel_household_invite',
+          params: {'p_invite_id': invite['id']});
+      _show('Invite for ${invite['invite_email']} cancelled.');
+      if (mounted && _codeFor == invite['invite_email']) {
+        setState(() => _code = null);
+      }
+    } on PostgrestException catch (error) {
+      _show(error.message);
+    } catch (error) {
+      _show('Could not cancel the invite: $error');
+    }
+    await _loadInvites();
+  }
+
+  Future<void> _setRole(MemberRow member, String role) async {
+    try {
+      await Supabase.instance.client.rpc('set_household_member_role', params: {
+        'p_household_id': widget.householdId,
+        'p_user_id': member.userId,
+        'p_role': role,
+      });
+      if (!mounted) return;
+      setState(() => _members = [
+            for (final m in _members)
+              m.userId == member.userId ? m.withRole(role) : m,
+          ]);
+      _show('${member.name} is now ${_roleLook(role).$1.toLowerCase()}.');
+      await _loadInvites();
+    } on PostgrestException catch (error) {
+      _show(error.message);
+    } catch (error) {
+      _show('Could not change the role: $error');
+    }
+  }
+
+  /// "3 days", "today".
+  String _endsIn(Object? raw) {
+    final end = DateTime.tryParse(raw?.toString() ?? '');
+    if (end == null) return '';
+    final days = end.difference(DateTime.now()).inDays;
+    if (days <= 0) return ' · ends today';
+    return ' · ends in $days ${days == 1 ? 'day' : 'days'}';
+  }
 
   @override
   void dispose() {
@@ -88,6 +182,7 @@ class _MembersSheetState extends State<MembersSheet> {
         _codeFor = email;
         _email.clear();
       });
+      _loadInvites();
     } on PostgrestException catch (error) {
       _show(error.message);
     } catch (error) {
@@ -248,18 +343,35 @@ class _MembersSheetState extends State<MembersSheet> {
                         ),
                         Builder(builder: (_) {
                           final (label, bg, fg) = _roleLook(m.role);
-                          return Container(
+                          final canChange = m.canBe.isNotEmpty;
+                          final chip = Container(
                             padding: const EdgeInsets.symmetric(
                                 horizontal: 8, vertical: 3),
                             decoration: BoxDecoration(
                               color: bg,
                               borderRadius: BorderRadius.circular(8),
                             ),
-                            child: Text(label,
+                            child: Text(canChange ? '$label ▾' : label,
                                 style: TextStyle(
                                     fontSize: 11.5,
                                     fontWeight: FontWeight.w700,
                                     color: fg)),
+                          );
+                          if (!canChange) return chip;
+                          return PopupMenuButton<String>(
+                            tooltip: 'Change role of ${m.name}',
+                            onSelected: (role) {
+                              if (role != m.role) _setRole(m, role);
+                            },
+                            itemBuilder: (_) => [
+                              for (final role in m.canBe)
+                                PopupMenuItem<String>(
+                                  value: role,
+                                  child: Text('${_roleLook(role).$1}: '
+                                      '${_roleWords(role).toLowerCase()}'),
+                                ),
+                            ],
+                            child: chip,
                           );
                         }),
                         if (m.canRemove)
@@ -314,6 +426,35 @@ class _MembersSheetState extends State<MembersSheet> {
               ),
             ),
           ],
+          if (_invites.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            _card(
+              padding: const EdgeInsets.fromLTRB(16, 12, 8, 6),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Waiting to join · ${_invites.length}',
+                      style: const TextStyle(
+                          fontWeight: FontWeight.w700, fontSize: 15)),
+                  for (final invite in _invites)
+                    ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(invite['invite_email']?.toString() ?? '',
+                          maxLines: 1, overflow: TextOverflow.ellipsis),
+                      subtitle: Text(
+                          '${_roleLook(invite['invited_role']?.toString() ?? '').$1}'
+                          '${_endsIn(invite['expires_at'])}'),
+                      trailing: TextButton(
+                        onPressed: () => _cancelInvite(invite),
+                        child: const Text('Cancel'),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+          if (widget.canManage) ...[
           const SizedBox(height: 12),
           _card(
             child: Column(
@@ -358,7 +499,16 @@ class _MembersSheetState extends State<MembersSheet> {
               ],
             ),
           ),
+          ],
           const SizedBox(height: 12),
+          TextButton.icon(
+            onPressed: widget.onLeave,
+            style:
+                TextButton.styleFrom(foregroundColor: AppColors.negative),
+            icon: const Icon(Icons.logout_rounded, size: 18),
+            label: const Text('Leave this workspace'),
+          ),
+          const SizedBox(height: 4),
           const Text(
             'Personal accounts stay private: only accounts in the Family '
             'Workspace are shared.',

@@ -119,7 +119,14 @@ These remaining checks are not represented as completed.
 ## India Dates and Month Ends
 
 - Migration: `20261229000100_india_dates_and_month_end.sql`
-- Status: written and verified on a local scratch database. Not yet applied to Supabase.
+- Status: applied to Supabase on 24 December 2026.
 - Verify with `bash tools/verify_statements_local.sh` (runs `verify_india_dates.sql`).
 - Functions that use today's date now use India's. Any later CREATE OR REPLACE of them must repeat `SET timezone = 'Asia/Kolkata'`.
 - The app version that goes with it keeps the PIN on each device, not in the account.
+
+## Family Controls, Goal Undo and Faster Home
+
+- Migration: `20261230000100_family_controls_and_goal_undo.sql`
+- Status: written and verified on a local scratch database. Not yet applied to Supabase.
+- Verify with `bash tools/verify_statements_local.sh` (runs `supabase/tests/verify_family_controls_and_goal_undo.sql`).
+- The database checks (`verify_*.sql`) now live in `supabase/tests/`.

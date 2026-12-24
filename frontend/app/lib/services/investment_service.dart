@@ -1,5 +1,6 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'perf_log.dart';
 import '../models/credit_card_statement.dart' show toDbDate;
 import '../models/cash_forecast.dart' show forecastDate;
 import '../models/investment.dart';
@@ -75,11 +76,13 @@ class InvestmentService {
         for (final holding in await loadAutoHoldings(householdId)) {
           result[holding.accountId] = accruedValueMinor(holding, today);
         }
-      } catch (_) {
+      } catch (failure) {
+        noteProblem('investment: latest values', failure);
         // Not installed yet, or offline: typed-in values still apply.
       }
       return result;
-    } catch (_) {
+    } catch (failure) {
+      noteProblem('investment: latest values', failure);
       return const {};
     }
   }

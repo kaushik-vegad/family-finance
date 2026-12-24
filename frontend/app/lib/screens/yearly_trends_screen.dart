@@ -1,3 +1,4 @@
+import '../services/perf_log.dart';
 import '../models/money_format.dart';
 import 'dart:math' as math;
 
@@ -73,7 +74,8 @@ class _YearlyTrendsScreenState extends State<YearlyTrendsScreen> {
           ? null
           : DateTime.tryParse(rows.first['transaction_date'].toString());
       if (mounted) setState(() => _firstYear = first?.year);
-    } catch (_) {
+    } catch (failure) {
+      noteProblem('yearly trends: loadFirstYear', failure);
       // Without it, the last few years are offered.
     }
   }

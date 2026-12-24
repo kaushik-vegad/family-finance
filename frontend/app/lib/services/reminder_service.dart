@@ -1,3 +1,4 @@
+import 'perf_log.dart';
 import '../models/credit_card_statement.dart';
 import '../models/loan.dart';
 import '../models/recurring_transaction.dart';
@@ -37,7 +38,8 @@ class ReminderService {
     ];
     try {
       statements = await CreditCardStatementService().loadOpenStatements(cardIds);
-    } catch (_) {
+    } catch (failure) {
+      noteProblem('reminder: load', failure);
       // Statements may not be installed yet; the rest still works.
     }
 
@@ -45,7 +47,8 @@ class ReminderService {
     try {
       final details = await LoanService().loadDetails(householdId);
       loans = LoanService.combine(accounts, details);
-    } catch (_) {
+    } catch (failure) {
+      noteProblem('reminder: load', failure);
       // Loans may not be installed yet; the rest still works.
     }
 

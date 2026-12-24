@@ -65,6 +65,16 @@ void mark(String name) {
   _record(PerfEvent(name, null, sinceStart.elapsedMilliseconds));
 }
 
+/// Notes something that went wrong and was worked around, so it can be seen
+/// under "Speed check" instead of vanishing. It stays on the device.
+void noteProblem(String where, Object error) {
+  var what = '$error'.replaceAll(RegExp(r'\s+'), ' ').trim();
+  if (what.length > 160) what = '${what.substring(0, 160)}…';
+  _record(PerfEvent('problem: $where: $what', null,
+      sinceStart.elapsedMilliseconds,
+      failed: true));
+}
+
 /// Every step as text, ready to be copied out of the app.
 String perfReport() {
   if (perfEvents.isEmpty) return 'Nothing recorded yet.';

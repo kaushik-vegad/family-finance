@@ -5,6 +5,7 @@
 
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'perf_log.dart';
 import '../models/bill_parser.dart';
 import '../models/bill_review.dart';
 import '../models/credit_card_statement.dart' show toDbDate;
@@ -163,7 +164,8 @@ class BillService {
           },
       ]);
       return true;
-    } catch (_) {
+    } catch (failure) {
+      noteProblem('bill: saveForTransaction', failure);
       // The transaction is saved either way; the bill is a nicety.
       return false;
     }
@@ -196,7 +198,8 @@ class BillService {
         for (final row in itemRows)
           SavedBillItem.fromJson(Map<String, dynamic>.from(row)),
       ]);
-    } catch (_) {
+    } catch (failure) {
+      noteProblem('bill: loadForTransaction', failure);
       return null;
     }
   }
@@ -314,7 +317,8 @@ class BillService {
           .limit(800);
       return buildItemMemory(
           [for (final row in rows) Map<String, dynamic>.from(row)]);
-    } catch (_) {
+    } catch (failure) {
+      noteProblem('bill: loadItemMemory', failure);
       return const {};
     }
   }
@@ -397,15 +401,6 @@ class BillService {
         entryOfLine[line] = saved[i]['id'].toString();
       }
     }
-    if (single && saved.isNotEmpty) {
-      // Older screens find a one-entry bill through its transaction.
-      try {
-        await _client
-            .from('transaction_bills')
-            .update({'transaction_id': saved.first['id']}).eq('id', billId);
-      } catch (_) {}
-    }
-
     try {
       await _client.from('transaction_bill_items').insert([
         for (var i = 0; i < lines.length && i < bill.items.length; i++)
@@ -427,7 +422,8 @@ class BillService {
             if (entryOfLine[i] != null) 'transaction_id': entryOfLine[i],
           },
       ]);
-    } catch (_) {
+    } catch (failure) {
+      noteProblem('bill: saveReviewed', failure);
       // The entries are saved; the lines are a nicety.
     }
     return saved.length;

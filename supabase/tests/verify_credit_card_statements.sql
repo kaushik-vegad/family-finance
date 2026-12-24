@@ -2,9 +2,9 @@
 -- 20261209000200_auto_link_card_payments.sql
 --
 -- Run against a LOCAL / scratch database ONLY, never the hosted project:
---   psql "$LOCAL_DB_URL" -v ON_ERROR_STOP=1 -f verify_credit_card_statements.sql
+--   psql "$LOCAL_DB_URL" -v ON_ERROR_STOP=1 -f supabase/tests/verify_credit_card_statements.sql
 -- or:
---   npx supabase db query --file verify_credit_card_statements.sql
+--   npx supabase db query --file supabase/tests/verify_credit_card_statements.sql
 --
 -- It creates its own users, workspaces, accounts and transactions inside one
 -- transaction and ROLLS BACK at the end, so nothing is left behind. It must be

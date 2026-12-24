@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+import 'perf_log.dart';
 import '../models/investment_auto.dart';
 
 /// A mutual fund scheme, as listed by AMFI.
@@ -52,7 +53,8 @@ class MutualFundService {
         if (result.length >= 30) break;
       }
       return result;
-    } catch (_) {
+    } catch (failure) {
+      noteProblem('mutual fund: search', failure);
       return const [];
     }
   }
@@ -73,7 +75,8 @@ class MutualFundService {
       final date = parseNavDate(row['date']?.toString());
       if (nav == null || nav <= 0 || date == null) return null;
       return FundNav(nav, date);
-    } catch (_) {
+    } catch (failure) {
+      noteProblem('mutual fund: latestNav', failure);
       return null;
     }
   }

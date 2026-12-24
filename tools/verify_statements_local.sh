@@ -2,7 +2,7 @@
 # Verifies the credit-card statements migrations on a THROWAWAY local PostgreSQL.
 # No Docker, no Supabase, no hosted project: it starts a temporary database in
 # a temp folder, applies every migration in supabase/migrations, runs
-# verify_credit_card_statements.sql and verify_recurring_transactions.sql,
+# supabase/tests/verify_credit_card_statements.sql and verify_recurring_transactions.sql,
 # then deletes everything.
 #
 # Usage (from the repository root, as a normal user, not root):
@@ -64,7 +64,7 @@ done
 
 run_checks() {  # file, label, final marker
   echo "Running $2..."
-  OUT="$(run -d ff -f "$ROOT/$1" 2>&1)" || {
+  OUT="$(run -d ff -f "$ROOT/supabase/tests/$1" 2>&1)" || {
     echo "$OUT" | grep -E "NOTICE|ERROR|FAIL|CONTEXT" | sed 's/^psql:[^ ]* //' | cut -c1-200
     echo "VERIFICATION FAILED ($1)" >&2
     exit 1
@@ -74,43 +74,46 @@ run_checks() {  # file, label, final marker
 }
 
 run_checks verify_credit_card_statements.sql "statement checks" "ALL CREDIT CARD STATEMENT CHECKS PASSED"
-if [ -f "$ROOT/verify_recurring_transactions.sql" ]; then
+if [ -f "$ROOT/supabase/tests/verify_recurring_transactions.sql" ]; then
   run_checks verify_recurring_transactions.sql "recurring transaction checks" "ALL RECURRING TRANSACTION CHECKS PASSED"
 fi
-if [ -f "$ROOT/verify_categories.sql" ]; then
+if [ -f "$ROOT/supabase/tests/verify_categories.sql" ]; then
   run_checks verify_categories.sql "category checks" "ALL CATEGORY CHECKS PASSED"
 fi
-if [ -f "$ROOT/verify_budget_rollover_income.sql" ]; then
+if [ -f "$ROOT/supabase/tests/verify_budget_rollover_income.sql" ]; then
   run_checks verify_budget_rollover_income.sql "rollover and income plan checks" "ALL ROLLOVER AND INCOME PLAN CHECKS PASSED"
 fi
-if [ -f "$ROOT/verify_statement_import.sql" ]; then
+if [ -f "$ROOT/supabase/tests/verify_statement_import.sql" ]; then
   run_checks verify_statement_import.sql "statement import checks" "ALL STATEMENT IMPORT CHECKS PASSED"
 fi
-if [ -f "$ROOT/verify_loans.sql" ]; then
+if [ -f "$ROOT/supabase/tests/verify_loans.sql" ]; then
   run_checks verify_loans.sql "loan checks" "ALL LOAN CHECKS PASSED"
 fi
-if [ -f "$ROOT/verify_investments.sql" ]; then
+if [ -f "$ROOT/supabase/tests/verify_investments.sql" ]; then
   run_checks verify_investments.sql "investment checks" "ALL INVESTMENT CHECKS PASSED"
 fi
-if [ -f "$ROOT/verify_security.sql" ]; then
+if [ -f "$ROOT/supabase/tests/verify_security.sql" ]; then
   run_checks verify_security.sql "security checks" "ALL SECURITY CHECKS PASSED"
 fi
-if [ -f "$ROOT/verify_spend_within_balance.sql" ]; then
+if [ -f "$ROOT/supabase/tests/verify_spend_within_balance.sql" ]; then
   run_checks verify_spend_within_balance.sql "spend within balance checks" "ALL SPEND WITHIN BALANCE CHECKS PASSED"
 fi
-if [ -f "$ROOT/verify_loan_rate_changes.sql" ]; then
+if [ -f "$ROOT/supabase/tests/verify_loan_rate_changes.sql" ]; then
   run_checks verify_loan_rate_changes.sql "loan rate change checks" "ALL LOAN RATE CHANGE CHECKS PASSED"
 fi
-if [ -f "$ROOT/verify_budget_groups.sql" ]; then
+if [ -f "$ROOT/supabase/tests/verify_budget_groups.sql" ]; then
   run_checks verify_budget_groups.sql "budget group checks" "ALL BUDGET GROUP CHECKS PASSED"
 fi
-if [ -f "$ROOT/verify_sip_goal_accounts.sql" ]; then
+if [ -f "$ROOT/supabase/tests/verify_sip_goal_accounts.sql" ]; then
   run_checks verify_sip_goal_accounts.sql "SIP and goal account checks" "ALL SIP AND GOAL ACCOUNT CHECKS PASSED"
 fi
-if [ -f "$ROOT/verify_code_review_fixes.sql" ]; then
+if [ -f "$ROOT/supabase/tests/verify_code_review_fixes.sql" ]; then
   run_checks verify_code_review_fixes.sql "code review fix checks" "ALL CODE REVIEW FIX CHECKS PASSED"
 fi
-if [ -f "$ROOT/verify_india_dates.sql" ]; then
+if [ -f "$ROOT/supabase/tests/verify_india_dates.sql" ]; then
   run_checks verify_india_dates.sql "India date checks" "ALL INDIA DATE CHECKS PASSED"
+fi
+if [ -f "$ROOT/supabase/tests/verify_family_controls_and_goal_undo.sql" ]; then
+  run_checks verify_family_controls_and_goal_undo.sql "family and goal undo checks" "ALL FAMILY AND GOAL UNDO CHECKS PASSED"
 fi
 echo "OK: all checks passed (throwaway database removed)."

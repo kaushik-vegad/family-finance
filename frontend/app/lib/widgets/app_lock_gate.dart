@@ -215,7 +215,8 @@ class _LockScreenState extends State<LockScreen> {
   Future<void> _signOut() async {
     try {
       await Supabase.instance.client.auth.signOut();
-    } catch (_) {
+    } catch (failure) {
+      noteProblem('app lock gate: signOut', failure);
       if (mounted) setState(() => _checking = false);
     }
   }
