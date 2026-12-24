@@ -153,3 +153,12 @@ These remaining checks are not represented as completed.
 - Status: written and verified on a local scratch database. Not yet applied to Supabase.
 - Verify with `bash tools/verify_statements_local.sh` (runs `supabase/tests/verify_offline_entries.sql`).
 - Every entry added by hand carries a `client_ref`; the unique index makes sending it again harmless.
+
+## Category List v2
+
+- Migration: `20270103000100_category_list_v2.sql`
+- Status: written and verified on a local scratch database. Not yet applied to Supabase.
+- Verify with `bash tools/verify_statements_local.sh` (runs `supabase/tests/verify_category_list_v2.sql`).
+- New default list of 74: Milk & Dairy and Fruits & Vegetables replace Milk & Vegetables (hidden, not deleted); EMIs in Loans & EMIs; insurance in Insurance; Lifestyle split into Shopping, Fun & Travel and Personal & Giving; new Education group.
+- Adds Meat, Fish & Eggs, Drinking Water, Household Supplies, Laundry & Ironing, Tuition & Coaching, Household Contribution, Pension, Reimbursements and Family Contribution.
+- No category is renamed or deleted. Running it again changes nothing.

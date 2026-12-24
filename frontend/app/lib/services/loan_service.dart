@@ -200,7 +200,7 @@ class LoanService {
           : interestIncomeCategory;
       if (loan.isLiability) {
         await _ensureCategory(
-            loan.householdId, category, 'expense', 'Loans & Insurance');
+            loan.householdId, category, 'expense', 'Loans & EMIs');
       }
       rows.add({
         'household_id': loan.householdId,
@@ -302,11 +302,11 @@ class LoanService {
     ];
     if (interestMinor > 0) {
       await _ensureCategory(loan.householdId, interestExpenseCategory,
-          'expense', 'Loans & Insurance');
+          'expense', 'Loans & EMIs');
     }
     if (chargesMinor > 0 || amountMinor > loan.outstandingMinor) {
       await _ensureCategory(
-          loan.householdId, chargesCategory, 'expense', 'Loans & Insurance');
+          loan.householdId, chargesCategory, 'expense', 'Loans & EMIs');
     }
     if (amountMinor < loan.outstandingMinor) {
       await _ensureCategory(
@@ -329,7 +329,7 @@ class LoanService {
     if (loan.outstandingMinor > 0) {
       if (writeOff) {
         await _ensureCategory(loan.householdId, writtenOffCategory, 'expense',
-            'Loans & Insurance');
+            'Loans & EMIs');
         await _client.from('transactions').insert({
           'household_id': loan.householdId,
           'transaction_type': 'expense',
@@ -372,7 +372,7 @@ class LoanService {
     final userId = _client.auth.currentUser!.id;
     if (chargesMinor > 0) {
       await _ensureCategory(
-          loan.householdId, chargesCategory, 'expense', 'Loans & Insurance');
+          loan.householdId, chargesCategory, 'expense', 'Loans & EMIs');
     }
     await _client.from('transactions').insert([
       _transfer(
