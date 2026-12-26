@@ -2,7 +2,8 @@
 // photo is not sent anywhere. Chosen by the conditional import in
 // bill_text_reader.dart on every platform that has dart:io.
 
-import 'dart:io' show Platform;
+import 'dart:io' show Directory, File, Platform;
+import 'dart:typed_data';
 
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
 
@@ -35,5 +36,18 @@ Future<String> recognizeImageFile(String path) async {
     return rowsFromPieces(pieces);
   } finally {
     await recognizer.close();
+  }
+}
+
+/// Returns the text in a PNG held in memory, such as a page of a scanned PDF.
+/// ML Kit reads files, so it is written to the app's own cache and removed.
+Future<String> recognizeImageBytes(Uint8List png) async {
+  final folder = await Directory.systemTemp.createTemp('page');
+  try {
+    final file = File('${folder.path}/page.png');
+    await file.writeAsBytes(png, flush: true);
+    return await recognizeImageFile(file.path);
+  } finally {
+    await folder.delete(recursive: true);
   }
 }

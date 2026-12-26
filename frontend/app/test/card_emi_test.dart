@@ -224,6 +224,47 @@ void main() {
     expect([for (final e in both) e.months.length], [12, 12]);
   });
 
+  test('reads it however the phone pastes it', () {
+    for (final text in [
+      _table.replaceAll('\n', ' '),
+      _table.replaceAll('\n\n', '\n'),
+      _table.replaceAll('\n\n', ''),
+      _table.replaceAll('\n', '\t'),
+      _table.replaceAll('\n', '\r\n'),
+    ]) {
+      final emi = parseBankEmis(text).single;
+      expect(emi.problem, isNull);
+      expect(emi.name, 'ICICI LOMBARD');
+      expect(emi.months.length, 12);
+      expect(emi.leftMinor, 1317465);
+    }
+  });
+
+  test('a rupee sign misread as a digit is noticed and dropped', () {
+    final emi = parseBankEmis(_table
+            .replaceFirst('₹38.38', '738.38')
+            .replaceFirst('₹1,251.02', '71,251.02')
+            // All three of a row.
+            .replaceFirst('₹1,288.83', '71,288.83')
+            .replaceFirst('₹19.35', '719.35')
+            .replaceFirst('₹1,308.18', '71,308.18'))
+        .single;
+    expect(emi.problem, isNull);
+    expect(emi.principalMinor, 1426878);
+    // Not when it still does not add up.
+    expect(
+        parseBankEmis(_table.replaceFirst('₹38.38', '739.38')).single.problem,
+        contains('does not add up'));
+  });
+
+  test('two overlapping photos of one table count each month once', () {
+    final top = _table.substring(0, _table.indexOf('Apr'));
+    final emi = parseBankEmis('$top\n${_table.substring(top.length - 60)}')
+        .single;
+    expect(emi.problem, isNull);
+    expect(emi.months.length, 12);
+  });
+
   test('works on one line a month, and without the rupee sign', () {
     final emi = parseBankEmis('09 Jan 2027 Paid 1,000 is not an amount\n'
             '09 Feb 2027 Unbilled 2,000.00 30.00 2,030.00\n'

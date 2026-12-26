@@ -59,6 +59,22 @@ String rowsFromPieces(List<OcrPiece> pieces) {
   return rows.map((row) => row.text).join('\n');
 }
 
+/// Puts right what text recognition commonly gets wrong in amounts, so that
+/// "1.308.16", "1,308,16" and "1,3O8. 16" all read as 1,308.16. Whether the
+/// amounts are really right is checked afterwards by adding them up.
+String tidyRecognisedAmounts(String text) => text
+    .replaceAllMapped(RegExp(r'(?<=\d)[Oo](?=[\d.,])|(?<=[\d.,])[Oo](?=\d)'),
+        (_) => '0')
+    .replaceAllMapped(RegExp(r'(?<=[\d.,])[lI|](?=[\d.,])'), (_) => '1')
+    .replaceAllMapped(RegExp(r'(\d) ?([.,]) ?(\d{2})(?![\d/.-])'),
+        (m) => '${m[1]}${m[2]}${m[3]}')
+    .replaceAllMapped(
+        RegExp(r'(?<![\d.,])(\d{1,3})\.(\d{3})\.(\d{2})(?![\d.,])'),
+        (m) => '${m[1]},${m[2]}.${m[3]}')
+    .replaceAllMapped(
+        RegExp(r'(?<![\d.,])(\d{1,3}(?:,\d{2,3})*),(\d{2})(?![\d,.])'),
+        (m) => '${m[1]}.${m[2]}');
+
 class _Row {
   _Row(OcrPiece first)
       : pieces = [first],

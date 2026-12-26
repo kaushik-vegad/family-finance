@@ -17,6 +17,10 @@ class BillTextReader {
   /// Text in the photo at [path]. Throws if photos are not supported.
   Future<String> readPhoto(String path) => photo.recognizeImageFile(path);
 
+  /// Text on the pages of a scanned PDF, read with ML Kit like a photo.
+  Future<String> readScannedPdf(Uint8List bytes, {String? password}) =>
+      recognizePdfPages(bytes, photo.recognizeImageBytes, password: password);
+
   /// Text stored in a PDF. An empty result means a scanned PDF.
   Future<String> readPdf(Uint8List bytes) => extractPdfText(bytes);
 }

@@ -9,6 +9,7 @@ import '../models/cash_forecast.dart'
     show daysBetween, forecastDate, nextOccurrence;
 import '../models/credit_card_statement.dart'
     show minorToInputText, parseMinorUnits;
+import '../models/card_emi.dart' show BankEmi;
 import '../models/loan.dart';
 import '../models/loan_math.dart';
 import '../models/loan_prepayment.dart';
@@ -16,7 +17,9 @@ import '../models/loan_rate_change.dart';
 import 'card_emi_setup_screen.dart';
 import 'transaction_details_screen.dart';
 import '../models/loan_history.dart';
+import '../services/loan_file_picker.dart';
 import '../services/loan_service.dart';
+import '../services/perf_log.dart';
 import '../widgets/card_emi_months_section.dart';
 import '../widgets/skeleton.dart';
 import '../widgets/load_on_scroll.dart';
@@ -263,7 +266,11 @@ class _LoansScreenState extends State<LoansScreen> {
   Future<void> _add({bool lent = false}) async {
     final result = await showDialog<_NewLoanInput>(
       context: context,
-      builder: (_) => _AddLoanDialog(accounts: widget.accounts, lent: lent),
+      builder: (_) => _AddLoanDialog(
+        accounts: widget.accounts,
+        lent: lent,
+        addCardEmis: _addCardEmis,
+      ),
     );
     if (result == null) return;
 
@@ -307,18 +314,21 @@ class _LoansScreenState extends State<LoansScreen> {
     }, success: '${result.name} added.');
   }
 
-  Future<void> _addCardEmi() async {
+  /// Shows card EMIs read from a file, to check and add. True when added.
+  Future<bool> _addCardEmis(List<BankEmi> emis) async {
     final added = await Navigator.of(context).push<int>(
       MaterialPageRoute<int>(
         builder: (_) => CardEmiSetupScreen(
           householdId: widget.householdId,
           accounts: widget.accounts,
+          emis: emis,
         ),
       ),
     );
-    if (added == null || added == 0 || !mounted) return;
+    if (added == null || added == 0 || !mounted) return false;
     await _run(() async {},
         success: added == 1 ? 'EMI added.' : '$added EMIs added.');
+    return true;
   }
 
   Future<void> _pay(Loan loan) async {
@@ -597,14 +607,6 @@ class _LoansScreenState extends State<LoansScreen> {
                 subtitle: 'What you owe and what is owed to you.',
               ),
               const SizedBox(height: 14),
-              if (_canEdit) ...[
-                OutlinedButton.icon(
-                  onPressed: _busy ? null : _addCardEmi,
-                  icon: const Icon(Icons.credit_card_rounded, size: 18),
-                  label: const Text('Add card EMI from the bank\'s table'),
-                ),
-                const SizedBox(height: 14),
-              ],
               if (currencies.length > 1)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 12),

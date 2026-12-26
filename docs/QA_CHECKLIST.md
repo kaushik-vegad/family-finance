@@ -205,7 +205,10 @@ Cross-check the same month across screens — the numbers must agree.
 
 ## Credit card EMIs
 
-- [ ] Loans → **Add card EMI from the bank's table** → Paste → name, months billed, amount left and next month match the bank.
+- [ ] Loans → + → **Credit card EMI** → Choose file (Excel, PDF or screenshots) → name, months billed, amount left and next month match the bank.
+- [ ] Loans → + → **Bank or finance loan** → Choose file with a repayment schedule (Excel, CSV and PDF) → amount, rate, months left, EMI and next date match the bank.
+- [ ] A PDF with a password asks for it; Cancel goes back to the form. A scanned PDF, a photo and two overlapping screenshots are read with ML Kit, also in flight mode.
+- [ ] "I lent" and "Borrowed from someone" → a file fills in the amount, the rate and what is still owed.
 - [ ] On the first EMI date: the loan shows "Check and add"; adding puts principal, interest and GST on the card, dated that day.
 - [ ] The next month is added by itself when the app is opened; opening it on two phones adds it once.
 - [ ] Correct a billed month's GST → the card and its statement follow.

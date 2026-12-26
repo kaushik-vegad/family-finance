@@ -79,10 +79,34 @@ final _token = RegExp(
   caseSensitive: false,
 );
 
-final _title = RegExp(r'EMI details of\s+([^\r\n]+)', caseSensitive: false);
+// The name ends with the line, or before the next heading when a phone has
+// pasted everything as one line.
+final _title = RegExp(
+    r'EMI details of\s+(.{1,80}?)(?=\s*(?:Total EMI|Pending EMI|[\r\n]|$))',
+    caseSensitive: false);
+
+/// Puts back the spaces that copying from a web page can lose:
+/// "09DecUnbilled₹3,688.88₹55.30" reads like the page again.
+String separateGluedText(String text) => text
+    .replaceAll('\u00a0', ' ')
+    .replaceAllMapped(
+        RegExp(r'(\.\d{2})(?=\d)'), (m) => '${m[1]} ')
+    .replaceAllMapped(
+        RegExp(r'(20\d{2})(?=\d{2}[A-Z][a-z]{2})'), (m) => '${m[1]} ')
+    .replaceAllMapped(RegExp(r'(\d)(?=[A-Za-z])'), (m) => '${m[1]} ')
+    .replaceAllMapped(RegExp(r'([a-z])(?=[A-Z0-9₹])'), (m) => '${m[1]} ');
 
 /// Reads every EMI in [text], as copied from the bank's website.
 List<BankEmi> parseBankEmis(String text) {
+  final found = _parseAll(text);
+  if (found.every((e) => e.problem == null)) return found;
+  final apart = _parseAll(separateGluedText(text));
+  int good(List<BankEmi> list) =>
+      list.where((e) => e.problem == null).length;
+  return good(apart) > good(found) ? apart : found;
+}
+
+List<BankEmi> _parseAll(String text) {
   final titles = _title.allMatches(text).toList();
   if (titles.isEmpty) return [_parseOne('', text)];
   return [
@@ -103,14 +127,18 @@ BankEmi _parseOne(String title, String text) {
   int? year, day, month;
   bool? billed;
   final amounts = <int>[];
+  final signed = <bool>[];
+  final printsSign = text.contains('₹');
   for (final match in _token.allMatches(text)) {
     final money = match.group(1) ?? match.group(2);
     if (money != null) {
       if (billed == null) continue; // The totals below the table.
       amounts.add(parseMinorUnits(money) ?? 0);
+      signed.add(match.group(1) != null);
       if (amounts.length < 3) continue;
       if (year != null && day != null && month != null) {
         final date = DateTime(year, month, day);
+        if (printsSign) _dropMisreadSign(amounts, signed);
         if ((amounts[0] + amounts[1] - amounts[2]).abs() > 1) {
           problem ??= 'The month of ${toDbDate(date)} does not add up. '
               'Copy the table again.';
@@ -125,11 +153,13 @@ BankEmi _parseOne(String title, String text) {
       day = month = null;
       billed = null;
       amounts.clear();
+      signed.clear();
     } else if (match.group(3) != null) {
       if (day == null || month == null) continue; // A heading.
       final word = match.group(3)!.toLowerCase();
       billed = word == 'paid' || word == 'billed';
       amounts.clear();
+      signed.clear();
     } else if (match.group(4) != null) {
       month = _monthNumbers[match.group(4)!.toLowerCase()];
     } else if (match.group(5) != null) {
@@ -138,6 +168,10 @@ BankEmi _parseOne(String title, String text) {
       day = int.parse(match.group(6)!);
     }
   }
+  // Two photos of one table overlap: the same month twice counts once.
+  final seen = <String>{};
+  months.retainWhere((m) => seen.add('${toDbDate(m.date)} ${m.principalMinor} '
+      '${m.interestMinor} ${m.billed}'));
   months.sort((a, b) => a.date.compareTo(b.date));
 
   final said = RegExp(r'Total EMI\s*:?\s*(\d+)', caseSensitive: false)
@@ -165,6 +199,21 @@ BankEmi _parseOne(String title, String text) {
         'left to add.';
   }
   return BankEmi(name: name, months: months, problem: problem);
+}
+
+/// Text recognition can take the rupee sign for a digit: "₹55.30" becomes
+/// "755.30". In a table that prints the sign, every amount of a row that lost
+/// it loses that digit too, but only when the row adds up afterwards.
+void _dropMisreadSign(List<int> amounts, List<bool> signed) {
+  bool adds(List<int> a) => (a[0] + a[1] - a[2]).abs() <= 1;
+  if (adds(amounts)) return;
+  final tried = [
+    for (var i = 0; i < 3; i++)
+      signed[i] || amounts[i] < 1000
+          ? amounts[i]
+          : int.parse(amounts[i].toString().substring(1)),
+  ];
+  if (adds(tried)) amounts.setAll(0, tried);
 }
 
 /// GST on [interestMinor] at [bps] (1800 is 18%), to the nearest paisa.

@@ -43,7 +43,14 @@ class _NewLoanInput {
 const _assetTypes = {'bank', 'cash', 'wallet'};
 
 class _AddLoanDialog extends StatefulWidget {
-  const _AddLoanDialog({required this.accounts, this.lent = false});
+  const _AddLoanDialog({
+    required this.accounts,
+    required this.addCardEmis,
+    this.lent = false,
+  });
+
+  /// Checks and adds card EMIs read from a file; true when they were added.
+  final Future<bool> Function(List<BankEmi> emis) addCardEmis;
 
   final List<Map<String, dynamic>> accounts;
 
@@ -71,6 +78,159 @@ class _AddLoanDialogState extends State<_AddLoanDialog> {
   late DateTime _start;
   late DateTime _next;
   String? _error;
+
+  bool _reading = false;
+
+  /// What was read from a file, or why it could not be.
+  String? _readNote;
+  bool _readFailed = false;
+
+  Future<void> _fillFrom(Future<LoanReading?> Function() read) async {
+    setState(() {
+      _reading = true;
+      _readNote = null;
+    });
+    try {
+      final reading = await read();
+      if (!mounted || reading == null) return;
+      await _use(reading);
+    } on FormatException catch (error) {
+      _note(error.message, failed: true);
+    } catch (error) {
+      noteProblem('loans: read file', error);
+      _note('Could not read that file: $error', failed: true);
+    } finally {
+      if (mounted) setState(() => _reading = false);
+    }
+  }
+
+  void _note(String text, {bool failed = false}) {
+    if (!mounted) return;
+    setState(() {
+      _readNote = text;
+      _readFailed = failed;
+    });
+  }
+
+  Future<void> _use(LoanReading reading) async {
+    final loan = reading.loan;
+    // A card EMI is followed month by month, so it has its own page to check.
+    final schedule = loan.problem == null ? loan.toCardEmi() : null;
+    final emis = reading.cardEmis.isNotEmpty &&
+            (_kind == LoanKind.cardEmi || loan.months.isEmpty)
+        ? reading.cardEmis
+        : [if (_kind == LoanKind.cardEmi && schedule != null) schedule];
+    if (emis.isNotEmpty) {
+      if (await widget.addCardEmis(emis) && mounted) {
+        Navigator.of(context).pop();
+      }
+      return;
+    }
+    if (loan.problem != null) {
+      _note(reading.cardProblem ?? loan.problem!, failed: true);
+      return;
+    }
+
+    if (_kind == LoanKind.cardEmi && loan.months.isNotEmpty) {
+      _note(
+          'Some months could not be read, and a card EMI needs all of them. '
+          'Try a clearer picture, or the Excel or PDF version from the bank.',
+          failed: true);
+      return;
+    }
+
+    final owed = loan.outstandingMinor ?? loan.amountMinor;
+    final rate = loan.rateBps;
+    if (_name.text.trim().isEmpty) _name.text = loan.name ?? '';
+    if (_who.text.trim().isEmpty) _who.text = loan.lender ?? '';
+    _isNew = false;
+    _amount.text = owed == null ? '' : minorToInputText(owed);
+    _original.text = owed != null && (loan.amountMinor ?? 0) > owed
+        ? minorToInputText(loan.amountMinor!)
+        : '';
+    _rate.text = rate == null || rate == 0
+        ? ''
+        : (rate / 100)
+            .toStringAsFixed(2)
+            .replaceFirst(RegExp(r'\.?0+$'), '');
+    _months.text = loan.monthsLeft?.toString() ?? '';
+    _start = loan.startDate ?? _start;
+    _next = loan.nextDue ?? _next;
+    _emiTouched = loan.emiMinor != null;
+    _emi.text = loan.emiMinor == null ? '' : minorToInputText(loan.emiMinor!);
+    _recalcEmi();
+    _error = null;
+    _note([
+      loan.months.isEmpty
+          ? 'Filled in from ${reading.source}.'
+          : 'Read ${loan.months.length} instalments from ${reading.source}: '
+              '${loan.paidCount} paid.',
+      if (loan.guessedPaid && loan.months.isNotEmpty)
+        'The file does not say which are paid, so those before today count as '
+            'paid.',
+      if (loan.outstandingMinor == null)
+        'It does not say how much is still owed: check that amount.',
+      if (loan.skippedRows > 0)
+        '${loan.skippedRows} row${loan.skippedRows == 1 ? '' : 's'} could not '
+            'be read.',
+      reading.recognised
+          ? 'It was read from a picture, so compare every figure before you '
+              'save.'
+          : 'Check everything before you save.',
+    ].join(' '));
+  }
+
+  Widget _fileBox() => Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          border: Border.all(color: AppColors.outline),
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Text('Fill in from a file',
+                style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5)),
+            Text(
+              canReadLoanPhotos
+                  ? 'A repayment schedule or loan statement: Excel, CSV, PDF, '
+                      'a photo or screenshots. It is read on this phone.'
+                  : 'A repayment schedule or loan statement: Excel, CSV or '
+                      'PDF.',
+              style: const TextStyle(color: AppColors.inkSoft, fontSize: 12.5),
+            ),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                FilledButton.icon(
+                  onPressed: _reading
+                      ? null
+                      : () => _fillFrom(() => pickLoanFile(context)),
+                  icon: const Icon(Icons.upload_file_rounded, size: 18),
+                  label: Text(_reading ? 'Reading…' : 'Choose file'),
+                ),
+                if (canReadLoanPhotos)
+                  OutlinedButton.icon(
+                    onPressed:
+                        _reading ? null : () => _fillFrom(photographLoan),
+                    icon: const Icon(Icons.photo_camera_outlined, size: 18),
+                    label: const Text('Take photo'),
+                  ),
+              ],
+            ),
+            if (_readNote != null) ...[
+              const SizedBox(height: 10),
+              Text(_readNote!,
+                  style: TextStyle(
+                      fontSize: 13,
+                      color: _readFailed ? _badColor : _goodColor)),
+            ],
+          ],
+        ),
+      );
 
   @override
   void initState() {
@@ -388,6 +548,8 @@ class _AddLoanDialogState extends State<_AddLoanDialog> {
                     ],
                   ),
                 ],
+                const SizedBox(height: 14),
+                _fileBox(),
                 const SizedBox(height: 14),
                 _pair(
                   _box('Name', _name,

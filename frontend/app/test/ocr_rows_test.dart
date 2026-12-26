@@ -7,6 +7,20 @@ OcrPiece at(String text, double x, double y, {double width = 60}) =>
     OcrPiece(text, x, y, x + width, y + 20);
 
 void main() {
+  test('amounts that text recognition gets slightly wrong', () {
+    expect(tidyRecognisedAmounts('1.308.16'), '1,308.16');
+    expect(tidyRecognisedAmounts('1,308,16'), '1,308.16');
+    expect(tidyRecognisedAmounts('1,308. 16'), '1,308.16');
+    expect(tidyRecognisedAmounts('1,3O8.l6'), '1,308.16');
+    // Right already: left alone.
+    for (final fine in [
+      '1,308.16', '4,08,404.90', '5,00,000', '05/01/2026', '05.01.2026', //
+      '05-Jan-2026', '18.00%', 'Loan of 12 months',
+    ]) {
+      expect(tidyRecognisedAmounts(fine), fine);
+    }
+  });
+
   group('rebuilding rows from a photo', () {
     test('puts a product and its price back on one line', () {
       // Handed over a column at a time, as the reader does: the names first,

@@ -166,6 +166,6 @@ These remaining checks are not represented as completed.
 ## Credit Card EMIs
 
 - Migration: `20270104000100_card_emis.sql`
-- Status: written and verified on a local scratch database. Not yet applied to Supabase.
+- Status: applied to Supabase on 26 December 2026.
 - Verify with `bash tools/verify_statements_local.sh` (runs `supabase/tests/verify_card_emis.sql`).
 - Money moved from a card EMI to a card (converting a purchase) no longer counts as a payment of an older statement. Statements already linked that way are not changed.

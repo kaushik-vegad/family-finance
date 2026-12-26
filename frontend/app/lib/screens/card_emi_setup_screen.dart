@@ -1,4 +1,3 @@
-import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -8,15 +7,17 @@ import '../models/money_format.dart';
 import '../services/loan_service.dart';
 import '../theme/app_theme.dart';
 
-/// Adds credit card EMIs from the bank's own table, pasted as text. Several
-/// can be pasted together, each for its own card. Pops with the number added.
+/// Checks credit card EMIs read from the bank's table and adds them, each to
+/// its own card. Pops with the number added.
 class CardEmiSetupScreen extends StatefulWidget {
   const CardEmiSetupScreen({
     super.key,
     required this.householdId,
     required this.accounts,
+    required this.emis,
   });
 
+  final List<BankEmi> emis;
   final String householdId;
   final List<Map<String, dynamic>> accounts;
 
@@ -40,8 +41,9 @@ class _Draft {
 }
 
 class _CardEmiSetupScreenState extends State<CardEmiSetupScreen> {
-  final _text = TextEditingController();
-  List<_Draft> _drafts = [];
+  late final List<_Draft> _drafts = [
+    for (final emi in widget.emis) _Draft(emi),
+  ];
   bool _saving = false;
   int _added = 0;
 
@@ -51,8 +53,17 @@ class _CardEmiSetupScreenState extends State<CardEmiSetupScreen> {
       ];
 
   @override
+  void initState() {
+    super.initState();
+    if (_cards.length == 1) {
+      for (final d in _drafts) {
+        d.cardId = _cards.first['id'].toString();
+      }
+    }
+  }
+
+  @override
   void dispose() {
-    _text.dispose();
     for (final d in _drafts) {
       d.dispose();
     }
@@ -73,34 +84,6 @@ class _CardEmiSetupScreenState extends State<CardEmiSetupScreen> {
 
   String _money(int minor, String currency) =>
       moneyFormat(currency, decimalDigits: 2).format(minor / 100);
-
-  Future<void> _paste() async {
-    final data = await Clipboard.getData(Clipboard.kTextPlain);
-    final text = data?.text ?? '';
-    if (text.trim().isEmpty) {
-      _say('Nothing is copied. Copy the table on the bank\'s page first.');
-      return;
-    }
-    _text.text = text;
-    _read();
-  }
-
-  void _read() {
-    final old = _drafts;
-    setState(() {
-      _drafts = [for (final emi in parseBankEmis(_text.text)) _Draft(emi)];
-      if (_cards.length == 1) {
-        for (final d in _drafts) {
-          d.cardId = _cards.first['id'].toString();
-        }
-      }
-    });
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      for (final d in old) {
-        d.dispose();
-      }
-    });
-  }
 
   Future<void> _save() async {
     final ready = [
@@ -260,7 +243,7 @@ class _CardEmiSetupScreenState extends State<CardEmiSetupScreen> {
           backgroundColor: Colors.transparent,
           appBar: AppBar(
               backgroundColor: Colors.transparent,
-              title: const Text('Add card EMI')),
+              title: const Text('Check the card EMI')),
           body: Align(
             alignment: Alignment.topCenter,
             child: ConstrainedBox(
@@ -271,40 +254,6 @@ class _CardEmiSetupScreenState extends State<CardEmiSetupScreen> {
                   if (_cards.isEmpty)
                     const Text('Add the credit card under Accounts first.')
                   else ...[
-                    const Text(
-                      'On your bank\'s website, open the EMI details, select '
-                      'the whole table and copy it. You can paste more than '
-                      'one EMI.',
-                      style: TextStyle(color: AppColors.inkSoft, fontSize: 13),
-                    ),
-                    const SizedBox(height: 12),
-                    TextField(
-                      controller: _text,
-                      minLines: 3,
-                      maxLines: 6,
-                      decoration: const InputDecoration(
-                          labelText: 'The bank\'s EMI table'),
-                    ),
-                    const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: OutlinedButton.icon(
-                            onPressed: _saving ? null : _paste,
-                            icon: const Icon(Icons.content_paste_rounded,
-                                size: 18),
-                            label: const Text('Paste'),
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: OutlinedButton(
-                            onPressed: _saving ? null : _read,
-                            child: const Text('Read table'),
-                          ),
-                        ),
-                      ],
-                    ),
                     for (final draft in _drafts) ...[
                       const SizedBox(height: 14),
                       KeyedSubtree(
