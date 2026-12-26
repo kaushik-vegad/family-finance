@@ -30,6 +30,7 @@ import '../services/app_release_service.dart';
 import '../services/invite_service.dart';
 import '../services/connection_trouble.dart';
 import '../services/live_updates.dart';
+import '../services/loan_service.dart';
 import '../services/local_snapshot.dart';
 import '../widgets/skeleton.dart';
 import '../services/outbox.dart';
@@ -353,9 +354,18 @@ class _DashboardScreenState extends State<DashboardScreen> {
       posted += await timed(
           'recurring: post what is due', () => _recurringService.postDue(id));
     }
-    if (posted > 0 && mounted) {
-      _show('Posted $posted recurring '
-          'transaction${posted == 1 ? '' : 's'}.');
+    var billed = 0;
+    for (final id in ids) {
+      billed += await timed('card EMIs: bill what is due',
+          () => LoanService().billDueCardEmis(id));
+    }
+    if ((posted > 0 || billed > 0) && mounted) {
+      _show([
+        if (posted > 0)
+          'Posted $posted recurring transaction${posted == 1 ? '' : 's'}.',
+        if (billed > 0)
+          'Added $billed card EMI${billed == 1 ? '' : 's'} to the card.',
+      ].join(' '));
       await _refresh();
     }
   }

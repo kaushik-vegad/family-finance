@@ -80,6 +80,8 @@ class Loan {
     this.nextDueDate,
     this.payFromAccountId,
     this.notes,
+    this.autoBill,
+    this.gstBps = 0,
   });
 
   /// [account] is a row from the accounts list (with `current_balance_minor`);
@@ -108,6 +110,8 @@ class Loan {
       nextDueDate: _asDate(details['next_due_date']),
       payFromAccountId: details['pay_from_account_id']?.toString(),
       notes: details['notes']?.toString(),
+      autoBill: details['emi_auto_bill'] as bool?,
+      gstBps: _asInt(details['emi_gst_bps']),
     );
   }
 
@@ -130,6 +134,17 @@ class Loan {
   final DateTime? nextDueDate;
   final String? payFromAccountId;
   final String? notes;
+
+  /// For a card EMI with the bank's monthly table: whether each month goes on
+  /// the card by itself. False until the first one has been checked; null for
+  /// every other loan.
+  final bool? autoBill;
+
+  /// GST on the interest of a card EMI, in basis points.
+  final int gstBps;
+
+  /// Follows the bank's own monthly table.
+  bool get hasMonths => autoBill != null;
 
   /// Money you owe (a loan, card EMI or borrowing), as opposed to money lent.
   bool get isLiability => kind != LoanKind.lent;

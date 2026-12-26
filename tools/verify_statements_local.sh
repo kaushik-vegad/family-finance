@@ -128,4 +128,7 @@ fi
 if [ -f "$ROOT/supabase/tests/verify_category_list_v2.sql" ]; then
   run_checks verify_category_list_v2.sql "category list checks" "ALL CATEGORY LIST V2 CHECKS PASSED"
 fi
+if [ -f "$ROOT/supabase/tests/verify_card_emis.sql" ]; then
+  run_checks verify_card_emis.sql "card EMI checks" "ALL CARD EMI CHECKS PASSED"
+fi
 echo "OK: all checks passed (throwaway database removed)."

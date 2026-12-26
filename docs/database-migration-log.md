@@ -162,3 +162,10 @@ These remaining checks are not represented as completed.
 - New default list of 74: Milk & Dairy and Fruits & Vegetables replace Milk & Vegetables (hidden, not deleted); EMIs in Loans & EMIs; insurance in Insurance; Lifestyle split into Shopping, Fun & Travel and Personal & Giving; new Education group.
 - Adds Meat, Fish & Eggs, Drinking Water, Household Supplies, Laundry & Ironing, Tuition & Coaching, Household Contribution, Pension, Reimbursements and Family Contribution.
 - No category is renamed or deleted. Running it again changes nothing.
+
+## Credit Card EMIs
+
+- Migration: `20270104000100_card_emis.sql`
+- Status: written and verified on a local scratch database. Not yet applied to Supabase.
+- Verify with `bash tools/verify_statements_local.sh` (runs `supabase/tests/verify_card_emis.sql`).
+- Money moved from a card EMI to a card (converting a purchase) no longer counts as a payment of an older statement. Statements already linked that way are not changed.

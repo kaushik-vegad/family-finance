@@ -1074,7 +1074,7 @@ class _EditLoanDialogState extends State<_EditLoanDialog> {
 // Details, schedule and what-if
 // ===========================================================================
 
-enum _DetailAction { pay, extra, edit, rate, close, reopen }
+enum _DetailAction { pay, extra, edit, rate, close, reopen, changed }
 
 class _LoanDetailsDialog extends StatefulWidget {
   const _LoanDetailsDialog({
@@ -1329,7 +1329,7 @@ class _LoanDetailsDialogState extends State<_LoanDetailsDialog> {
                       if (movement.interestMinor > 0)
                         '${_money(movement.interestMinor, currency)} int.',
                       if (movement.chargesMinor > 0)
-                        '${_money(movement.chargesMinor, currency)} charges',
+                        '${_money(movement.chargesMinor, currency)} ${loan.hasMonths ? 'GST' : 'charges'}',
                     ].join(' + '),
                     style: TextStyle(color: AppColors.inkSoft, fontSize: 11),
                   ),
@@ -1366,7 +1366,10 @@ class _LoanDetailsDialogState extends State<_LoanDetailsDialog> {
             contentPadding: EdgeInsets.zero,
           ),
         ),
-        if (!done && loan.isLiability && loan.hasInstalments)
+        if (!done &&
+            loan.isLiability &&
+            loan.hasInstalments &&
+            !loan.hasMonths)
           const PopupMenuItem(
             value: _DetailAction.rate,
             child: ListTile(
@@ -1547,7 +1550,14 @@ class _LoanDetailsDialogState extends State<_LoanDetailsDialog> {
                         ],
                       ),
                     ),
-                    if (widget.canEdit && !done) ...[
+                    if (loan.hasMonths)
+                      CardEmiMonthsSection(
+                        loan: loan,
+                        canEdit: widget.canEdit,
+                        onChanged: () => Navigator.of(context)
+                            .pop(_DetailAction.changed),
+                      ),
+                    if (widget.canEdit && !done && !loan.hasMonths) ...[
                       const SizedBox(height: 14),
                       Row(
                         children: [
@@ -1592,9 +1602,12 @@ class _LoanDetailsDialogState extends State<_LoanDetailsDialog> {
                     ],
                     if (_rates.isNotEmpty) ..._rateHistorySection(loan),
                     ..._historySection(loan),
-                    if (loan.hasInstalments && !done)
+                    if (loan.hasInstalments && !done && !loan.hasMonths)
                       ..._scheduleSection(loan, schedule),
-                    if (loan.hasInstalments && !done && schedule.paysOff)
+                    if (loan.hasInstalments &&
+                        !done &&
+                        !loan.hasMonths &&
+                        schedule.paysOff)
                       ..._whatIfSection(loan, today),
                     if (!loan.hasInstalments &&
                         !done &&

@@ -1160,7 +1160,11 @@ class _CreditCardStatementsScreenState
                 _formatMoney(
                     figures.previousOwedMinor < 0 ? 0 : figures.previousOwedMinor,
                     currency)),
-            _MetricRow('Purchases', _formatMoney(figures.purchasesMinor, currency)),
+            _MetricRow('Purchases and charges',
+                _formatMoney(figures.purchasesMinor, currency)),
+            if (figures.transfersOutMinor > 0)
+              _MetricRow('EMI principal and transfers out',
+                  _formatMoney(figures.transfersOutMinor, currency)),
             _MetricRow('Refunds and credits',
                 _formatMoney(figures.creditsMinor, currency)),
             _MetricRow('Payments received',
@@ -1221,7 +1225,11 @@ class _CreditCardStatementsScreenState
             Text(subtitle,
                 style: TextStyle(color: AppColors.inkSoft, fontSize: 12)),
             const SizedBox(height: 10),
-            _MetricRow('Purchases', _formatMoney(figures.purchasesMinor, _currency)),
+            _MetricRow('Purchases and charges',
+                _formatMoney(figures.purchasesMinor, _currency)),
+            if (figures.transfersOutMinor > 0)
+              _MetricRow('EMI principal and transfers out',
+                  _formatMoney(figures.transfersOutMinor, _currency)),
             _MetricRow('Refunds and credits',
                 _formatMoney(figures.creditsMinor, _currency)),
             _MetricRow('Payments received',

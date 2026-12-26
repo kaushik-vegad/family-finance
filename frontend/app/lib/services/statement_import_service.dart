@@ -175,7 +175,56 @@ class StatementImportService {
         moneyOut: moneyOut,
       ));
     }
+    result.addAll(await _emiTotals(householdId, accountId, from, to));
     return result;
+  }
+
+  /// A bank can print a card EMI as one line where the app has two or three
+  /// (principal, interest, GST), so the sums count as being there too.
+  Future<List<ExistingTransaction>> _emiTotals(
+    String householdId,
+    String accountId,
+    DateTime from,
+    DateTime to,
+  ) async {
+    try {
+      final emis = await _client
+          .from('loan_details')
+          .select('account_id')
+          .eq('household_id', householdId)
+          .eq('kind', 'card_emi')
+          .eq('pay_from_account_id', accountId);
+      if (emis.isEmpty) return const [];
+      final months = await _client
+          .from('card_emi_months')
+          .select('due_date, principal_minor, interest_minor, gst_minor')
+          .inFilter('account_id', [for (final e in emis) e['account_id']])
+          .not('billed_at', 'is', null)
+          .gte('due_date', _dateFormat.format(from))
+          .lte('due_date', _dateFormat.format(to));
+      final result = <ExistingTransaction>[];
+      for (final month in months) {
+        final date = DateTime.parse(month['due_date'].toString());
+        final principal = (month['principal_minor'] as num).toInt();
+        final interest = (month['interest_minor'] as num).toInt();
+        final gst = (month['gst_minor'] as num).toInt();
+        for (final sum in {
+          if (principal > 0 && interest > 0) principal + interest,
+          if (principal > 0 && gst > 0) principal + interest + gst,
+          if (interest > 0 && gst > 0) interest + gst,
+        }) {
+          result.add(ExistingTransaction(
+            date: DateTime(date.year, date.month, date.day),
+            amountMinor: sum,
+            moneyOut: true,
+          ));
+        }
+      }
+      return result;
+    } catch (failure) {
+      noteProblem('statement import: EMI totals', failure);
+      return const [];
+    }
   }
 
   /// Saves the ticked rows, in the order given (see [inSavingOrder]), up to

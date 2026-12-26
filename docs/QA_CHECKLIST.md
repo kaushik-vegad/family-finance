@@ -202,3 +202,12 @@ Cross-check the same month across screens — the numbers must agree.
 - [ ] Airplane mode off → within a minute it is saved, exactly once, and the balance changes.
 - [ ] Offline, add an expense larger than the account holds, then go online → it says "Not accepted" with the reason; Remove works.
 - [ ] Offline, add one, sign out, go online, sign in again → it is saved.
+
+## Credit card EMIs
+
+- [ ] Loans → **Add card EMI from the bank's table** → Paste → name, months billed, amount left and next month match the bank.
+- [ ] On the first EMI date: the loan shows "Check and add"; adding puts principal, interest and GST on the card, dated that day.
+- [ ] The next month is added by itself when the app is opened; opening it on two phones adds it once.
+- [ ] Correct a billed month's GST → the card and its statement follow.
+- [ ] Pay the card bill → the month shows "Card bill paid" and the EMI's balance does not change.
+- [ ] Import the card's statement file → the EMI lines show as already in the app.

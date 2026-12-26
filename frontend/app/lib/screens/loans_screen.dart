@@ -13,9 +13,11 @@ import '../models/loan.dart';
 import '../models/loan_math.dart';
 import '../models/loan_prepayment.dart';
 import '../models/loan_rate_change.dart';
+import 'card_emi_setup_screen.dart';
 import 'transaction_details_screen.dart';
 import '../models/loan_history.dart';
 import '../services/loan_service.dart';
+import '../widgets/card_emi_months_section.dart';
 import '../widgets/skeleton.dart';
 import '../widgets/load_on_scroll.dart';
 
@@ -305,6 +307,20 @@ class _LoansScreenState extends State<LoansScreen> {
     }, success: '${result.name} added.');
   }
 
+  Future<void> _addCardEmi() async {
+    final added = await Navigator.of(context).push<int>(
+      MaterialPageRoute<int>(
+        builder: (_) => CardEmiSetupScreen(
+          householdId: widget.householdId,
+          accounts: widget.accounts,
+        ),
+      ),
+    );
+    if (added == null || added == 0 || !mounted) return;
+    await _run(() async {},
+        success: added == 1 ? 'EMI added.' : '$added EMIs added.');
+  }
+
   Future<void> _pay(Loan loan) async {
     final result = await _showSheet<_PaymentInput>(
         context, _PaymentDialog(loan: loan, accounts: widget.accounts));
@@ -477,6 +493,8 @@ class _LoansScreenState extends State<LoansScreen> {
         await _changeRate(loan);
       case _DetailAction.close:
         await _closeLoan(loan);
+      case _DetailAction.changed:
+        await _run(() async {}, success: 'Saved.');
       case _DetailAction.reopen:
         await _run(() => _service.setClosed(loan.accountId, false),
             success: 'Reopened.');
@@ -579,6 +597,14 @@ class _LoansScreenState extends State<LoansScreen> {
                 subtitle: 'What you owe and what is owed to you.',
               ),
               const SizedBox(height: 14),
+              if (_canEdit) ...[
+                OutlinedButton.icon(
+                  onPressed: _busy ? null : _addCardEmi,
+                  icon: const Icon(Icons.credit_card_rounded, size: 18),
+                  label: const Text('Add card EMI from the bank\'s table'),
+                ),
+                const SizedBox(height: 14),
+              ],
               if (currencies.length > 1)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 12),
@@ -785,6 +811,12 @@ class _LoansScreenState extends State<LoansScreen> {
     if (!loan.hasInstalments || next == null) {
       final due = loan.dueLabel(today);
       return (due ?? 'No EMI set', due != null && due.startsWith('Overdue'));
+    }
+    if (loan.autoBill == false && daysBetween(forecastDate(today), next) <= 0) {
+      return (
+        'Check and add the EMI of ${DateFormat('d MMM').format(next)}',
+        true
+      );
     }
     final overdue = daysBetween(forecastDate(today), next) < 0;
     final schedule = loan.remainingSchedule(today);

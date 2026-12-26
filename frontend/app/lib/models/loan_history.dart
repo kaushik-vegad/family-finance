@@ -53,7 +53,8 @@ class LoanMovement {
   int principalMinor = 0;
   int interestMinor = 0;
 
-  /// Closing or foreclosure charges paid with a pay-off.
+  /// Closing or foreclosure charges paid with a pay-off, or the GST on a card
+  /// EMI's interest.
   int chargesMinor = 0;
 
   /// The transactions behind this line, principal first.
@@ -65,6 +66,7 @@ class LoanMovement {
 String loanMovementLabel(LoanMovementKind kind, Loan loan) {
   switch (kind) {
     case LoanMovementKind.paid:
+      if (loan.hasMonths) return 'EMI billed on card';
       return loan.hasInstalments ? 'EMI paid' : 'Paid back';
     case LoanMovementKind.received:
       return loan.kind == LoanKind.borrowed ? 'Money borrowed' : 'Loan received';
@@ -85,6 +87,7 @@ String loanMovementLabel(LoanMovementKind kind, Loan loan) {
 
 /// The description the app gives the interest part of a payment.
 String loanInterestDescription(Loan loan) => 'Interest: ${loan.name}';
+String loanGstDescription(Loan loan) => 'GST on interest: ${loan.name}';
 
 /// Descriptions of the entries made when a loan is closed.
 String loanChargesDescription(Loan loan) => 'Closing charges: ${loan.name}';
@@ -142,6 +145,7 @@ List<LoanMovement> loanHistory(Loan loan, List<Map<String, dynamic>> rows) {
     if (!onLoan) {
       final text = row['description']?.toString();
       if (text == loanInterestDescription(loan) ||
+          text == loanGstDescription(loan) ||
           text == loanChargesDescription(loan) ||
           text == loanClosingAdjustmentDescription(loan)) {
         interestRows.add(row);
@@ -200,6 +204,7 @@ List<LoanMovement> loanHistory(Loan loan, List<Map<String, dynamic>> rows) {
     final amount = _int(row['amount_minor']);
     final what = row['description']?.toString();
     if (what == loanChargesDescription(loan) ||
+        what == loanGstDescription(loan) ||
         what == loanClosingAdjustmentDescription(loan)) {
       movement.chargesMinor += amount;
     } else {

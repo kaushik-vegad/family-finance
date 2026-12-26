@@ -124,6 +124,12 @@ List<Reminder> buildReminders({
       daysUntil: daysBetween(start, due),
       amountMinor: loan.emiMinor!,
       currencyCode: loan.currencyCode,
+      detail: switch (loan.autoBill) {
+        true => 'Goes on the card automatically',
+        false => 'Check it with the statement and add it',
+        null => null,
+      },
+      autoPost: loan.autoBill == true,
       accountIds: [loan.accountId],
       fromAccountId: loan.payFromAccountId,
     ));

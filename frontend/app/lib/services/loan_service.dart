@@ -2,6 +2,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'perf_log.dart';
 import '../models/credit_card_statement.dart' show toDbDate;
+import '../models/card_emi.dart';
 import '../models/loan.dart';
 import '../models/loan_history.dart';
 import '../models/loan_rate_change.dart';
@@ -81,6 +82,75 @@ class LoanService {
       'p_notes': notes,
     });
     return id.toString();
+  }
+
+  /// Adds a card EMI with the bank's own monthly table. With [takeOffCard],
+  /// what is not billed yet moves off the card, because the whole purchase is
+  /// still in its balance.
+  Future<void> createCardEmi({
+    required String householdId,
+    required String cardAccountId,
+    required String name,
+    required BankEmi emi,
+    required int gstBps,
+    required bool takeOffCard,
+  }) async {
+    await _client.rpc('create_card_emi', params: {
+      'p_household_id': householdId,
+      'p_card_account_id': cardAccountId,
+      'p_name': name,
+      'p_annual_rate_bps': emi.annualRateBps,
+      'p_gst_bps': gstBps,
+      'p_months': [for (final m in emi.months) m.toJson()],
+      'p_take_off_card': takeOffCard,
+    });
+  }
+
+  Future<List<CardEmiMonth>> cardEmiMonths(String accountId) async {
+    final rows = await _client
+        .from('card_emi_months')
+        .select('number, due_date, principal_minor, interest_minor, '
+            'gst_minor, before_app, billed_at')
+        .eq('account_id', accountId)
+        .order('number');
+    return [
+      for (final row in rows)
+        CardEmiMonth.fromJson(Map<String, dynamic>.from(row)),
+    ];
+  }
+
+  /// Puts a month on the card, or corrects one that is on it.
+  Future<void> setCardEmiMonth({
+    required String accountId,
+    required int number,
+    required int principalMinor,
+    required int interestMinor,
+    required int gstMinor,
+  }) async {
+    await _client.rpc('set_card_emi_month', params: {
+      'p_account_id': accountId,
+      'p_number': number,
+      'p_principal_minor': principalMinor,
+      'p_interest_minor': interestMinor,
+      'p_gst_minor': gstMinor,
+    });
+  }
+
+  Future<void> setCardEmiGst(String accountId, int gstBps) async {
+    await _client.rpc('set_card_emi_gst',
+        params: {'p_account_id': accountId, 'p_gst_bps': gstBps});
+  }
+
+  /// Puts the months whose date has come on their cards. Returns how many.
+  Future<int> billDueCardEmis(String householdId) async {
+    try {
+      final count = await _client.rpc('bill_due_card_emis',
+          params: {'p_household_id': householdId});
+      return count is num ? count.toInt() : 0;
+    } catch (failure) {
+      noteProblem('loan: billDueCardEmis', failure);
+      return 0;
+    }
   }
 
   Map<String, dynamic> _transfer({
@@ -495,6 +565,7 @@ class LoanService {
           .eq('household_id', loan.householdId)
           .inFilter('description', [
             loanInterestDescription(loan),
+            loanGstDescription(loan),
             loanChargesDescription(loan),
             loanClosingAdjustmentDescription(loan),
           ])
