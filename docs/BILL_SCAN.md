@@ -19,7 +19,7 @@ Nothing is saved until you tap **Save transaction**.
 | Take a photo | yes | no |
 | Choose a photo | yes | no |
 | PDF invoice (text PDF) | yes | yes |
-| Bank or card statement, CSV or Excel | use **Import statements** | use **Import statements** |
+| Bank or card statement: PDF, CSV, Excel (photos and scans on Android) | use **Import statements** | use **Import statements** |
 
 A scanned PDF is only a picture, so it has no text to read. The app says so and
 asks for a photo instead.

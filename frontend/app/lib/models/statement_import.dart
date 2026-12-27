@@ -96,22 +96,38 @@ String _normaliseHeader(String header) => header
     return (_Role.balance, 0);
   }
 
+  // "Dr Amount", "Amount (Cr)", "Cr. Amt": one side each.
+  final words = h.split(' ').toSet();
+  final amountWord = words.contains('amount') || words.contains('amt');
+  final sided = amountWord && words.contains('dr') != words.contains('cr');
+
   if (h.contains('withdrawal') ||
-      h.contains('debit') ||
+      h.contains('withdrawl') ||
+      (h.contains('debit') && !h.contains('credit')) ||
+      (sided && words.contains('dr')) ||
       h == 'dr' ||
       h.contains('paid out') ||
       h.contains('money out')) {
     return (_Role.debit, 0);
   }
   if (h.contains('deposit') ||
-      h.contains('credit') ||
+      (h.contains('credit') && !h.contains('debit') && !h.contains('card')) ||
+      (sided && words.contains('cr')) ||
       h == 'cr' ||
       h.contains('paid in') ||
       h.contains('money in')) {
     return (_Role.credit, 0);
   }
 
-  if (h.contains('amount') || h == 'amt') return (_Role.amount, 0);
+  if (h.contains('amount') || amountWord) {
+    // "Amount (USD)" beside "Amount (INR)": the rupees are what was charged.
+    if (h.contains('foreign') || h.contains('original') || h.contains('usd') ||
+        h.contains('intl') || h.contains('currency')) {
+      return (_Role.amount, 3);
+    }
+    // "Debit / Credit Amount" is one column holding either.
+    return (_Role.amount, 0);
+  }
 
   if (h.contains('date') || h == 'dt' || h.endsWith(' dt')) {
     if (h.contains('value')) return (_Role.valueDate, 0);
@@ -202,7 +218,7 @@ class StatementHeader {
 StatementHeader? detectStatementHeader(List<List<String>> rows) {
   StatementHeader? best;
   var bestScore = 0;
-  final limit = rows.length < 60 ? rows.length : 60;
+  final limit = rows.length < 200 ? rows.length : 200;
   for (var i = 0; i < limit; i++) {
     final columns = guessColumns(rows[i]);
     if (columns.date == null || !columns.hasAmount) continue;
@@ -319,7 +335,20 @@ class ParsedAmount {
 /// Parses "1,23,456.78", "Rs. 500", "(250.00)", "-99.5", "1,200.00 Cr",
 /// "Dr 40". Returns null when there is no number. Never uses floating point.
 ParsedAmount? parseStatementAmount(String text) {
-  var value = text.trim();
+  // Signs and spaces some banks print around the figure: a rupee sign that
+  // came out as a backtick, quotes from Excel, a long minus, "500/-".
+  var value = text
+      .replaceAll(RegExp('[\u2212\u2012\u2013\u2014]'), '-')
+      .replaceAll(RegExp('[`\'"*=\u200b\u200e\u200f\ufeff]'), '')
+      .replaceFirst(RegExp(r'/-\s*$'), '')
+      // "500.00 (Dr)"
+      .replaceFirstMapped(
+          RegExp(r'[(\[]\s*(dr|cr|d|c)\.?\s*[)\]]\s*$', caseSensitive: false),
+          (m) => ' ${m[1]!.toLowerCase().startsWith('d') ? 'dr' : 'cr'}')
+      // "500.00 C"
+      .replaceFirstMapped(RegExp(r'(?<=\d)\s*([dc])\s*$', caseSensitive: false),
+          (m) => m[1]!.toLowerCase() == 'd' ? ' dr' : ' cr')
+      .trim();
   if (value.isEmpty) return null;
 
   String? marker;
@@ -353,7 +382,11 @@ ParsedAmount? parseStatementAmount(String text) {
     negative = true;
     value = value.substring(0, value.length - 1);
   }
-  if (value.startsWith('+')) value = value.substring(1);
+  if (value.startsWith('+')) {
+    value = value.substring(1);
+  } else if (value.endsWith('+')) {
+    value = value.substring(0, value.length - 1);
+  }
 
   final m = RegExp(r'^(\d*)(?:\.(\d*))?$').firstMatch(value);
   if (m == null || (m[1]!.isEmpty && (m[2] ?? '').isEmpty)) return null;
@@ -433,6 +466,39 @@ class ImportRow {
 String _cell(List<String> row, int? index) =>
     index != null && index >= 0 && index < row.length ? row[index].trim() : '';
 
+/// Money in a cell nobody mapped: "1,250.00", not a cheque number.
+final _moneyCell = RegExp(r'\d[\d,]*\.\d{1,2}(?!\d)|\d,\d{2,3}(?!\d)');
+
+/// The amount of a dated row whose own columns are empty: some banks shift a
+/// row sideways, or put the amount where the header says something else. Used
+/// only when exactly one other cell can be it, or when the balance proves it.
+(int, bool?)? _amountElsewhere(
+    List<String> row, StatementColumns c, int? before, int? balance) {
+  final change =
+      before == null || balance == null ? null : balance - before;
+  final found = <ParsedAmount>[];
+  for (var i = 0; i < row.length; i++) {
+    if (i == c.date || i == c.description || i == c.balance ||
+        i == c.reference) {
+      continue;
+    }
+    if (!_moneyCell.hasMatch(row[i])) continue;
+    final amount = parseStatementAmount(row[i]);
+    if (amount == null || amount.minor <= 0) continue;
+    if (change != null && change != 0 && amount.minor == change.abs()) {
+      return (amount.minor, change < 0);
+    }
+    found.add(amount);
+  }
+  if (found.length != 1) return null;
+  final marker = found.first.marker ??
+      row.map(_directionMarker).whereType<String>().firstOrNull;
+  return (
+    found.first.minor,
+    marker == null ? (found.first.negative ? true : null) : marker == 'dr',
+  );
+}
+
 bool _looksLikeNonTransaction(String description) => RegExp(
       r'^(opening|closing|brought forward|carried forward|total|grand total|statement summary|page \d)',
       caseSensitive: false,
@@ -448,6 +514,9 @@ List<ImportRow> parseStatementRows(
 ) {
   final c = mapping.columns;
   final result = <ImportRow>[];
+  int? lastBalance;
+  var spill = 0;
+  var lastKept = -1;
 
   for (var i = headerRowIndex + 1; i < rows.length; i++) {
     final row = rows[i];
@@ -497,7 +566,52 @@ List<ImportRow> parseStatementRows(
       }
     }
 
+    final balanceCell =
+        c.balance == null ? null : parseStatementAmount(_cell(row, c.balance));
+    final balanceNow = balanceCell == null
+        ? null
+        : (balanceCell.negative || balanceCell.marker == 'dr')
+            ? -balanceCell.minor
+            : balanceCell.minor;
+    final before = lastBalance;
+    if (balanceNow != null && date != null) lastBalance = balanceNow;
+    if (amountMinor == null && error == null && date != null) {
+      final elsewhere = _amountElsewhere(row, c, before, balanceNow);
+      if (elsewhere != null && elsewhere.$2 != null) {
+        (amountMinor, moneyOut) = elsewhere;
+      }
+    }
+
     final hasAmount = amountMinor != null && amountMinor > 0;
+
+    // One entry printed over several rows: the rest of its narration, or the
+    // amount on the row below the date.
+    if (date == null &&
+        dateText.isEmpty &&
+        result.isNotEmpty &&
+        lastKept == i - 1 &&
+        spill < 4 &&
+        !_looksLikeNonTransaction(description)) {
+      final last = result.last;
+      final wantsAmount = last.date != null && last.error == _noAmount;
+      if ((!hasAmount && description.isNotEmpty && _onlyText(row, c)) ||
+          (hasAmount && wantsAmount && error == null)) {
+        spill++;
+        lastKept = i;
+        result[result.length - 1] = ImportRow(
+          lineNumber: last.lineNumber,
+          raw: last.raw,
+          date: last.date,
+          description: '${last.description} $description'.trim(),
+          amountMinor: hasAmount ? amountMinor : last.amountMinor,
+          moneyOut: hasAmount ? moneyOut ?? true : last.moneyOut,
+          balanceMinor: last.balanceMinor ?? balanceCell?.minor,
+          reference: last.reference,
+          error: hasAmount ? null : last.error,
+        );
+        continue;
+      }
+    }
 
     // Not a transaction at all: no date, no amount (headers repeated on each
     // page, account details, "Statement Summary" blocks...).
@@ -513,13 +627,21 @@ List<ImportRow> parseStatementRows(
       } else if (!hasAmount) {
         // A dated row with no money: opening balance, memo lines.
         if (_looksLikeNonTransaction(description) || description.isEmpty) continue;
-        error = 'No amount found';
+        // The bank printed 0.00, or the balance did not move: nothing to add.
+        final zero = debit?.minor == 0 ||
+            credit?.minor == 0 ||
+            (c.amount != null &&
+                parseStatementAmount(_cell(row, c.amount))?.minor == 0);
+        if (zero && (before == null || balanceNow == null || before == balanceNow)) {
+          continue;
+        }
+        error = _noAmount;
       }
     }
 
-    final balance = c.balance == null
-        ? null
-        : parseStatementAmount(_cell(row, c.balance))?.minor;
+    final balance = balanceCell?.minor;
+    spill = 0;
+    lastKept = i;
 
     result.add(ImportRow(
       lineNumber: i + 1,
@@ -534,6 +656,21 @@ List<ImportRow> parseStatementRows(
     ));
   }
   return result;
+}
+
+const _noAmount = 'No amount found';
+
+/// A row with nothing but words in it, so it belongs to the row above.
+bool _onlyText(List<String> row, StatementColumns c) {
+  var filled = 0;
+  for (final cell in row) {
+    if (cell.trim().isNotEmpty) filled++;
+  }
+  return filled == 1 &&
+      !RegExp(r'page|statement|generated|registered|customer|branch|www\.|'
+              r'computer|signature|\*{3}|-{4}|legend|note\b',
+              caseSensitive: false)
+          .hasMatch(_cell(row, c.description));
 }
 
 String? _directionMarker(String text) {

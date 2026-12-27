@@ -8,6 +8,19 @@ import '../models/loan_history.dart';
 import '../models/loan_rate_change.dart';
 import 'category_service.dart';
 
+/// How a loan that the bank pays out in parts is followed.
+class LoanPartTerms {
+  const LoanPartTerms({
+    required this.sanctionedMinor,
+    required this.dailyInterest,
+    required this.interestOnly,
+  });
+
+  final int? sanctionedMinor;
+  final bool dailyInterest;
+  final bool interestOnly;
+}
+
 /// Data access for loans. Permissions are enforced by the database (RLS and
 /// the create_loan function, which runs with the caller's own rights).
 class LoanService {
@@ -28,7 +41,37 @@ class LoanService {
         .select()
         .eq('household_id', householdId)
         .order('created_at');
-    return [for (final row in rows) Map<String, dynamic>.from(row)];
+    final details = [for (final row in rows) Map<String, dynamic>.from(row)];
+    await _addStory(householdId, details);
+    return details;
+  }
+
+  /// Adds the payouts and rate changes of loans whose interest is counted by
+  /// the day: the interest of a month they fall in depends on them.
+  Future<void> _addStory(
+      String householdId, List<Map<String, dynamic>> details) async {
+    if (!details.any((d) =>
+        d['daily_interest'] == true || d['sanctioned_minor'] != null)) {
+      return;
+    }
+    final found = await Future.wait([
+      _client
+          .from('loan_disbursements')
+          .select('id, account_id, paid_on, amount_minor, before_app')
+          .eq('household_id', householdId)
+          .order('paid_on'),
+      _client
+          .from('loan_rate_changes')
+          .select('account_id, effective_date, old_rate_bps, new_rate_bps')
+          .eq('household_id', householdId)
+          .order('effective_date')
+          .order('created_at'),
+    ]);
+    for (final d in details) {
+      bool mine(Map<String, dynamic> row) => row['account_id'] == d['account_id'];
+      d['disbursements'] = found[0].where(mine).toList();
+      d['rate_events'] = found[1].where(mine).toList();
+    }
   }
 
   /// Pairs each set of terms with its account (which carries the balance).
@@ -82,6 +125,92 @@ class LoanService {
       'p_notes': notes,
     });
     return id.toString();
+  }
+
+  /// Creates a loan the bank pays out in parts, with what it has paid out so
+  /// far and the rates until now. Returns the account id.
+  Future<String> createInParts({
+    required String householdId,
+    required String name,
+    required String currency,
+    required int outstandingMinor,
+    required int principalMinor,
+    required int? sanctionedMinor,
+    required int annualRateBps,
+    required int? tenureMonths,
+    required int? emiMinor,
+    required DateTime startDate,
+    required DateTime? nextDueDate,
+    required String? payFromAccountId,
+    required String? counterparty,
+    required String? notes,
+    required bool dailyInterest,
+    required bool interestOnly,
+    required List<(DateTime, int)> disbursements,
+    required List<(DateTime, int)> rates,
+  }) async {
+    final id = await _client.rpc('create_part_loan', params: {
+      'p_household_id': householdId,
+      'p_name': name,
+      'p_currency': currency,
+      'p_outstanding_minor': outstandingMinor,
+      'p_principal_minor': principalMinor,
+      'p_sanctioned_minor': sanctionedMinor,
+      'p_annual_rate_bps': annualRateBps,
+      'p_tenure_months': tenureMonths,
+      'p_emi_minor': emiMinor,
+      'p_start_date': toDbDate(startDate),
+      'p_next_due_date': nextDueDate == null ? null : toDbDate(nextDueDate),
+      'p_pay_from_account_id': payFromAccountId,
+      'p_counterparty': counterparty,
+      'p_notes': notes,
+      'p_daily_interest': dailyInterest,
+      'p_interest_only': interestOnly,
+      'p_payouts': [
+        for (final (date, amount) in disbursements)
+          {'date': toDbDate(date), 'amount': amount},
+      ],
+      'p_rates': [
+        for (final (date, rate) in rates)
+          {'date': toDbDate(date), 'rate': rate},
+      ],
+    });
+    return id.toString();
+  }
+
+  /// The bank paid out some more: into [intoAccountId], or straight to the
+  /// builder or seller when it is null.
+  Future<void> addDisbursement({
+    required String accountId,
+    required DateTime date,
+    required int amountMinor,
+    required String? intoAccountId,
+    required int? newEmiMinor,
+  }) =>
+      _client.rpc('add_loan_disbursement', params: {
+        'p_account_id': accountId,
+        'p_paid_on': toDbDate(date),
+        'p_amount_minor': amountMinor,
+        'p_into_account_id': intoAccountId,
+        'p_new_emi_minor': newEmiMinor,
+      });
+
+  Future<void> removeDisbursement(String id) => _client
+      .rpc('remove_loan_disbursement', params: {'p_disbursement_id': id});
+
+  /// The interest-only months are over: the full EMI is paid from [firstDue].
+  Future<void> startFullEmi({
+    required String accountId,
+    required int emiMinor,
+    required int months,
+    required DateTime firstDue,
+  }) async {
+    await _client.from('loan_details').update({
+      'interest_only': false,
+      'emi_minor': emiMinor,
+      'tenure_months': months,
+      'next_due_date': toDbDate(firstDue),
+    }).eq('account_id', accountId);
   }
 
   /// Adds a card EMI with the bank's own monthly table. With [takeOffCard],
@@ -483,8 +612,14 @@ class LoanService {
     required DateTime? nextDueDate,
     required String? counterparty,
     required String? notes,
+    LoanPartTerms? parts,
   }) async {
     await _client.from('loan_details').update({
+      if (parts != null) ...{
+        'sanctioned_minor': parts.sanctionedMinor,
+        'daily_interest': parts.dailyInterest,
+        'interest_only': parts.interestOnly,
+      },
       'annual_rate_bps': annualRateBps,
       'tenure_months': tenureMonths,
       'emi_minor': emiMinor,
@@ -507,6 +642,14 @@ class LoanService {
         ? '${error.message} ${error.details ?? ''} ${error.code ?? ''}'
         : error.toString();
     final lower = text.toLowerCase();
+    if (lower.contains('create_part_loan') ||
+        lower.contains('loan_disbursement') ||
+        lower.contains('sanctioned_minor')) {
+      return lower.contains('loan_details_sanctioned_check')
+          ? 'The sanctioned amount cannot be less than what is disbursed.'
+          : 'Loans paid out in parts are not set up on this database yet. '
+              'Migration 20270105000100 needs to be applied first.';
+    }
     if (lower.contains('record_loan_rate_change') ||
         lower.contains('loan_rate_changes')) {
       return 'Rate changes are not set up on this database yet. '

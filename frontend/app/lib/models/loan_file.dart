@@ -12,6 +12,7 @@
 
 import 'card_emi.dart';
 import 'credit_card_statement.dart' show parseMinorUnits;
+import 'loan_math.dart';
 import 'statement_import.dart' show parseStatementDate;
 
 /// One instalment of a schedule.
@@ -50,6 +51,11 @@ class LoanFile {
     this.nextDue,
     this.skippedRows = 0,
     this.guessedPaid = false,
+    this.sanctionedMinor,
+    this.disbursements = const [],
+    this.rates = const [],
+    this.dailyInterest = false,
+    this.interestOnly = false,
     this.problem,
   });
 
@@ -72,6 +78,21 @@ class LoanFile {
 
   /// The table does not say what is paid, so the dates decided.
   final bool guessedPaid;
+
+  /// The amount approved; [amountMinor] is what has been paid out.
+  final int? sanctionedMinor;
+
+  /// Each payout by the bank, oldest first.
+  final List<(DateTime, int)> disbursements;
+
+  /// Each rate and the day it began, oldest first.
+  final List<(DateTime, int)> rates;
+
+  /// The table's interest is counted by the day.
+  final bool dailyInterest;
+
+  /// The next instalment is interest only (pre-EMI).
+  final bool interestOnly;
 
   /// Why nothing could be used.
   final String? problem;
@@ -166,7 +187,13 @@ class _Row {
 }
 
 class _Table {
-  _Table(this.months, this.skipped, this.saysPaid);
+  _Table(this.months, this.skipped, this.saysPaid,
+      {this.disbursements = const [],
+      this.rates = const [],
+      this.daily = false});
+  final List<(DateTime, int)> disbursements;
+  final List<(DateTime, int)> rates;
+  final bool daily;
   final List<LoanFileMonth> months;
   final int skipped;
   final bool saysPaid;
@@ -247,11 +274,25 @@ _Table? _tableFrom(List<_Row> all, DateTime today) {
   final byDate = <DateTime, _Row>{};
   for (final row in all) {
     final old = byDate[row.date];
-    if (old == null || row.amounts.length > old.amounts.length) {
+    // The instalment, rather than a rate change on the same day.
+    int filled(_Row r) => r.amounts.values.where((a) => a > 0).length;
+    if (old == null || filled(row) > filled(old)) {
       byDate[row.date] = row;
     }
   }
-  final rows = byDate.values.toList()..sort((a, b) => a.date.compareTo(b.date));
+  final sorted = byDate.values.toList()
+    ..sort((a, b) => a.date.compareTo(b.date));
+  // Rows where nothing is due: a payout, a new rate, or a line that only looks
+  // like a row. They would hide the pattern of the instalments.
+  final most = sorted.fold<int>(
+      0, (n, r) => r.amounts.length > n ? r.amounts.length : n);
+  final rows = [
+    for (final row in sorted)
+      if (row.amounts.length * 2 > most &&
+          row.amounts.values.where((a) => a > 0).length * 2 >
+              row.amounts.values.length - 1)
+        row,
+  ];
   if (rows.length < 2) return null;
 
   final counts = <int, int>{};
@@ -346,7 +387,9 @@ _Table? _tableFrom(List<_Row> all, DateTime today) {
   final saysPaid = good.any((r) => r.paid == true) &&
       good.any((r) => r.paid == false);
   final day = DateTime(today.year, today.month, today.day);
+  final story = _storyOf(all, good, e, p, i, balance, balanceIsOpening);
   return _Table([
+
     for (final row in good)
       LoanFileMonth(
         date: row.date,
@@ -357,8 +400,124 @@ _Table? _tableFrom(List<_Row> all, DateTime today) {
             ? null
             : at(row, balance) + (balanceIsOpening ? 0 : at(row, p)),
       ),
-  ], rows.length - good.length, saysPaid);
+  ],
+      rows.where((r) => at(r, e) > 0).length - good.length,
+      saysPaid,
+      disbursements: story.payouts,
+      rates: story.rates,
+      daily: story.daily);
 }
+
+/// What happened between the instalments: payouts, rate changes, and whether
+/// interest is counted by the day.
+({List<(DateTime, int)> payouts, List<(DateTime, int)> rates, bool daily})
+    _storyOf(List<_Row> all, List<_Row> good, int e, int p, int i, int? balance,
+        bool opening) {
+  const nothing = (
+    payouts: <(DateTime, int)>[],
+    rates: <(DateTime, int)>[],
+    daily: false,
+  );
+  if (balance == null || good.length < 2) return nothing;
+  int at(_Row row, int column) => row.amounts[column] ?? 0;
+  int before(_Row row) => at(row, balance) + (opening ? 0 : at(row, p));
+
+  // The rate column: a small number that explains the interest.
+  int? rateColumn;
+  for (final c in good.first.amounts.keys) {
+    if (c == e || c == p || c == i || c == balance) continue;
+    var fits = 0;
+    var tried = 0;
+    for (final row in good) {
+      final owed = before(row);
+      if (owed <= 0 || at(row, i) <= 0) continue;
+      tried++;
+      final rate = at(row, i) * 120000 / owed;
+      final said = at(row, c);
+      if (said >= 100 && said <= 6000 && (rate - said).abs() <= said * 0.2) {
+        fits++;
+      }
+    }
+    if (tried > 0 && fits * 10 >= tried * 8) {
+      rateColumn = c;
+      break;
+    }
+  }
+
+  final instalments = {for (final row in good) row};
+  final columns = good.first.amounts.length;
+  final ordered = [
+    for (final row in all)
+      if (instalments.contains(row) ||
+          (row.amounts.length >= columns - 1 &&
+              at(row, e) == 0 &&
+              at(row, p) == 0 &&
+              at(row, i) == 0))
+        row,
+  ]..sort((a, b) {
+      final byDate = a.date.compareTo(b.date);
+      if (byDate != 0) return byDate;
+      return (instalments.contains(a) ? 0 : 1) -
+          (instalments.contains(b) ? 0 : 1);
+    });
+
+  // The balance once each row is done.
+  int after(_Row row) =>
+      instalments.contains(row) ? before(row) - at(row, p) : _largest(row);
+
+  final payouts = <(DateTime, int)>[];
+  final rates = <(DateTime, int)>[];
+  final events = <LoanEvent>[];
+  int? owed;
+  for (final row in ordered) {
+    final now = after(row);
+    if (instalments.contains(row)) {
+      // The table can begin in the middle, with no row for the payout.
+      if (owed != null && before(row) > owed + 100) {
+        payouts.add((row.date, before(row) - owed));
+      }
+    } else if (now > (owed ?? 0) + 100) {
+      payouts.add((row.date, now - (owed ?? 0)));
+      if (owed != null) events.add(LoanEvent.disbursed(row.date, now - owed));
+    }
+    owed = now;
+    if (rateColumn != null) {
+      final rate = at(row, rateColumn);
+      if (rate > 0 && (rates.isEmpty || rates.last.$2 != rate)) {
+        if (rates.isNotEmpty) {
+          events.add(LoanEvent.rate(row.date, rates.last.$2, rate));
+        }
+        rates.add((row.date, rate));
+      }
+    }
+  }
+
+  var daily = 0;
+  var monthly = 0;
+  for (var k = 1; k < good.length; k++) {
+    final row = good[k];
+    final from = good[k - 1].date;
+    final rate = rateColumn == null ? 0 : at(row, rateColumn);
+    if (rate == 0 ||
+        events.any((x) => x.date.isAfter(from) && !x.date.isAfter(row.date))) {
+      continue;
+    }
+    final byDay = interestBetween(
+        from: from, to: row.date, owedMinor: before(row), rateBps: rate);
+    if ((byDay - at(row, i)).abs() <= 100) daily++;
+    if ((monthlyInterestMinor(before(row), rate) - at(row, i)).abs() <= 100) {
+      monthly++;
+    }
+  }
+  return (
+    payouts: payouts,
+    rates: rates,
+    daily: daily > monthly && daily * 2 > good.length,
+  );
+}
+
+int _largest(_Row row) =>
+    row.amounts.values.fold<int>(0, (most, a) => a > most ? a : most);
 
 // ---------------------------------------------------------------------------
 // Facts written around the table
@@ -409,6 +568,7 @@ int? _tenureIn(String text) {
 }
 
 const _lenders = {
+  'bajaj housing': 'Bajaj Housing Finance',
   'hdfc': 'HDFC Bank',
   'icici': 'ICICI Bank',
   'state bank of india|\\bsbi\\b': 'SBI',
@@ -465,10 +625,12 @@ LoanFile _build(_Table? table, String text, DateTime today) {
   final saidRate = _rateIn(text);
   final saidAmount = _amountAfter(
       text,
-      r'loan\s+amount|amount\s+financed|amount\s+of\s+loan|'
-      r'sanction(?:ed)?\s+(?:loan\s+)?amount|disburse(?:d|ment)\s+amount|'
+      r'(?:current\s+)?loan\s+amount|amount\s+financed|amount\s+of\s+loan|'
+      r'disburse(?:d|ment)\s+amount|'
       r'total\s+principal\s+amount|principal\s+amount|amount\s+lent|'
       r'amount\s+borrowed');
+  final saidSanction = _amountAfter(
+      text, r'sanction(?:ed)?\s+(?:loan\s+)?amount|approved\s+amount');
   final saidLeft = _amountAfter(
       text,
       r'(?:principal\s+outstanding|outstanding\s+principal|'
@@ -478,14 +640,14 @@ LoanFile _build(_Table? table, String text, DateTime today) {
       text,
       r'disburse?(?:al|ment)\s+date|date\s+of\s+disburse?(?:al|ment)|'
       r'loan\s+(?:start|account\s+opening)\s+date|sanction\s+date|'
-      r'emi\s+start\s+date|first\s+(?:emi|instal?lment)\s+date');
+      r'interest\s+start\s+date|emi\s+start\s+date|first\s+(?:emi|instal?lment)\s+date');
 
   if (months.isEmpty) {
     final saidEmi = _amountAfter(
         text,
         r'\bemi\s*(?:amount)?|instal?lment\s+amount|monthly\s+instal?lment');
     final tenure = _tenureIn(text);
-    if (saidAmount == null && saidLeft == null) {
+    if (saidAmount == null && saidLeft == null && saidSanction == null) {
       return const LoanFile(
           problem: 'No loan was found in this file. A repayment schedule '
               '(dates with principal and interest) or a loan statement works '
@@ -494,7 +656,8 @@ LoanFile _build(_Table? table, String text, DateTime today) {
     return LoanFile(
       name: name,
       lender: lender,
-      amountMinor: saidAmount,
+      amountMinor: saidAmount ?? saidSanction,
+      sanctionedMinor: saidSanction,
       outstandingMinor: saidLeft,
       rateBps: saidRate,
       // The whole term: how many are left is only known when none is paid.
@@ -538,6 +701,10 @@ LoanFile _build(_Table? table, String text, DateTime today) {
       months.skip(k).fold<int>(0, (s, m) => s + m.principalMinor);
   final emis = <int, int>{};
   for (final m in months) {
+    // Interest-only months are not the EMI.
+    if (m.principalMinor == 0 && months.any((x) => x.principalMinor > 0)) {
+      continue;
+    }
     emis[m.emiMinor] = (emis[m.emiMinor] ?? 0) + 1;
   }
   final emi =
@@ -545,38 +712,63 @@ LoanFile _build(_Table? table, String text, DateTime today) {
           .first
           .key;
 
-  int? rate = saidRate;
+  final day = DateTime(today.year, today.month, today.day);
+  // The table's own rate now, which can be newer than the one at the top.
+  final rates = [
+    for (final r in table.rates)
+      if (!r.$1.isAfter(day)) r,
+  ];
+  int? rate = rates.lastOrNull?.$2 ?? saidRate;
   if (rate == null) {
-    final rates = <double>[
+    final monthly = <double>[
       for (var k = 0; k < months.length - 1; k++)
         if (owedBefore(k) > 0) months[k].interestMinor * 120000 / owedBefore(k),
     ]..sort();
-    if (rates.isNotEmpty) {
-      final middle = rates[rates.length ~/ 2].round();
+    if (monthly.isNotEmpty) {
+      final middle = monthly[monthly.length ~/ 2].round();
       final five = (middle / 5).round() * 5;
       rate = (middle - five).abs() <= 2 ? five : middle;
     }
   }
   final firstOwed = owedBefore(0);
   final next = months.indexOf(unpaid.first);
+  // Payouts still to come (a table can plan them) are not owed yet.
+  final paid = [
+    for (final d in table.disbursements)
+      if (!d.$1.isAfter(day)) d,
+  ];
+  final paidOut = paid.fold<int>(0, (s, d) => s + d.$2);
+  final toCome = table.disbursements
+      .where((d) => d.$1.isAfter(day) && !d.$1.isAfter(unpaid.first.date))
+      .fold<int>(0, (s, d) => s + d.$2);
   // Without a balance column, a missing row would make the sum too small.
   final sure = skipped == 0 || months[next].openingMinor != null;
   return LoanFile(
     months: months,
     name: name,
     lender: lender,
-    amountMinor: saidAmount != null && saidAmount >= firstOwed
+    amountMinor: paidOut > 0
+        ? paidOut
+        : saidAmount != null && saidAmount >= firstOwed
         ? saidAmount
         : sure
             ? firstOwed
             : null,
-    outstandingMinor: sure ? owedBefore(next) : saidLeft,
+    outstandingMinor: sure ? owedBefore(next) - toCome : saidLeft,
     rateBps: rate == null ? null : rate.clamp(0, 10000),
     monthsLeft: unpaid.length + gapsAhead,
     emiMinor: emi,
-    startDate: saidStart ?? months.first.date,
+    startDate: paid.isNotEmpty
+        ? paid.first.$1
+        : saidStart ?? months.first.date,
     nextDue: unpaid.first.date,
     skippedRows: skipped,
     guessedPaid: !table.saysPaid,
+    sanctionedMinor: saidSanction,
+    disbursements: paid,
+    rates: rates,
+    dailyInterest: table.daily,
+    interestOnly: unpaid.first.principalMinor == 0 &&
+        unpaid.first.interestMinor > 0,
   );
 }

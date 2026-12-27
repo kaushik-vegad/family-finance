@@ -62,6 +62,31 @@ DateTime? _asDate(Object? value) {
   return parsed == null ? null : forecastDate(parsed);
 }
 
+/// One payout of a loan that the bank releases in parts.
+class LoanDisbursement {
+  const LoanDisbursement({
+    required this.id,
+    required this.date,
+    required this.amountMinor,
+    this.beforeApp = false,
+  });
+
+  factory LoanDisbursement.fromJson(Map<String, dynamic> row) =>
+      LoanDisbursement(
+        id: row['id'].toString(),
+        date: _asDate(row['paid_on']) ?? forecastDate(DateTime.now()),
+        amountMinor: _asInt(row['amount_minor']),
+        beforeApp: row['before_app'] == true,
+      );
+
+  final String id;
+  final DateTime date;
+  final int amountMinor;
+
+  /// Entered with the loan, not added later: it cannot be taken back.
+  final bool beforeApp;
+}
+
 class Loan {
   const Loan({
     required this.accountId,
@@ -76,13 +101,18 @@ class Loan {
     required this.isClosed,
     this.counterparty,
     this.tenureMonths,
-    this.emiMinor,
+    int? emiMinor,
     this.nextDueDate,
     this.payFromAccountId,
     this.notes,
     this.autoBill,
     this.gstBps = 0,
-  });
+    this.sanctionedMinor,
+    this.dailyInterest = false,
+    this.interestOnly = false,
+    this.disbursements = const [],
+    this.rateEvents = const [],
+  }) : plannedEmiMinor = emiMinor;
 
   /// [account] is a row from the accounts list (with `current_balance_minor`);
   /// [details] is the matching `loan_details` row.
@@ -112,6 +142,21 @@ class Loan {
       notes: details['notes']?.toString(),
       autoBill: details['emi_auto_bill'] as bool?,
       gstBps: _asInt(details['emi_gst_bps']),
+      sanctionedMinor: details['sanctioned_minor'] == null
+          ? null
+          : _asInt(details['sanctioned_minor']),
+      dailyInterest: details['daily_interest'] == true,
+      interestOnly: details['interest_only'] == true,
+      disbursements: [
+        for (final row in (details['disbursements'] as List?) ?? const [])
+          LoanDisbursement.fromJson(Map<String, dynamic>.from(row as Map)),
+      ],
+      rateEvents: [
+        for (final row in (details['rate_events'] as List?) ?? const [])
+          if (_asDate((row as Map)['effective_date']) case final date?)
+            LoanEvent.rate(
+                date, _asInt(row['old_rate_bps']), _asInt(row['new_rate_bps'])),
+      ],
     );
   }
 
@@ -130,7 +175,9 @@ class Loan {
   final bool isClosed;
   final String? counterparty;
   final int? tenureMonths;
-  final int? emiMinor;
+
+  /// The full EMI. While only interest is paid it is the one to come, if known.
+  final int? plannedEmiMinor;
   final DateTime? nextDueDate;
   final String? payFromAccountId;
   final String? notes;
@@ -142,6 +189,51 @@ class Loan {
 
   /// GST on the interest of a card EMI, in basis points.
   final int gstBps;
+
+  /// The amount the bank approved, when it pays the loan out in parts.
+  /// [principalMinor] is what it has paid out so far.
+  final int? sanctionedMinor;
+
+  /// Interest is counted by the day, as home loans are.
+  final bool dailyInterest;
+
+  /// Only interest is paid for now (pre-EMI), until the loan is fully paid out.
+  final bool interestOnly;
+
+  /// Payouts and rate changes, for the interest of a month they fall in.
+  final List<LoanDisbursement> disbursements;
+  final List<LoanEvent> rateEvents;
+
+  /// Approved but not paid out yet.
+  int get leftToDrawMinor {
+    final left = (sanctionedMinor ?? 0) - principalMinor;
+    return left > 0 ? left : 0;
+  }
+
+  /// The interest in the next instalment.
+  int get nextInterestMinor {
+    final due = nextDueDate;
+    if (!dailyInterest || due == null) {
+      return monthlyInterestMinor(outstandingMinor, annualRateBps);
+    }
+    final before = monthBefore(due);
+    return interestBetween(
+      from: startDate.isAfter(before) ? startDate : before,
+      to: due,
+      owedMinor: outstandingMinor,
+      rateBps: annualRateBps,
+      events: [
+        for (final d in disbursements)
+          if (d.date.isAfter(startDate))
+            LoanEvent.disbursed(d.date, d.amountMinor),
+        ...rateEvents,
+      ],
+      wholeRupees: plannedEmiMinor == null || plannedEmiMinor! % 100 == 0,
+    );
+  }
+
+  /// What the next instalment is: the EMI, or only the interest.
+  int? get emiMinor => interestOnly ? nextInterestMinor : plannedEmiMinor;
 
   /// Follows the bank's own monthly table.
   bool get hasMonths => autoBill != null;
@@ -185,7 +277,8 @@ class Loan {
 
   /// The schedule still ahead, from the next due date.
   LoanSchedule remainingSchedule(DateTime today) {
-    if (!hasInstalments) {
+    // While only interest is paid, there is no end to work out.
+    if (!hasInstalments || interestOnly) {
       return const LoanSchedule(
         rows: [],
         totalInterestMinor: 0,
@@ -199,6 +292,8 @@ class Loan {
       annualRateBps: annualRateBps,
       emiMinor: emiMinor!,
       firstDue: due,
+      daily: dailyInterest,
+      firstInterestMinor: dailyInterest ? nextInterestMinor : null,
     );
   }
 
@@ -268,23 +363,36 @@ List<ForecastEvent> loanForecastEvents(
     final payer = loan.payFromAccountId;
     if (payer == null || !spendableAccountIds.contains(payer)) continue;
 
-    final schedule = buildLoanSchedule(
-      outstandingMinor: loan.outstandingMinor,
-      annualRateBps: loan.annualRateBps,
-      emiMinor: loan.emiMinor!,
-      firstDue: loan.nextDueDate!,
-      maxMonths: 120,
-    );
+    final payments = <(DateTime, int)>[];
+    if (loan.interestOnly) {
+      var date = loan.nextDueDate!;
+      while (!forecastDate(date).isAfter(end) && payments.length < 120) {
+        payments.add((date, loan.emiMinor!));
+        date = nextOccurrence(date, 'monthly', 1, loan.nextDueDate!.day);
+      }
+    } else {
+      final schedule = buildLoanSchedule(
+        outstandingMinor: loan.outstandingMinor,
+        annualRateBps: loan.annualRateBps,
+        emiMinor: loan.emiMinor!,
+        firstDue: loan.nextDueDate!,
+        maxMonths: 120,
+        daily: loan.dailyInterest,
+      );
+      for (final row in schedule.rows) {
+        payments.add((row.date, row.paymentMinor));
+      }
+    }
     var first = true;
-    for (final row in schedule.rows) {
-      final date = forecastDate(row.date);
+    for (final (day, amount) in payments) {
+      final date = forecastDate(day);
       if (date.isAfter(end)) break;
       if (date.isBefore(start)) {
         // Overdue: waiting to be paid, counted once, today.
         if (first) {
           events.add(ForecastEvent(
             date: start,
-            amountMinor: -row.paymentMinor,
+            amountMinor: -amount,
             label: '${loan.name} EMI',
             kind: 'transfer',
             fromAccountId: payer,
@@ -294,7 +402,7 @@ List<ForecastEvent> loanForecastEvents(
       } else {
         events.add(ForecastEvent(
           date: date,
-          amountMinor: -row.paymentMinor,
+          amountMinor: -amount,
           label: '${loan.name} EMI',
           kind: 'transfer',
           fromAccountId: payer,

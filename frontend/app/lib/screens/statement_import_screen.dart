@@ -1,6 +1,5 @@
 import '../services/perf_log.dart';
 import '../models/money_format.dart';
-import 'package:file_picker/file_picker.dart';
 import 'package:intl/intl.dart';
 import '../theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
@@ -9,13 +8,32 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../models/csv_parser.dart';
 import '../models/finance_category.dart';
 import '../models/statement_import.dart';
+import '../models/statement_text.dart';
 import '../services/category_service.dart';
-import '../services/spreadsheet_reader.dart';
+import '../services/document_picker.dart';
 import '../services/statement_import_service.dart';
 import '../widgets/category_field.dart';
-import '../services/app_lock_service.dart';
 
-/// Import a bank or credit-card statement from a CSV file.
+/// A statement as read from a file or picture.
+class _StatementReading {
+  const _StatementReading({
+    required this.source,
+    required this.rows,
+    this.text,
+    this.found,
+    this.recognised = false,
+  });
+
+  final String source;
+  final List<List<String>> rows;
+
+  /// Set for a PDF or picture, which has no columns of its own.
+  final String? text;
+  final StatementText? found;
+  final bool recognised;
+}
+
+/// Import a bank or credit-card statement from a file or a photo.
 ///
 /// Nothing is saved until the person confirms. Rows already in the app are
 /// found and left out, so importing the same file twice is safe.
@@ -104,6 +122,12 @@ class _StatementImportScreenState extends State<StatementImportScreen> {
     return _importable.isEmpty ? null : _importable.first['id']?.toString();
   }
 
+  bool _opening = false;
+
+  /// The file as it was read, and what to say about it.
+  _StatementReading? _reading;
+  String? _readNote;
+
   /// The newest entry already in the chosen account, shown under it.
   DateTime? _lastEntry;
 
@@ -165,6 +189,8 @@ class _StatementImportScreenState extends State<StatementImportScreen> {
   }
 
   void _reset() {
+    _reading = null;
+    _readNote = null;
     _fileName = null;
     _rows = [];
     _header = null;
@@ -182,35 +208,79 @@ class _StatementImportScreenState extends State<StatementImportScreen> {
   // Loading a file
   // -------------------------------------------------------------------------
 
-  Future<void> _pickFile() async {
+  _StatementReading _read(String source,
+      {String? text, List<List<String>>? rows, bool recognised = false}) {
+    if (text == null) return _StatementReading(source: source, rows: rows!);
+    final found = readStatementText(text,
+        today: DateTime.now(), isCreditCard: _isCreditCard);
+    return _StatementReading(
+        source: source,
+        rows: found.rows,
+        text: text,
+        found: found,
+        recognised: recognised);
+  }
+
+  /// A file or photos from the phone, or a [camera] picture.
+  Future<void> _pickFile({bool camera = false}) async {
+    if (_opening) return;
+    setState(() => _opening = true);
     try {
-      final result = await AppLockService.instance.whilePicking(
-          () => FilePicker.platform.pickFiles(
-        type: FileType.custom,
-        allowedExtensions: const ['csv', 'txt', 'xls', 'xlsx'],
-        withData: true,
-      ));
-      if (result == null || result.files.isEmpty) return;
-      final file = result.files.first;
-      final bytes = file.bytes;
-      if (bytes == null) {
-        setState(() => _error = 'Could not read that file. Try pasting its text instead.');
-        return;
-      }
-      await _loadRows(readStatementFile(bytes, file.name), file.name);
+      final reading = camera
+          ? await photographDocument(_read)
+          : await pickDocument(context,
+              read: _read, found: (r) => r.found?.found ?? r.rows.isNotEmpty);
+      if (reading == null || !mounted) return;
+      await _loadReading(reading);
     } on FormatException catch (error) {
       if (!mounted) return;
       setState(() => _error = error.message);
     } catch (error) {
+      noteProblem('statement import: open file', error);
       if (!mounted) return;
       setState(() => _error = 'Could not open the file: $error');
+    } finally {
+      if (mounted) setState(() => _opening = false);
     }
+  }
+
+  Future<void> _loadReading(_StatementReading reading) async {
+    final found = reading.found;
+    if (found != null && !found.found) {
+      setState(() => _error = 'No transactions could be found in '
+          '${reading.source}. Check that it is the statement with the list of '
+          'transactions. The Excel or CSV version from net banking is the '
+          'surest.');
+      return;
+    }
+    await _loadRows(reading.rows, reading.source);
+    if (!mounted) return;
+    setState(() {
+      _reading = reading;
+      _readNote = found == null
+          ? null
+          : [
+              'Found ${found.count} transaction${found.count == 1 ? '' : 's'}.',
+              if (found.unsure > 0)
+                'Check whether money went in or out on '
+                    '${{
+                  for (final d in found.unsureOn) DateFormat('d MMM').format(d)
+                }.take(6).join(', ')}'
+                    '${found.unsure > 6 ? ' and more' : ''}: the statement '
+                    'does not say.',
+              if (reading.recognised)
+                'Read from a picture, so compare the amounts before you '
+                    'import.',
+            ].join(' ');
+    });
   }
 
   Future<void> _loadText(String text, String name) =>
       _loadRows(parseCsv(text), name);
 
   Future<void> _loadRows(List<List<String>> rows, String name) async {
+    _reading = null;
+    _readNote = null;
     if (rows.isEmpty) {
       setState(() => _error = 'That file looks empty.');
       return;
@@ -337,6 +407,13 @@ class _StatementImportScreenState extends State<StatementImportScreen> {
     });
     _loadLastEntry();
     final header = _header;
+    final reading = _reading;
+    if (reading?.text != null) {
+      // A card and a bank statement are read differently.
+      _loadReading(_read(reading!.source,
+          text: reading.text, recognised: reading.recognised));
+      return;
+    }
     if (header != null && _mapping != null) {
       // A card statement lists purchases as positive amounts.
       _mapping = StatementMapping(
@@ -833,7 +910,7 @@ class _StatementImportScreenState extends State<StatementImportScreen> {
           const SizedBox(height: 12),
           InkWell(
             borderRadius: BorderRadius.circular(16),
-            onTap: _busy || _importing ? null : _pickFile,
+            onTap: _busy || _importing || _opening ? null : _pickFile,
             child: Container(
               width: double.infinity,
               padding: const EdgeInsets.symmetric(vertical: 22, horizontal: 16),
@@ -853,13 +930,17 @@ class _StatementImportScreenState extends State<StatementImportScreen> {
                       color: AppColors.violet),
                   const SizedBox(height: 6),
                   Text(
-                    _fileName ?? 'Choose the statement file',
+                    _opening
+                        ? 'Reading…'
+                        : _fileName ?? 'Choose the statement file',
                     textAlign: TextAlign.center,
                     style: const TextStyle(fontWeight: FontWeight.w700),
                   ),
                   Text(
                     _fileName == null
-                        ? 'CSV, XLS or XLSX from net banking'
+                        ? (canReadDocumentPhotos
+                            ? 'PDF, Excel, CSV, a photo or screenshots'
+                            : 'PDF, Excel or CSV')
                         : '${_rows.length} lines read · tap to choose another',
                     textAlign: TextAlign.center,
                     style:
@@ -869,6 +950,22 @@ class _StatementImportScreenState extends State<StatementImportScreen> {
               ),
             ),
           ),
+          if (canReadDocumentPhotos) ...[
+            const SizedBox(height: 10),
+            OutlinedButton.icon(
+              onPressed: _busy || _importing || _opening
+                  ? null
+                  : () => _pickFile(camera: true),
+              icon: const Icon(Icons.photo_camera_outlined, size: 18),
+              label: const Text('Take photo of a statement'),
+            ),
+          ],
+          if (_readNote != null) ...[
+            const SizedBox(height: 10),
+            Text(_readNote!,
+                style:
+                    const TextStyle(color: Color(0xFF15803D), fontSize: 13)),
+          ],
           if (_showPaste) ...[
             const SizedBox(height: 12),
             TextField(
@@ -896,7 +993,8 @@ class _StatementImportScreenState extends State<StatementImportScreen> {
           const SizedBox(height: 12),
           Text(
             'Works with any bank: HDFC, ICICI, SBI, Axis, Kotak and credit-card statements. '
-            'Choose the CSV, XLS or XLSX file from your bank\'s net banking. The columns are detected for you and you can change them.',
+            'A PDF with a password is fine: you are asked for it, and it is not saved. '
+            'Everything is read on this device. The Excel or CSV version is the surest when your bank offers it.',
             style: TextStyle(color: AppColors.inkSoft, fontSize: 12),
           ),
         ],

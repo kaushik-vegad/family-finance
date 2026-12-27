@@ -4,6 +4,9 @@
 // Amounts are integer minor units (paise/cents). Interest is charged monthly
 // on the reducing balance, the way most Indian bank loans work:
 //   monthly interest = outstanding x yearly rate / 12.
+// Home loans usually count interest by the day instead, on what has been
+// disbursed so far: owed x yearly rate x days / 365 (366 when the instalment is
+// due in a leap year). See [interestBetween].
 // Rates are in basis points (10.5% = 1050). A bank's own figures can differ
 // by a few rupees because of day counts and rounding, so the schedule is a
 // close guide, not a replacement for the lender's statement.
@@ -30,6 +33,80 @@ int emiMinor({
   final growth = math.pow(1 + rate, months).toDouble();
   final value = principalMinor * rate * growth / (growth - 1);
   return value.round();
+}
+
+/// Something that changed what interest is charged on: money the bank paid out,
+/// or a new rate. It counts from its own day.
+class LoanEvent {
+  const LoanEvent.disbursed(this.date, this.addedMinor)
+      : oldRateBps = null,
+        newRateBps = null;
+  const LoanEvent.rate(this.date, this.oldRateBps, this.newRateBps)
+      : addedMinor = 0;
+
+  final DateTime date;
+  final int addedMinor;
+  final int? oldRateBps;
+  final int? newRateBps;
+}
+
+int daysInYear(int year) =>
+    DateTime.utc(year + 1).difference(DateTime.utc(year)).inDays;
+
+int _days(DateTime from, DateTime to) =>
+    DateTime.utc(to.year, to.month, to.day)
+        .difference(DateTime.utc(from.year, from.month, from.day))
+        .inDays;
+
+/// The same day a month earlier, or that month's last day.
+DateTime monthBefore(DateTime date, [int? anchorDay]) {
+  final last = DateTime(date.year, date.month, 0).day;
+  final day = anchorDay ?? date.day;
+  return DateTime(date.year, date.month - 1, day < last ? day : last);
+}
+
+/// Interest by the day from [from] to [to], the way home loans are charged.
+///
+/// [owedMinor] and [rateBps] are as they are now; [events] say how they came
+/// to be, so days before a payout count the smaller amount and days before a
+/// rate change the old rate. Rounded to a whole rupee with [wholeRupees], as
+/// most lenders do.
+int interestBetween({
+  required DateTime from,
+  required DateTime to,
+  required int owedMinor,
+  required int rateBps,
+  List<LoanEvent> events = const [],
+  bool wholeRupees = false,
+}) {
+  final later = [
+    for (final e in events)
+      if (_days(from, e.date) > 0) e,
+  ]..sort((a, b) => a.date.compareTo(b.date));
+  var owed = owedMinor - later.fold<int>(0, (s, e) => s + e.addedMinor);
+  var rate = later
+          .where((e) => e.oldRateBps != null)
+          .firstOrNull
+          ?.oldRateBps ??
+      rateBps;
+  var day = from;
+  var sum = 0;
+  void upTo(DateTime end) {
+    final days = _days(day, end);
+    if (days > 0 && owed > 0) sum += owed * rate * days;
+    day = end;
+  }
+
+  for (final e in later) {
+    if (_days(e.date, to) <= 0) break;
+    upTo(e.date);
+    owed += e.addedMinor;
+    rate = e.newRateBps ?? rate;
+  }
+  upTo(to);
+  final parts = 10000 * daysInYear(to.year);
+  if (!wholeRupees) return (sum * 2 + parts) ~/ (parts * 2);
+  return (sum * 2 + parts * 100) ~/ (parts * 200) * 100;
 }
 
 class ScheduleRow {
@@ -74,7 +151,9 @@ class LoanSchedule {
 
 /// The remaining schedule: payments of [emiMinor] (plus [extraMonthlyMinor])
 /// starting on [firstDue], until the balance reaches zero. The last payment
-/// is smaller when needed.
+/// is smaller when needed. With [daily], interest is counted by the day;
+/// [firstInterestMinor] is the first month's, when payouts or a new rate fall
+/// inside it.
 LoanSchedule buildLoanSchedule({
   required int outstandingMinor,
   required int annualRateBps,
@@ -82,6 +161,8 @@ LoanSchedule buildLoanSchedule({
   required DateTime firstDue,
   int extraMonthlyMinor = 0,
   int maxMonths = 600,
+  bool daily = false,
+  int? firstInterestMinor,
 }) {
   const empty = LoanSchedule(
     rows: [],
@@ -105,14 +186,30 @@ LoanSchedule buildLoanSchedule({
   final rows = <ScheduleRow>[];
   var balance = outstandingMinor;
   var date = DateTime(firstDue.year, firstDue.month, firstDue.day);
+  var before = monthBefore(date);
   final anchor = firstDue.day;
   var totalInterest = 0;
   var totalPaid = 0;
 
   while (balance > 0 && rows.length < maxMonths) {
-    final interest = monthlyInterestMinor(balance, annualRateBps);
+    final interest = rows.isEmpty && firstInterestMinor != null
+        ? firstInterestMinor
+        : daily
+            ? interestBetween(
+                from: before,
+                to: date,
+                owedMinor: balance,
+                rateBps: annualRateBps,
+                wholeRupees: emiMinor % 100 == 0,
+              )
+            : monthlyInterestMinor(balance, annualRateBps);
     var pay = payment;
     if (pay >= balance + interest) pay = balance + interest;
+    // The lender adds the last few rupees to the final instalment instead of
+    // billing one more.
+    if (daily && balance + interest - pay <= emiMinor ~/ 50) {
+      pay = balance + interest;
+    }
     final principal = pay - interest;
     balance -= principal;
     totalInterest += interest;
@@ -125,6 +222,7 @@ LoanSchedule buildLoanSchedule({
       principalMinor: principal,
       balanceMinor: balance,
     ));
+    before = date;
     date = nextOccurrence(date, 'monthly', 1, anchor);
   }
 
@@ -159,12 +257,14 @@ PrepaymentResult prepaymentWhatIf({
   required DateTime firstDue,
   int lumpSumMinor = 0,
   int extraMonthlyMinor = 0,
+  bool daily = false,
 }) {
   final before = buildLoanSchedule(
     outstandingMinor: outstandingMinor,
     annualRateBps: annualRateBps,
     emiMinor: emiMinor,
     firstDue: firstDue,
+    daily: daily,
   );
   final lump = lumpSumMinor < 0 ? 0 : lumpSumMinor;
   final after = buildLoanSchedule(
@@ -173,6 +273,7 @@ PrepaymentResult prepaymentWhatIf({
     emiMinor: emiMinor,
     firstDue: firstDue,
     extraMonthlyMinor: extraMonthlyMinor,
+    daily: daily,
   );
   final saved = before.paysOff && after.paysOff
       ? before.totalInterestMinor - after.totalInterestMinor
@@ -194,8 +295,10 @@ PrepaymentResult prepaymentWhatIf({
   required int paymentMinor,
   required int outstandingMinor,
   required int annualRateBps,
+  int? monthInterestMinor,
 }) {
-  final interest = monthlyInterestMinor(outstandingMinor, annualRateBps);
+  final interest = monthInterestMinor ??
+      monthlyInterestMinor(outstandingMinor, annualRateBps);
   final interestPart = paymentMinor < interest ? paymentMinor : interest;
   var principal = paymentMinor - interestPart;
   if (principal > outstandingMinor) principal = outstandingMinor;

@@ -169,3 +169,12 @@ These remaining checks are not represented as completed.
 - Status: applied to Supabase on 26 December 2026.
 - Verify with `bash tools/verify_statements_local.sh` (runs `supabase/tests/verify_card_emis.sql`).
 - Money moved from a card EMI to a card (converting a purchase) no longer counts as a payment of an older statement. Statements already linked that way are not changed.
+
+## Loans Paid Out in Parts
+
+- Migration: `20270105000100_loan_disbursements.sql`
+- Status: written and verified on a local scratch database. Not yet applied to Supabase.
+- Verify with `bash tools/verify_statements_local.sh` (runs `supabase/tests/verify_loan_disbursements.sql`).
+- `loan_details` gets `sanctioned_minor`, `daily_interest` and `interest_only`; `principal_minor` is what has been disbursed so far. New table `loan_disbursements`, written only by functions.
+- A disbursement into an account is a transfer. One paid straight to the builder raises the loan's opening balance, which `account_change_history` records.
+- Daily interest: balance x yearly rate x days / 365, or 366 when the instalment is due in a leap year, rounded to a rupee. Existing loans keep the monthly method.

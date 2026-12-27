@@ -119,7 +119,7 @@ List<Reminder> buildReminders({
     if (due.isAfter(end)) continue;
     result.add(Reminder(
       kind: ReminderKind.loanEmi,
-      title: '${loan.name} EMI',
+      title: '${loan.name} ${loan.interestOnly ? 'interest' : 'EMI'}',
       date: due,
       daysUntil: daysBetween(start, due),
       amountMinor: loan.emiMinor!,

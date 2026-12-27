@@ -73,7 +73,11 @@ RateChangePreview? previewRateChange(
   int newRateBps,
   DateTime today,
 ) {
-  if (!loan.hasInstalments || loan.outstandingMinor <= 0) return null;
+  if (!loan.hasInstalments ||
+      loan.interestOnly ||
+      loan.outstandingMinor <= 0) {
+    return null;
+  }
   final first = loan.nextDueDate ?? forecastDate(today);
   final current = loan.remainingSchedule(today);
   final oldMonths = current.paysOff ? current.months : 0;
@@ -83,6 +87,7 @@ RateChangePreview? previewRateChange(
     annualRateBps: newRateBps,
     emiMinor: loan.emiMinor!,
     firstDue: first,
+    daily: loan.dailyInterest,
   );
   final keepEmi = sameEmi.paysOff
       ? RateChangeOption(
@@ -126,6 +131,7 @@ RateChangePreview? previewRateChange(
       annualRateBps: newRateBps,
       emiMinor: newEmi,
       firstDue: first,
+      daily: loan.dailyInterest,
     );
     keepTenure = RateChangeOption(
       emiMinor: newEmi,

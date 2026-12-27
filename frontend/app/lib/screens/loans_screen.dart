@@ -17,6 +17,7 @@ import '../models/loan_rate_change.dart';
 import 'card_emi_setup_screen.dart';
 import 'transaction_details_screen.dart';
 import '../models/loan_history.dart';
+import '../services/document_picker.dart' show canReadDocumentPhotos;
 import '../services/loan_file_picker.dart';
 import '../services/loan_service.dart';
 import '../services/perf_log.dart';
@@ -276,7 +277,29 @@ class _LoansScreenState extends State<LoansScreen> {
 
     await _run(() async {
       final outstanding = result.isNew ? 0 : result.outstandingMinor;
-      final id = await _service.create(
+      final parts = result.parts;
+      final id = parts != null
+          ? await _service.createInParts(
+              householdId: widget.householdId,
+              name: result.name,
+              currency: result.currency,
+              outstandingMinor: outstanding,
+              principalMinor: result.principalMinor,
+              sanctionedMinor: parts.sanctionedMinor,
+              annualRateBps: result.rateBps,
+              tenureMonths: result.months,
+              emiMinor: result.emiMinor,
+              startDate: result.startDate,
+              nextDueDate: result.nextDue,
+              payFromAccountId: result.accountId,
+              counterparty: result.counterparty,
+              notes: result.notes,
+              dailyInterest: parts.dailyInterest,
+              interestOnly: parts.interestOnly,
+              disbursements: result.disbursements,
+              rates: result.rates,
+            )
+          : await _service.create(
         householdId: widget.householdId,
         name: result.name,
         kind: result.kind,
@@ -427,10 +450,45 @@ class _LoansScreenState extends State<LoansScreen> {
         newEmiMinor: result.emiMinor,
         newTenureMonths: result.tenureMonths,
       ),
-      success: result.keepEmi
+      success: loan.interestOnly
+          ? 'New rate saved.'
+          : result.keepEmi
           ? 'New rate saved. The EMI stays the same.'
           : 'New rate saved. The EMI is now '
               '${_money(result.emiMinor!, loan.currencyCode)}.',
+    );
+  }
+
+  Future<void> _disburse(Loan loan) async {
+    final result = await _showSheet<_DisburseInput>(
+        context, _DisburseDialog(loan: loan, accounts: widget.accounts));
+    if (result == null) return;
+    await _run(
+      () => _service.addDisbursement(
+        accountId: loan.accountId,
+        date: result.date,
+        amountMinor: result.amountMinor,
+        intoAccountId: result.intoAccountId,
+        newEmiMinor: result.newEmiMinor,
+      ),
+      success: 'Disbursement added. Interest now counts on the new amount.',
+    );
+  }
+
+  Future<void> _startFullEmi(Loan loan) async {
+    final result =
+        await _showSheet<_FullEmiInput>(context, _FullEmiDialog(loan: loan));
+    if (result == null) return;
+    await _run(
+      () => _service.startFullEmi(
+        accountId: loan.accountId,
+        emiMinor: result.emiMinor,
+        months: result.months,
+        firstDue: result.firstDue,
+      ),
+      success: 'The full EMI is '
+          '${_money(result.emiMinor, loan.currencyCode)} from '
+          '${DateFormat('d MMM').format(result.firstDue)}.',
     );
   }
 
@@ -449,6 +507,7 @@ class _LoansScreenState extends State<LoansScreen> {
         nextDueDate: result.nextDue,
         counterparty: result.counterparty,
         notes: result.notes,
+        parts: result.parts,
       ),
       success: 'Saved.',
     );
@@ -501,6 +560,10 @@ class _LoansScreenState extends State<LoansScreen> {
         await _payExtra(loan);
       case _DetailAction.rate:
         await _changeRate(loan);
+      case _DetailAction.disburse:
+        await _disburse(loan);
+      case _DetailAction.fullEmi:
+        await _startFullEmi(loan);
       case _DetailAction.close:
         await _closeLoan(loan);
       case _DetailAction.changed:
@@ -825,9 +888,11 @@ class _LoansScreenState extends State<LoansScreen> {
     final end = schedule.payoffDate;
     return (
       [
-        '${overdue ? 'EMI overdue' : 'Next EMI'} '
+        '${loan.interestOnly ? (overdue ? 'Interest overdue' : 'Next interest') : (overdue ? 'EMI overdue' : 'Next EMI')} '
             '${_money(loan.emiMinor!, currency)} on '
             '${DateFormat('d MMM').format(next)}',
+        if (loan.interestOnly && loan.leftToDrawMinor > 0)
+          '${_money(loan.leftToDrawMinor, currency)} not disbursed yet',
         if (schedule.paysOff) '${schedule.months} left',
         if (end != null) 'ends ${DateFormat('MMM yyyy').format(end)}',
       ].join(' · '),

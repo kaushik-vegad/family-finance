@@ -22,7 +22,15 @@ class _NewLoanInput {
     required this.accountId,
     required this.currency,
     required this.notes,
+    this.parts,
+    this.disbursements = const [],
+    this.rates = const [],
   });
+
+  /// Set for a loan the bank pays out in parts.
+  final LoanPartTerms? parts;
+  final List<(DateTime, int)> disbursements;
+  final List<(DateTime, int)> rates;
 
   final LoanKind kind;
   final String name;
@@ -70,6 +78,20 @@ class _AddLoanDialogState extends State<_AddLoanDialog> {
   final _months = TextEditingController();
   final _emi = TextEditingController();
   final _notes = TextEditingController();
+
+  final _sanctioned = TextEditingController();
+
+  /// Paid out in parts, like most home loans.
+  bool _parts = false;
+  bool _interestOnly = false;
+  bool _daily = true;
+  bool _startPicked = false;
+
+  /// The payouts and rates found in a file.
+  List<(DateTime, int)> _filePayouts = const [];
+  List<(DateTime, int)> _fileRates = const [];
+
+  bool get _inParts => _parts && _kind == LoanKind.bankLoan;
 
   LoanKind _kind = LoanKind.bankLoan;
   bool _isNew = false;
@@ -155,7 +177,22 @@ class _AddLoanDialogState extends State<_AddLoanDialog> {
             .replaceFirst(RegExp(r'\.?0+$'), '');
     _months.text = loan.monthsLeft?.toString() ?? '';
     _start = loan.startDate ?? _start;
+    _startPicked = loan.startDate != null;
     _next = loan.nextDue ?? _next;
+    _filePayouts = loan.disbursements;
+    _fileRates = loan.rates;
+    _interestOnly = loan.interestOnly;
+    _daily = loan.dailyInterest;
+    final approved = loan.sanctionedMinor;
+    final drawn = loan.amountMinor ?? 0;
+    _parts = _kind == LoanKind.bankLoan &&
+        (loan.dailyInterest ||
+            loan.interestOnly ||
+            loan.disbursements.length > 1 ||
+            (approved != null && approved > drawn && drawn > 0));
+    _sanctioned.text = _parts && approved != null && approved >= drawn
+        ? minorToInputText(approved)
+        : '';
     _emiTouched = loan.emiMinor != null;
     _emi.text = loan.emiMinor == null ? '' : minorToInputText(loan.emiMinor!);
     _recalcEmi();
@@ -165,6 +202,11 @@ class _AddLoanDialogState extends State<_AddLoanDialog> {
           ? 'Filled in from ${reading.source}.'
           : 'Read ${loan.months.length} instalments from ${reading.source}: '
               '${loan.paidCount} paid.',
+      if (_parts && loan.disbursements.isNotEmpty)
+        '${loan.disbursements.length} disbursement'
+            '${loan.disbursements.length == 1 ? '' : 's'} and '
+            '${loan.rates.isEmpty ? 'no' : loan.rates.length - 1} rate '
+            'change${loan.rates.length == 2 ? '' : 's'} found.',
       if (loan.guessedPaid && loan.months.isNotEmpty)
         'The file does not say which are paid, so those before today count as '
             'paid.',
@@ -193,7 +235,7 @@ class _AddLoanDialogState extends State<_AddLoanDialog> {
             const Text('Fill in from a file',
                 style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5)),
             Text(
-              canReadLoanPhotos
+              canReadDocumentPhotos
                   ? 'A repayment schedule or loan statement: Excel, CSV, PDF, '
                       'a photo or screenshots. It is read on this phone.'
                   : 'A repayment schedule or loan statement: Excel, CSV or '
@@ -212,7 +254,7 @@ class _AddLoanDialogState extends State<_AddLoanDialog> {
                   icon: const Icon(Icons.upload_file_rounded, size: 18),
                   label: Text(_reading ? 'Reading…' : 'Choose file'),
                 ),
-                if (canReadLoanPhotos)
+                if (canReadDocumentPhotos)
                   OutlinedButton.icon(
                     onPressed:
                         _reading ? null : () => _fillFrom(photographLoan),
@@ -243,7 +285,7 @@ class _AddLoanDialogState extends State<_AddLoanDialog> {
 
   @override
   void dispose() {
-    for (final c in [_name, _who, _amount, _original, _rate, _months, _emi, _notes]) {
+    for (final c in [_name, _who, _amount, _original, _sanctioned, _rate, _months, _emi, _notes]) {
       c.dispose();
     }
     super.dispose();
@@ -341,7 +383,7 @@ class _AddLoanDialogState extends State<_AddLoanDialog> {
     int? months;
     int? emi;
     var principal = amount ?? 0;
-    if (fail == null && _hasInstalments) {
+    if (fail == null && _hasInstalments && !(_inParts && _interestOnly)) {
       final monthsText = _months.text.trim();
       if (monthsText.isNotEmpty) {
         months = int.tryParse(monthsText);
@@ -360,10 +402,28 @@ class _AddLoanDialogState extends State<_AddLoanDialog> {
       if (originalText.isNotEmpty) {
         final original = parseMinorUnits(originalText);
         if (original == null || original < (amount ?? 0)) {
-          fail = 'The original amount cannot be less than what is outstanding.';
+          fail = _inParts
+              ? 'The disbursed amount cannot be less than what is outstanding.'
+              : 'The original amount cannot be less than what is outstanding.';
         } else {
           principal = original;
         }
+      }
+    }
+    int? sanctioned;
+    if (fail == null && _inParts) {
+      final text = _sanctioned.text.trim();
+      sanctioned = text.isEmpty ? null : parseMinorUnits(text);
+      if (text.isNotEmpty && sanctioned == null) {
+        fail = 'Enter the sanctioned amount, or leave it empty.';
+      } else if (sanctioned != null && sanctioned < principal) {
+        fail = 'The sanctioned amount cannot be less than what is disbursed.';
+      } else if (!_isNew && !_startPicked) {
+        fail = 'Pick the day the bank first disbursed the loan.';
+      } else if (_start.isAfter(forecastDate(DateTime.now()))) {
+        fail = 'The first disbursement cannot be in the future.';
+      } else if (_interestOnly && (rate ?? 0) == 0) {
+        fail = 'Enter the interest rate: only interest is paid for now.';
       }
     }
     if (fail == null && emi != null && (amount ?? 0) > 0) {
@@ -379,7 +439,20 @@ class _AddLoanDialogState extends State<_AddLoanDialog> {
 
     final account = widget.accounts
         .firstWhere((a) => a['id'].toString() == accountId);
+    // What the file said, unless the figures were changed after it.
+    final fromFile =
+        _filePayouts.fold<int>(0, (s, d) => s + d.$2) == principal &&
+            _filePayouts.firstOrNull?.$1 == _start;
     Navigator.of(context).pop(_NewLoanInput(
+      parts: _inParts
+          ? LoanPartTerms(
+              sanctionedMinor: sanctioned,
+              dailyInterest: _daily,
+              interestOnly: _interestOnly,
+            )
+          : null,
+      disbursements: fromFile ? _filePayouts : [(_start, principal)],
+      rates: _fileRates.lastOrNull?.$2 == rate ? _fileRates : const [],
       kind: _kind,
       name: name,
       counterparty: _who.text.trim().isEmpty ? null : _who.text.trim(),
@@ -390,7 +463,7 @@ class _AddLoanDialogState extends State<_AddLoanDialog> {
       months: months,
       emiMinor: emi,
       startDate: _start,
-      nextDue: emi != null ? _next : null,
+      nextDue: emi != null || (_inParts && _interestOnly) ? _next : null,
       accountId: accountId!,
       currency: account['currency_code']?.toString() ?? 'INR',
       notes: _notes.text.trim().isEmpty ? null : _notes.text.trim(),
@@ -401,6 +474,14 @@ class _AddLoanDialogState extends State<_AddLoanDialog> {
   /// is typed so far; null until amount, months and EMI are known.
   String? get _summary {
     if (!_hasInstalments) return null;
+    if (_inParts && _interestOnly) {
+      final owed = parseMinorUnits(_amount.text.trim());
+      final rate = parseRateBps(_rate.text);
+      if (owed == null || owed <= 0 || rate == null || rate == 0) return null;
+      return 'About ${_money(monthlyInterestMinor(owed, rate), _formCurrency)} '
+          'interest a month, on the ${_money(owed, _formCurrency)} disbursed '
+          'so far. It goes up with each disbursement.';
+    }
     final amount = parseMinorUnits(_amount.text.trim());
     final months = int.tryParse(_months.text.trim());
     final emi = parseMinorUnits(_emi.text.trim());
@@ -478,7 +559,29 @@ class _AddLoanDialogState extends State<_AddLoanDialog> {
         ],
       );
 
-  Widget _dateBox(String label, DateTime value, ValueChanged<DateTime> set) =>
+  Widget _switchRow(
+          String title, String text, bool value, ValueChanged<bool> set) =>
+      Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title,
+                    style: const TextStyle(
+                        fontWeight: FontWeight.w700, fontSize: 14.5)),
+                Text(text,
+                    style: const TextStyle(
+                        color: AppColors.inkSoft, fontSize: 12.5)),
+              ],
+            ),
+          ),
+          Switch(value: value, onChanged: (v) => setState(() => set(v))),
+        ],
+      );
+
+  Widget _dateBox(String label, DateTime value, ValueChanged<DateTime> set,
+          {bool picked = true}) =>
       Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -492,7 +595,7 @@ class _AddLoanDialogState extends State<_AddLoanDialog> {
             child: InputDecorator(
               decoration: const InputDecoration(
                   suffixIcon: Icon(Icons.event_outlined, size: 18)),
-              child: Text(_date(value)),
+              child: Text(picked ? _date(value) : 'Pick the date'),
             ),
           ),
         ],
@@ -503,7 +606,11 @@ class _AddLoanDialogState extends State<_AddLoanDialog> {
     final eligible = _eligible;
     final lent = _kind == LoanKind.lent;
     final amountLabel = _isNew
-        ? (lent ? 'Amount lent' : 'Amount')
+        ? (lent
+            ? 'Amount lent'
+            : _inParts
+                ? 'Disbursed now'
+                : 'Amount')
         : (lent ? 'Still owed to you' : 'Outstanding now');
     final summary = _summary;
     final phone = MediaQuery.sizeOf(context).width < 600;
@@ -572,7 +679,64 @@ class _AddLoanDialogState extends State<_AddLoanDialog> {
                       helper: lent ? 'Leave 0 for a friend' : 'Reducing balance, %',
                       onChanged: (_) => setState(_recalcEmi)),
                 ),
-                if (_hasInstalments) ...[
+                if (_kind == LoanKind.bankLoan) ...[
+                  const SizedBox(height: 14),
+                  _switchRow(
+                    'Disbursed in parts',
+                    'A home loan the bank pays out in stages. Interest is only '
+                        'on what is disbursed so far.',
+                    _parts,
+                    (v) => _parts = v,
+                  ),
+                ],
+                if (_inParts) ...[
+                  const SizedBox(height: 10),
+                  _pair(
+                    _box('Sanctioned amount', _sanctioned,
+                        number: true, money: true, hint: '35,00,000'),
+                    _isNew
+                        ? _dateBox('Disbursed on', _start, (d) => _start = d)
+                        : _box('Disbursed so far', _original,
+                            number: true, money: true, hint: '25,00,000'),
+                  ),
+                  if (!_isNew) ...[
+                    const SizedBox(height: 14),
+                    _dateBox('First disbursed on', _start, (d) {
+                      _start = d;
+                      _startPicked = true;
+                    }, picked: _startPicked),
+                  ],
+                  const SizedBox(height: 10),
+                  _switchRow(
+                    'Paying only interest for now',
+                    'Pre-EMI, until the full EMI starts',
+                    _interestOnly,
+                    (v) => _interestOnly = v,
+                  ),
+                  const SizedBox(height: 6),
+                  _switchRow(
+                    'Interest counted by the day',
+                    'As most banks do for home loans',
+                    _daily,
+                    (v) => _daily = v,
+                  ),
+                ],
+                if (_inParts && _interestOnly) ...[
+                  const SizedBox(height: 14),
+                  _dateBox('Next interest due on', _next, (d) => _next = d),
+                  if (summary != null) ...[
+                    const SizedBox(height: 12),
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF7F3FF),
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: Text(summary,
+                          style: const TextStyle(fontSize: 13, height: 1.45)),
+                    ),
+                  ],
+                ] else if (_hasInstalments) ...[
                   const SizedBox(height: 14),
                   _pair(
                     _box(_isNew ? 'Months' : 'Months left', _months,
@@ -630,7 +794,9 @@ class _AddLoanDialogState extends State<_AddLoanDialog> {
                   ],
                 ),
                 const SizedBox(height: 6),
-                if (!_isNew)
+                if (_inParts)
+                  const SizedBox.shrink()
+                else if (!_isNew)
                   _box('Original amount (optional)', _original,
                       number: true,
                       money: true,
@@ -805,6 +971,8 @@ class _PaymentDialogState extends State<_PaymentDialog> {
       paymentMinor: amount,
       outstandingMinor: _loan.outstandingMinor,
       annualRateBps: _loan.annualRateBps,
+      monthInterestMinor:
+          _loan.dailyInterest ? _loan.nextInterestMinor : null,
     );
     _interest.text =
         split.interestMinor > 0 ? minorToInputText(split.interestMinor) : '';
@@ -875,7 +1043,7 @@ class _PaymentDialogState extends State<_PaymentDialog> {
     final due = _loan.nextDueDate;
     return _SheetFrame(
       title: Text(liability
-          ? '${_loan.hasInstalments ? 'Record EMI' : 'Record a payment'} · ${_loan.name}'
+          ? '${_loan.interestOnly ? 'Record interest' : _loan.hasInstalments ? 'Record EMI' : 'Record a payment'} · ${_loan.name}'
           : 'Record a repayment · ${_loan.name}'),
       content: SizedBox(
         width: 420,
@@ -900,7 +1068,9 @@ class _PaymentDialogState extends State<_PaymentDialog> {
               _bigAmount(
                 _amount,
                 liability
-                    ? (_loan.hasInstalments ? 'EMI paid' : 'Amount paid')
+                    ? (_loan.hasInstalments && !_loan.interestOnly
+                        ? 'EMI paid'
+                        : 'Amount paid')
                     : 'Amount received',
                 _loan.currencyCode,
                 onChanged: (_) => setState(_recalcInterest),
@@ -1031,7 +1201,8 @@ class _PaymentDialogState extends State<_PaymentDialog> {
                   children: [
                     Expanded(
                       child: Text(
-                          'Next EMI due ${_date(_followingDue!)}',
+                          'Next ${_loan.interestOnly ? 'interest' : 'EMI'} due '
+                          '${_date(_followingDue!)}',
                           style: const TextStyle(fontSize: 13.5)),
                     ),
                     Switch(
@@ -1084,8 +1255,10 @@ class _EditInput {
     required this.nextDue,
     required this.counterparty,
     required this.notes,
+    this.parts,
   });
 
+  final LoanPartTerms? parts;
   final int rateBps;
   final int? months;
   final int? emiMinor;
@@ -1109,13 +1282,21 @@ class _EditLoanDialogState extends State<_EditLoanDialog> {
   late final TextEditingController _months;
   late final TextEditingController _emi;
   late final TextEditingController _notes;
+  final _sanctioned = TextEditingController();
+  late bool _interestOnly = widget.loan.interestOnly;
+  late bool _daily = widget.loan.dailyInterest;
   DateTime? _next;
   String? _error;
+
+  bool get _canBeInParts => widget.loan.kind == LoanKind.bankLoan;
 
   @override
   void initState() {
     super.initState();
     final loan = widget.loan;
+    if (loan.sanctionedMinor != null) {
+      _sanctioned.text = minorToInputText(loan.sanctionedMinor!);
+    }
     _who = TextEditingController(text: loan.counterparty ?? '');
     _rate = TextEditingController(
         text: loan.annualRateBps > 0
@@ -1123,14 +1304,16 @@ class _EditLoanDialogState extends State<_EditLoanDialog> {
             : '');
     _months = TextEditingController(text: loan.tenureMonths?.toString() ?? '');
     _emi = TextEditingController(
-        text: loan.emiMinor == null ? '' : minorToInputText(loan.emiMinor!));
+        text: loan.plannedEmiMinor == null
+            ? ''
+            : minorToInputText(loan.plannedEmiMinor!));
     _notes = TextEditingController(text: loan.notes ?? '');
     _next = loan.nextDueDate;
   }
 
   @override
   void dispose() {
-    for (final c in [_who, _rate, _months, _emi, _notes]) {
+    for (final c in [_who, _rate, _months, _emi, _notes, _sanctioned]) {
       c.dispose();
     }
     super.dispose();
@@ -1150,18 +1333,41 @@ class _EditLoanDialogState extends State<_EditLoanDialog> {
       fail = 'Months must be between 1 and 600.';
     } else if (emiText.isNotEmpty && (emi == null || emi <= 0)) {
       fail = 'Enter the EMI as an amount.';
-    } else if (emi != null && _next == null) {
+    } else if ((emi != null || _interestOnly) && _next == null) {
       fail = 'Pick the next EMI date.';
+    } else if (_interestOnly && rate == 0) {
+      fail = 'Enter the interest rate: only interest is paid for now.';
     }
+    final sanctionedText = _sanctioned.text.trim();
+    final sanctioned =
+        sanctionedText.isEmpty ? null : parseMinorUnits(sanctionedText);
+    if (fail == null && sanctionedText.isNotEmpty) {
+      if (sanctioned == null) {
+        fail = 'Enter the sanctioned amount, or leave it empty.';
+      } else if (sanctioned < widget.loan.principalMinor) {
+        fail = 'The sanctioned amount cannot be less than what is disbursed.';
+      }
+    }
+    final loan = widget.loan;
+    final partsChanged = sanctioned != loan.sanctionedMinor ||
+        _interestOnly != loan.interestOnly ||
+        _daily != loan.dailyInterest;
     if (fail != null) {
       setState(() => _error = fail);
       return;
     }
     Navigator.of(context).pop(_EditInput(
+      parts: partsChanged
+          ? LoanPartTerms(
+              sanctionedMinor: sanctioned,
+              dailyInterest: _daily,
+              interestOnly: _interestOnly,
+            )
+          : null,
       rateBps: rate!,
       months: months,
       emiMinor: emi,
-      nextDue: emi == null ? null : _next,
+      nextDue: emi == null && !_interestOnly ? null : _next,
       counterparty: _who.text.trim().isEmpty ? null : _who.text.trim(),
       notes: _notes.text.trim().isEmpty ? null : _notes.text.trim(),
     ));
@@ -1205,6 +1411,23 @@ class _EditLoanDialogState extends State<_EditLoanDialog> {
                     ? 'Pick next EMI date'
                     : 'Next EMI date: ${_date(_next!)}'),
               ),
+              if (_canBeInParts) ...[
+                const SizedBox(height: 12),
+                _textField(_sanctioned, 'Sanctioned amount (optional)',
+                    number: true),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Interest counted by the day'),
+                  value: _daily,
+                  onChanged: (v) => setState(() => _daily = v),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Paying only interest for now'),
+                  value: _interestOnly,
+                  onChanged: (v) => setState(() => _interestOnly = v),
+                ),
+              ],
               const SizedBox(height: 12),
               _textField(_notes, 'Notes', maxLength: 500),
               const SizedBox(height: 4),
@@ -1236,7 +1459,17 @@ class _EditLoanDialogState extends State<_EditLoanDialog> {
 // Details, schedule and what-if
 // ===========================================================================
 
-enum _DetailAction { pay, extra, edit, rate, close, reopen, changed }
+enum _DetailAction {
+  pay,
+  extra,
+  edit,
+  rate,
+  disburse,
+  fullEmi,
+  close,
+  reopen,
+  changed
+}
 
 class _LoanDetailsDialog extends StatefulWidget {
   const _LoanDetailsDialog({
@@ -1351,7 +1584,7 @@ class _LoanDetailsDialogState extends State<_LoanDetailsDialog> {
                   '${rateBpsLabel(change.oldRateBps)} → '
                   '${rateBpsLabel(change.newRateBps)} from '
                   '${_date(change.effectiveDate)}. '
-                  '${change.keptEmi ? 'EMI kept; tenure ${change.oldTenureMonths ?? '?'} → ${change.newTenureMonths ?? '?'} months.' : 'Tenure kept; EMI ${change.oldEmiMinor == null ? '?' : _money(change.oldEmiMinor!, currency)} → ${change.newEmiMinor == null ? '?' : _money(change.newEmiMinor!, currency)}.'}',
+                  '${change.oldEmiMinor == null && change.oldTenureMonths == null ? '' : change.keptEmi ? 'EMI kept; tenure ${change.oldTenureMonths ?? '?'} → ${change.newTenureMonths ?? '?'} months.' : 'Tenure kept; EMI ${change.oldEmiMinor == null ? '?' : _money(change.oldEmiMinor!, currency)} → ${change.newEmiMinor == null ? '?' : _money(change.newEmiMinor!, currency)}.'}',
                   style: TextStyle(color: AppColors.ink, fontSize: 12.5),
                 ),
               ),
@@ -1517,6 +1750,10 @@ class _LoanDetailsDialogState extends State<_LoanDetailsDialog> {
     final today = forecastDate(DateTime.now());
     final schedule = loan.remainingSchedule(today);
     final done = loan.isClosed || loan.isRepaid;
+    final canDisburse = widget.canEdit &&
+        !loan.isClosed &&
+        loan.kind == LoanKind.bankLoan &&
+        (loan.sanctionedMinor == null || loan.leftToDrawMinor > 0);
 
     final menu = <PopupMenuEntry<_DetailAction>>[
       if (widget.canEdit) ...[
@@ -1537,6 +1774,24 @@ class _LoanDetailsDialogState extends State<_LoanDetailsDialog> {
             child: ListTile(
               leading: Icon(Icons.percent_rounded),
               title: Text('Interest rate changed'),
+              contentPadding: EdgeInsets.zero,
+            ),
+          ),
+        if (canDisburse)
+          const PopupMenuItem(
+            value: _DetailAction.disburse,
+            child: ListTile(
+              leading: Icon(Icons.add_home_outlined),
+              title: Text('Add disbursement'),
+              contentPadding: EdgeInsets.zero,
+            ),
+          ),
+        if (!done && loan.interestOnly)
+          const PopupMenuItem(
+            value: _DetailAction.fullEmi,
+            child: ListTile(
+              leading: Icon(Icons.event_repeat_outlined),
+              title: Text('Start full EMI'),
               contentPadding: EdgeInsets.zero,
             ),
           ),
@@ -1562,7 +1817,10 @@ class _LoanDetailsDialogState extends State<_LoanDetailsDialog> {
       ],
     ];
 
-    final canPayExtra = !done && loan.isLiability && loan.hasInstalments;
+    final canPayExtra = !done &&
+        loan.isLiability &&
+        loan.hasInstalments &&
+        !loan.interestOnly;
     final interestPaid = (_history ?? const <LoanMovement>[])
         .fold<int>(0, (t, m) => t + m.interestMinor);
     final subline = [
@@ -1576,7 +1834,7 @@ class _LoanDetailsDialogState extends State<_LoanDetailsDialog> {
     ].join(' · ');
     final facts = <(String, String, Color)>[
       if (loan.hasInstalments && !done)
-        ('Next EMI', _money(loan.emiMinor!, currency), AppColors.ink),
+        (loan.interestOnly ? 'Next interest' : 'Next EMI', _money(loan.emiMinor!, currency), AppColors.ink),
       if (loan.nextDueDate != null && !done)
         ('On', DateFormat('d MMM').format(loan.nextDueDate!), AppColors.ink),
       ('Interest', loan.rateLabel, AppColors.ink),
@@ -1731,7 +1989,9 @@ class _LoanDetailsDialogState extends State<_LoanDetailsDialog> {
                                     .pop(_DetailAction.pay),
                                 icon: const Icon(Icons.add_card_outlined),
                                 label: Text(loan.isLiability
-                                    ? (loan.hasInstalments
+                                    ? (loan.interestOnly
+                                        ? 'Record interest'
+                                        : loan.hasInstalments
                                         ? 'Record EMI'
                                         : 'Record payment')
                                     : 'Record repayment'),
@@ -1762,6 +2022,10 @@ class _LoanDetailsDialogState extends State<_LoanDetailsDialog> {
                       Text(loan.notes!,
                           style: TextStyle(color: AppColors.ink, fontSize: 13)),
                     ],
+                    if (loan.sanctionedMinor != null ||
+                        loan.disbursements.length > 1 ||
+                        loan.interestOnly)
+                      ..._disbursementSection(loan, canDisburse, done),
                     if (_rates.isNotEmpty) ..._rateHistorySection(loan),
                     ..._historySection(loan),
                     if (loan.hasInstalments && !done && !loan.hasMonths)
@@ -1792,7 +2056,135 @@ class _LoanDetailsDialogState extends State<_LoanDetailsDialog> {
     );
   }
 
+  Future<void> _removeDisbursement(LoanDisbursement d) async {
+    final yes = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Remove this disbursement?'),
+        content: Text(
+            '${_money(d.amountMinor, widget.loan.currencyCode)} on '
+            '${_date(d.date)} will no longer be owed. If it came into one of '
+            'your accounts, that is reversed too.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Keep'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Remove'),
+          ),
+        ],
+      ),
+    );
+    if (yes != true || !mounted) return;
+    try {
+      await widget.service.removeDisbursement(d.id);
+      if (mounted) Navigator.of(context).pop(_DetailAction.changed);
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(LoanService.describeError(error))));
+    }
+  }
+
+  List<Widget> _disbursementSection(Loan loan, bool canAdd, bool done) {
+    final currency = loan.currencyCode;
+    Widget line(String label, String value, {bool bold = false}) => Padding(
+          padding: const EdgeInsets.symmetric(vertical: 3),
+          child: Row(
+            children: [
+              Expanded(
+                  child: Text(label,
+                      style: const TextStyle(
+                          color: AppColors.inkSoft, fontSize: 13))),
+              Text(value,
+                  style: TextStyle(
+                      fontWeight: bold ? FontWeight.w800 : FontWeight.w600)),
+            ],
+          ),
+        );
+    return [
+      const SizedBox(height: 16),
+      const Text('Disbursement', style: TextStyle(fontWeight: FontWeight.w700)),
+      const SizedBox(height: 6),
+      Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          border: Border.all(color: AppColors.outline),
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (loan.sanctionedMinor != null)
+              line('Sanctioned', _money(loan.sanctionedMinor!, currency)),
+            line('Disbursed so far', _money(loan.principalMinor, currency),
+                bold: true),
+            if (loan.sanctionedMinor != null)
+              line('Not disbursed yet', _money(loan.leftToDrawMinor, currency)),
+            if (loan.disbursements.isNotEmpty) const Divider(height: 18),
+            for (final d in loan.disbursements)
+              Row(
+                children: [
+                  Expanded(
+                      child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 5),
+                    child: Text(_date(d.date),
+                        style: const TextStyle(fontSize: 13)),
+                  )),
+                  Text(_money(d.amountMinor, currency),
+                      style: const TextStyle(fontSize: 13)),
+                  if (widget.canEdit && !d.beforeApp && !loan.isClosed)
+                    IconButton(
+                      tooltip: 'Remove',
+                      visualDensity: VisualDensity.compact,
+                      icon: const Icon(Icons.close_rounded, size: 18),
+                      onPressed: () => _removeDisbursement(d),
+                    ),
+                ],
+              ),
+            if (loan.interestOnly && !done) ...[
+              const SizedBox(height: 8),
+              const Text(
+                'Only interest is paid for now, on what is disbursed so far. '
+                'What you owe stays the same until the full EMI starts.',
+                style: TextStyle(color: AppColors.inkSoft, fontSize: 12.5),
+              ),
+            ],
+            if (canAdd || (widget.canEdit && loan.interestOnly && !done)) ...[
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  if (canAdd)
+                    OutlinedButton.icon(
+                      onPressed: () =>
+                          Navigator.of(context).pop(_DetailAction.disburse),
+                      icon: const Icon(Icons.add_rounded, size: 18),
+                      label: const Text('Add disbursement'),
+                    ),
+                  if (widget.canEdit && loan.interestOnly && !done)
+                    OutlinedButton.icon(
+                      onPressed: () =>
+                          Navigator.of(context).pop(_DetailAction.fullEmi),
+                      icon: const Icon(Icons.event_repeat_outlined, size: 18),
+                      label: const Text('Start full EMI'),
+                    ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
+    ];
+  }
+
   List<Widget> _scheduleSection(Loan loan, LoanSchedule schedule) {
+    if (loan.interestOnly) return const [];
     final currency = loan.currencyCode;
     if (!schedule.paysOff) {
       return [
@@ -1843,6 +2235,7 @@ class _LoanDetailsDialogState extends State<_LoanDetailsDialog> {
           ),
         ),
       Text(
+        '${loan.dailyInterest ? 'Interest is counted by the day. ' : ''}'
         'A guide worked out from the rate and balance. Your lender\'s own '
         'statement can differ by a little.',
         style: TextStyle(color: AppColors.inkSoft, fontSize: 11),
@@ -1928,6 +2321,7 @@ class _LoanDetailsDialogState extends State<_LoanDetailsDialog> {
         firstDue: loan.nextDueDate ?? today,
         lumpSumMinor: lump,
         extraMonthlyMinor: extra,
+        daily: loan.dailyInterest,
       );
       if (outcome.after.paysOff) {
         final end = outcome.after.payoffDate;
@@ -2003,7 +2397,10 @@ class _RateChangeDialogState extends State<_RateChangeDialog> {
   @override
   void initState() {
     super.initState();
-    _from = _loan.nextDueDate ?? forecastDate(DateTime.now());
+    // By the day, a new rate counts from its own date.
+    _from = _loan.dailyInterest
+        ? forecastDate(DateTime.now())
+        : _loan.nextDueDate ?? forecastDate(DateTime.now());
   }
 
   @override
@@ -2032,6 +2429,11 @@ class _RateChangeDialogState extends State<_RateChangeDialog> {
       fail = 'Enter the new rate, for example 8.75.';
     } else if (rate == _loan.annualRateBps) {
       fail = 'That is the rate the loan already has.';
+    } else if (_loan.interestOnly) {
+      // No EMI yet: only the interest changes.
+      Navigator.of(context).pop(
+          _RateInput(rateBps: rate, effectiveDate: _from, keepEmi: true));
+      return;
     } else if (preview == null) {
       fail = 'This loan has no EMI to work from.';
     } else if (_keepEmi == null) {
@@ -2169,7 +2571,8 @@ class _RateChangeDialogState extends State<_RateChangeDialog> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                '${_loan.name} · now ${_loan.rateLabel} · EMI '
+                '${_loan.name} · now ${_loan.rateLabel} · '
+                '${_loan.interestOnly ? 'interest' : 'EMI'} '
                 '${_money(_loan.emiMinor!, _loan.currencyCode)}',
                 style: TextStyle(color: AppColors.inkSoft, fontSize: 13),
               ),
@@ -2192,11 +2595,14 @@ class _RateChangeDialogState extends State<_RateChangeDialog> {
                   if (picked != null) setState(() => _from = picked);
                 },
                 child: InputDecorator(
-                  decoration: const InputDecoration(
+                  decoration: InputDecoration(
                     labelText: 'From',
-                    helperText: 'Usually the date of the next EMI',
-                    border: OutlineInputBorder(),
-                    suffixIcon: Icon(Icons.calendar_today_outlined, size: 18),
+                    helperText: _loan.dailyInterest
+                        ? 'The date in your bank\'s message'
+                        : 'Usually the date of the next EMI',
+                    border: const OutlineInputBorder(),
+                    suffixIcon:
+                        const Icon(Icons.calendar_today_outlined, size: 18),
                   ),
                   child: Text(_date(_from)),
                 ),
@@ -2250,6 +2656,343 @@ class _RateChangeDialogState extends State<_RateChangeDialog> {
       ],
     );
   }
+}
+
+// ---------------------------------------------------------------------------
+// The bank disburses more, and the full EMI starts
+// ---------------------------------------------------------------------------
+
+class _DisburseInput {
+  const _DisburseInput({
+    required this.date,
+    required this.amountMinor,
+    required this.intoAccountId,
+    required this.newEmiMinor,
+  });
+
+  final DateTime date;
+  final int amountMinor;
+  final String? intoAccountId;
+  final int? newEmiMinor;
+}
+
+class _DisburseDialog extends StatefulWidget {
+  const _DisburseDialog({required this.loan, required this.accounts});
+
+  final Loan loan;
+  final List<Map<String, dynamic>> accounts;
+
+  @override
+  State<_DisburseDialog> createState() => _DisburseDialogState();
+}
+
+class _DisburseDialogState extends State<_DisburseDialog> {
+  final _amount = TextEditingController();
+  final _emi = TextEditingController();
+  bool _emiTouched = false;
+  String? _into;
+  DateTime _when = forecastDate(DateTime.now());
+  String? _error;
+
+  Loan get _loan => widget.loan;
+
+  /// The full EMI is already being paid, so more money can raise it.
+  bool get _hasEmi => !_loan.interestOnly && _loan.plannedEmiMinor != null;
+
+  @override
+  void dispose() {
+    _amount.dispose();
+    _emi.dispose();
+    super.dispose();
+  }
+
+  /// The EMI that keeps the same end date.
+  void _suggestEmi() {
+    if (!_hasEmi || _emiTouched) return;
+    final amount = parseMinorUnits(_amount.text.trim());
+    final schedule = _loan.remainingSchedule(DateTime.now());
+    if (amount == null || amount <= 0 || !schedule.paysOff) {
+      _emi.text = '';
+      return;
+    }
+    _emi.text = minorToInputText(emiMinor(
+      principalMinor: _loan.outstandingMinor + amount,
+      annualRateBps: _loan.annualRateBps,
+      months: schedule.months,
+    ));
+  }
+
+  void _save() {
+    final amount = parseMinorUnits(_amount.text.trim());
+    final emiText = _emi.text.trim();
+    final emi = !_hasEmi || emiText.isEmpty ? null : parseMinorUnits(emiText);
+    String? fail;
+    if (amount == null || amount <= 0) {
+      fail = 'Enter the amount the bank disbursed.';
+    } else if (_loan.sanctionedMinor != null &&
+        amount > _loan.leftToDrawMinor) {
+      fail = 'Only ${_money(_loan.leftToDrawMinor, _loan.currencyCode)} of the '
+          'sanctioned amount is left. If your bank raised it, change it under '
+          'Edit first.';
+    } else if (_hasEmi && emiText.isNotEmpty && (emi == null || emi <= 0)) {
+      fail = 'Enter the EMI as an amount.';
+    } else if (_hasEmi &&
+        (emi ?? _loan.plannedEmiMinor!) <=
+            monthlyInterestMinor(
+                _loan.outstandingMinor + amount, _loan.annualRateBps)) {
+      fail = 'That EMI is not even enough to cover the monthly interest.';
+    }
+    if (fail != null) {
+      setState(() => _error = fail);
+      return;
+    }
+    Navigator.of(context).pop(_DisburseInput(
+      date: _when,
+      amountMinor: amount!,
+      intoAccountId: _into,
+      newEmiMinor: emi == _loan.plannedEmiMinor ? null : emi,
+    ));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final currency = _loan.currencyCode;
+    final amount = parseMinorUnits(_amount.text.trim());
+    final owed = _loan.outstandingMinor + (amount ?? 0);
+    return _SheetFrame(
+      title: Text('Add disbursement · ${_loan.name}'),
+      content: SizedBox(
+        width: 420,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.only(top: 8),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                _loan.sanctionedMinor == null
+                    ? '${_money(_loan.principalMinor, currency)} disbursed so far'
+                    : '${_money(_loan.principalMinor, currency)} of '
+                        '${_money(_loan.sanctionedMinor!, currency)} disbursed',
+                style: const TextStyle(color: AppColors.inkSoft, fontSize: 13),
+              ),
+              const SizedBox(height: 12),
+              _bigAmount(_amount, 'Amount disbursed', currency,
+                  onChanged: (_) => setState(_suggestEmi)),
+              const SizedBox(height: 14),
+              _dropdown<String?>(
+                label: 'Where did it go?',
+                value: _into,
+                items: [
+                  const DropdownMenuItem(
+                      value: null, child: Text('To the builder or seller')),
+                  for (final a in widget.accounts)
+                    if (_assetTypes.contains(a['account_type']) &&
+                        a['currency_code'] == currency)
+                      DropdownMenuItem(
+                        value: a['id'].toString(),
+                        child: Text('Into ${a['name']}',
+                            overflow: TextOverflow.ellipsis),
+                      ),
+                ],
+                onChanged: (v) => setState(() => _into = v),
+              ),
+              const SizedBox(height: 12),
+              OutlinedButton.icon(
+                onPressed: () async {
+                  final today = forecastDate(DateTime.now());
+                  final first = forecastDate(_loan.startDate);
+                  final picked = await showDatePicker(
+                    context: context,
+                    initialDate: _when,
+                    firstDate: first.isAfter(today) ? today : first,
+                    lastDate: today,
+                  );
+                  if (picked != null) setState(() => _when = picked);
+                },
+                icon: const Icon(Icons.event_outlined, size: 18),
+                label: Text('Disbursed on ${_date(_when)}'),
+              ),
+              if (_hasEmi) ...[
+                const SizedBox(height: 12),
+                _textField(_emi, 'EMI from now', number: true,
+                    helper: 'Worked out to keep the same end date. Put your '
+                        'bank\'s figure if it differs.',
+                    onChanged: (_) => setState(() => _emiTouched = true)),
+              ],
+              if (amount != null && amount > 0) ...[
+                const SizedBox(height: 12),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF7F3FF),
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: Text(
+                    'You will owe ${_money(owed, currency)}. Interest becomes '
+                    'about '
+                    '${_money(monthlyInterestMinor(owed, _loan.annualRateBps), currency)} '
+                    'a month${_loan.dailyInterest ? '; this month only counts '
+                        'the days after the disbursement' : ''}. '
+                    'It is not counted as income.',
+                    style: const TextStyle(fontSize: 13, height: 1.4),
+                  ),
+                ),
+              ],
+              if (_error != null) ...[
+                const SizedBox(height: 8),
+                DialogErrorText(_error!),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(onPressed: _save, child: const Text('Save')),
+      ],
+    );
+  }
+}
+
+class _FullEmiInput {
+  const _FullEmiInput(
+      {required this.emiMinor, required this.months, required this.firstDue});
+
+  final int emiMinor;
+  final int months;
+  final DateTime firstDue;
+}
+
+class _FullEmiDialog extends StatefulWidget {
+  const _FullEmiDialog({required this.loan});
+
+  final Loan loan;
+
+  @override
+  State<_FullEmiDialog> createState() => _FullEmiDialogState();
+}
+
+class _FullEmiDialogState extends State<_FullEmiDialog> {
+  final _months = TextEditingController();
+  final _emi = TextEditingController();
+  bool _emiTouched = false;
+  late DateTime _first;
+  String? _error;
+
+  Loan get _loan => widget.loan;
+
+  @override
+  void initState() {
+    super.initState();
+    _first = _loan.nextDueDate ?? forecastDate(DateTime.now());
+    _months.text = _loan.tenureMonths?.toString() ?? '';
+    final planned = _loan.plannedEmiMinor;
+    if (planned != null) {
+      _emi.text = minorToInputText(planned);
+      _emiTouched = true;
+    }
+    _suggest();
+  }
+
+  @override
+  void dispose() {
+    _months.dispose();
+    _emi.dispose();
+    super.dispose();
+  }
+
+  void _suggest() {
+    if (_emiTouched) return;
+    final months = int.tryParse(_months.text.trim());
+    if (months == null || months < 1 || months > 600) return;
+    _emi.text = minorToInputText(emiMinor(
+      principalMinor: _loan.outstandingMinor,
+      annualRateBps: _loan.annualRateBps,
+      months: months,
+    ));
+  }
+
+  void _save() {
+    final months = int.tryParse(_months.text.trim());
+    final emi = parseMinorUnits(_emi.text.trim());
+    String? fail;
+    if (months == null || months < 1 || months > 600) {
+      fail = 'Enter how many months the EMI runs, from 1 to 600.';
+    } else if (emi == null || emi <= 0) {
+      fail = 'Enter the EMI as an amount.';
+    } else if (emi <=
+        monthlyInterestMinor(_loan.outstandingMinor, _loan.annualRateBps)) {
+      fail = 'The EMI is not even enough to cover the monthly interest.';
+    }
+    if (fail != null) {
+      setState(() => _error = fail);
+      return;
+    }
+    Navigator.of(context).pop(
+        _FullEmiInput(emiMinor: emi!, months: months!, firstDue: _first));
+  }
+
+  @override
+  Widget build(BuildContext context) => _SheetFrame(
+        title: Text('Start full EMI · ${_loan.name}'),
+        content: SizedBox(
+          width: 420,
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.only(top: 8),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'On ${_money(_loan.outstandingMinor, _loan.currencyCode)} at '
+                  '${_loan.rateLabel}. From then on each EMI also pays back '
+                  'part of the loan.',
+                  style:
+                      const TextStyle(color: AppColors.inkSoft, fontSize: 13),
+                ),
+                const SizedBox(height: 14),
+                _textField(_months, 'Months', number: true,
+                    onChanged: (_) => setState(_suggest)),
+                const SizedBox(height: 12),
+                _textField(_emi, 'Full EMI', number: true,
+                    helper: 'Worked out for you. Put your bank\'s figure if it '
+                        'differs.',
+                    onChanged: (_) => setState(() => _emiTouched = true)),
+                const SizedBox(height: 12),
+                OutlinedButton.icon(
+                  onPressed: () async {
+                    final picked = await showDatePicker(
+                      context: context,
+                      initialDate: _first,
+                      firstDate: DateTime(_first.year - 2, 1, 1),
+                      lastDate: DateTime(_first.year + 5, 12, 31),
+                    );
+                    if (picked != null) setState(() => _first = picked);
+                  },
+                  icon: const Icon(Icons.event_outlined, size: 18),
+                  label: Text('First full EMI on ${_date(_first)}'),
+                ),
+                if (_error != null) ...[
+                  const SizedBox(height: 8),
+                  DialogErrorText(_error!),
+                ],
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(onPressed: _save, child: const Text('Start')),
+        ],
+      );
 }
 
 // ---------------------------------------------------------------------------

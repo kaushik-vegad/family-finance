@@ -47,7 +47,7 @@ class PrepaymentPreview {
 /// EMI schedule, or the extra would clear it (that is a pay-off).
 PrepaymentPreview? previewPrepayment(
     Loan loan, int extraMinor, DateTime today) {
-  if (!loan.hasInstalments || extraMinor <= 0) return null;
+  if (!loan.hasInstalments || loan.interestOnly || extraMinor <= 0) return null;
   final left = loan.outstandingMinor - extraMinor;
   if (left <= 0) return null;
   final current = loan.remainingSchedule(today);
@@ -59,6 +59,7 @@ PrepaymentPreview? previewPrepayment(
     annualRateBps: loan.annualRateBps,
     emiMinor: loan.emiMinor!,
     firstDue: first,
+    daily: loan.dailyInterest,
   );
   var lowerEmi = emiMinor(
     principalMinor: left,
@@ -70,6 +71,7 @@ PrepaymentPreview? previewPrepayment(
     annualRateBps: loan.annualRateBps,
     emiMinor: lowerEmi,
     firstDue: first,
+    daily: loan.dailyInterest,
   );
   // Rounding can leave a few paise for one more month: round the EMI up a
   // rupee at a time until it ends on the same date.
@@ -80,6 +82,7 @@ PrepaymentPreview? previewPrepayment(
       annualRateBps: loan.annualRateBps,
       emiMinor: lowerEmi,
       firstDue: first,
+      daily: loan.dailyInterest,
     );
   }
   return PrepaymentPreview(
