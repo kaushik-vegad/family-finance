@@ -134,4 +134,7 @@ fi
 if [ -f "$ROOT/supabase/tests/verify_loan_disbursements.sql" ]; then
   run_checks verify_loan_disbursements.sql "loan disbursement checks" "ALL LOAN DISBURSEMENT CHECKS PASSED"
 fi
+if [ -f "$ROOT/supabase/tests/verify_plan_choices.sql" ]; then
+  run_checks verify_plan_choices.sql "plan choice checks" "ALL PLAN CHOICE CHECKS PASSED"
+fi
 echo "OK: all checks passed (throwaway database removed)."

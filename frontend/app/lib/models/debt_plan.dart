@@ -211,3 +211,61 @@ SafeExtra safeExtra({
     onceMinor: full ? hundreds(have - target) : 0,
   );
 }
+
+/// What the extra payments made so far do for one loan.
+class ExtraEffect {
+  const ExtraEffect({required this.interestSavedMinor, required this.monthsSooner});
+
+  final int interestSavedMinor;
+  final int monthsSooner;
+}
+
+/// Compares the loan as it is with how it would be without its extra payments:
+/// each one, with the interest it has already saved, still owed. [extras] are
+/// (amount, months ago). Null when that cannot be worked out, as when the EMI
+/// was lowered after an extra payment and would no longer clear the loan.
+ExtraEffect? effectOfExtras({
+  required int owedMinor,
+  required int rateBps,
+  required int emiMinor,
+  required List<(int, int)> extras,
+}) {
+  if (extras.isEmpty || emiMinor <= 0 || owedMinor <= 0) return null;
+  var paid = 0;
+  var grown = 0;
+  for (final (amount, ago) in extras) {
+    var value = amount;
+    for (var i = 0; i < ago && i < 600; i++) {
+      value += monthlyInterestMinor(value, rateBps);
+    }
+    paid += amount;
+    grown += value;
+  }
+  DebtPlan run(int owed) => planDebts([
+        Debt(
+            id: 'x',
+            name: '',
+            balanceMinor: owed,
+            rateBps: rateBps,
+            emiMinor: emiMinor),
+      ], order: DebtOrder.highestInterest, rollOver: false);
+  final now = run(owedMinor);
+  final without = run(owedMinor + grown);
+  if (!now.finishes || !without.finishes) return null;
+  return ExtraEffect(
+    interestSavedMinor:
+        without.interestMinor - now.interestMinor + grown - paid,
+    monthsSooner: without.lastMonth! - now.lastMonth!,
+  );
+}
+
+enum EmiLoad { fine, high, tooHigh }
+
+/// EMIs as a share of income: up to 30% is comfortable, above 40% leaves
+/// little for anything going wrong. A guide, not a lender's rule.
+EmiLoad emiLoad(int emiMinor, int incomeMinor) =>
+    emiMinor * 10 > incomeMinor * 4
+        ? EmiLoad.tooHigh
+        : emiMinor * 10 > incomeMinor * 3
+            ? EmiLoad.high
+            : EmiLoad.fine;

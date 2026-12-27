@@ -33,7 +33,15 @@ class DebtPlanScreen extends StatefulWidget {
 }
 
 class _DebtPlanScreenState extends State<DebtPlanScreen> {
-  late final _choices = MoneyPlanChoices(widget.householdId);
+  late final _choices = MoneyPlanChoices(widget.householdId, onNotShared: () {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('Kept on this phone only: it could not be shared with '
+            'your family.')));
+  });
+
+  /// Extra payments made on each loan, as (amount, months ago).
+  Map<String, List<(int, int)>> _extras = const {};
   final _extra = TextEditingController();
 
   bool _loading = true;
@@ -51,6 +59,7 @@ class _DebtPlanScreenState extends State<DebtPlanScreen> {
 
   @override
   void dispose() {
+    _choices.close();
     _extra.dispose();
     super.dispose();
   }
@@ -70,8 +79,15 @@ class _DebtPlanScreenState extends State<DebtPlanScreen> {
         ),
         _choices.load(),
       ).wait;
+      Map<String, List<(int, int)>> extras = const {};
+      try {
+        extras = await extraPayments(widget.householdId, data.loanIds);
+      } catch (failure) {
+        noteProblem('debt plan: extra payments', failure);
+      }
       if (!mounted) return;
       setState(() {
+        _extras = extras;
         _data = data;
         _loading = false;
         _showExtra();
@@ -258,6 +274,7 @@ class _DebtPlanScreenState extends State<DebtPlanScreen> {
                 _nothing()
               else
                 ..._plan(debts),
+              ..._progress(),
               if (_waiting.isNotEmpty) ...[
                 const SizedBox(height: 14),
                 _card([
@@ -290,6 +307,95 @@ class _DebtPlanScreenState extends State<DebtPlanScreen> {
         ),
       ),
     );
+  }
+
+  /// How far things have come: loans closed, what is paid back, and what the
+  /// extra payments save.
+  List<Widget> _progress() {
+    final all = [
+      for (final l in _data?.loans ?? const <Loan>[])
+        if (l.isLiability && l.principalMinor > 0) l,
+    ];
+    if (all.isEmpty) return const [];
+    final closed = all.where((l) => l.isClosed || l.isRepaid).length;
+    var borrowed = 0;
+    var back = 0;
+    for (final l in all) {
+      borrowed += l.principalMinor;
+      final paid = l.isClosed
+          ? l.principalMinor
+          : l.principalMinor - l.outstandingMinor;
+      back += paid < 0 ? 0 : paid;
+    }
+    var extra = 0;
+    var saved = 0;
+    final sooner = <String>[];
+    for (final l in _owed) {
+      final extras = _extras[l.accountId];
+      if (extras == null) continue;
+      extra += extras.fold<int>(0, (s, e) => s + e.$1);
+      if (l.interestOnly) continue;
+      final effect = effectOfExtras(
+        owedMinor: l.outstandingMinor,
+        rateBps: l.annualRateBps,
+        emiMinor: l.plannedEmiMinor ?? 0,
+        extras: extras,
+      );
+      if (effect == null) continue;
+      saved += effect.interestSavedMinor;
+      if (effect.monthsSooner > 0) {
+        sooner.add('${l.name} ends ${_duration(effect.monthsSooner)} sooner');
+      }
+    }
+    final share = borrowed <= 0 ? 0.0 : (back / borrowed).clamp(0.0, 1.0);
+    Widget line(String label, String value) => Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: Row(
+            children: [
+              Expanded(child: Text(label, style: _soft)),
+              Text(value, style: const TextStyle(fontWeight: FontWeight.w700)),
+            ],
+          ),
+        );
+    return [
+      const SizedBox(height: 14),
+      _card([
+        const _Title('Your progress'),
+        const SizedBox(height: 10),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(5),
+          child: LinearProgressIndicator(
+            minHeight: 10,
+            value: share,
+            backgroundColor: AppColors.outline,
+            color: AppColors.positive,
+          ),
+        ),
+        const SizedBox(height: 6),
+        Text(
+            '${_money(back)} of ${_money(borrowed)} paid back '
+            '(${(share * 100).toStringAsFixed(share < 0.1 ? 1 : 0)}%)',
+            style: const TextStyle(fontWeight: FontWeight.w700)),
+        line('Loans finished', '$closed of ${all.length}'),
+        if (extra > 0) line('Extra paid on running loans', _money(extra)),
+        if (saved > 0) line('Interest that saves, about', _money(saved)),
+        for (final s in sooner)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text(s,
+                style: const TextStyle(
+                    color: AppColors.positive, fontWeight: FontWeight.w700)),
+          ),
+        if (extra == 0)
+          const Padding(
+            padding: EdgeInsets.only(top: 8),
+            child: Text(
+                'After your first extra payment (open the loan, then Pay '
+                'extra), the interest it saves shows here.',
+                style: _soft),
+          ),
+      ]),
+    ];
   }
 
   static const _soft = TextStyle(color: AppColors.inkSoft, fontSize: 13);

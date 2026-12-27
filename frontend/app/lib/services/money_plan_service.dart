@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -51,8 +53,7 @@ class MoneyData {
       );
 }
 
-/// Reads for the debt-free plan and the 50-30-20 page. It never writes to the
-/// database; choices made on those pages are kept on the device.
+/// Reads for the debt-free plan and the 50-30-20 page. It changes no entry.
 class MoneyPlanService {
   MoneyPlanService([SupabaseClient? client])
       : _client = client ?? Supabase.instance.client;
@@ -145,11 +146,87 @@ List<DateTime> fullMonthsWithIncome(MoneyData data, DateTime today) => [
           DateTime(today.year, today.month - back),
     ];
 
-/// Choices kept on this device, for one household.
+/// The average income of the last full months that have any (three at most),
+/// or null when there is none.
+Future<int?> averageMonthlyIncome(String householdId, String currency) async {
+  final client = Supabase.instance.client;
+  final now = DateTime.now();
+  try {
+    final (rows, reversed) = await (
+      fetchAllPages((first, last) async => List<Map<String, dynamic>>.from(
+          await client
+              .from('transactions')
+              .select('id, amount_minor, transaction_date, reversal_of_id')
+              .eq('household_id', householdId)
+              .eq('transaction_type', 'income')
+              .eq('currency_code', currency)
+              .gte('transaction_date',
+                  toDbDate(DateTime(now.year, now.month - 3, 1)))
+              .lt('transaction_date', toDbDate(DateTime(now.year, now.month)))
+              .order('id')
+              .range(first, last))),
+      fetchReversedIds(client, householdId),
+    ).wait;
+    final months = <String>{};
+    var total = 0;
+    for (final r in rows) {
+      if (r['reversal_of_id'] != null || reversed.contains(r['id'].toString())) {
+        continue;
+      }
+      months.add(r['transaction_date'].toString().substring(0, 7));
+      total += (r['amount_minor'] as num?)?.toInt() ?? 0;
+    }
+    return months.isEmpty || total <= 0 ? null : total ~/ months.length;
+  } catch (failure) {
+    noteProblem('money plan: average income', failure);
+    return null;
+  }
+}
+
+/// The extra payments ever made on each loan, as (amount, months ago).
+Future<Map<String, List<(int, int)>>> extraPayments(
+    String householdId, Set<String> loanIds) async {
+  if (loanIds.isEmpty) return const {};
+  final client = Supabase.instance.client;
+  final now = DateTime.now();
+  final (rows, reversed) = await (
+    fetchAllPages((first, last) async => List<Map<String, dynamic>>.from(
+        await client
+            .from('transactions')
+            .select('id, amount_minor, transaction_date, transfer_account_id, '
+                'reversal_of_id')
+            .eq('household_id', householdId)
+            .eq('transaction_type', 'transfer')
+            .inFilter('transfer_account_id', loanIds.toList())
+            .ilike('description', 'Extra payment:%')
+            .order('id')
+            .range(first, last))),
+    fetchReversedIds(client, householdId),
+  ).wait;
+  final result = <String, List<(int, int)>>{};
+  for (final r in rows) {
+    if (r['reversal_of_id'] != null || reversed.contains(r['id'].toString())) {
+      continue;
+    }
+    final date = DateTime.parse(r['transaction_date'].toString().substring(0, 10));
+    final ago = (now.year - date.year) * 12 + now.month - date.month;
+    result
+        .putIfAbsent(r['transfer_account_id'].toString(), () => [])
+        .add(((r['amount_minor'] as num?)?.toInt() ?? 0, ago < 0 ? 0 : ago));
+  }
+  return result;
+}
+
+/// Choices on the plan pages, shared by everyone in the household. Each is one
+/// row, so two people changing different things never undo each other. A copy
+/// is kept on the device for when there is no connection.
 class MoneyPlanChoices {
-  MoneyPlanChoices(this.householdId);
+  MoneyPlanChoices(this.householdId, {this.onNotShared});
 
   final String householdId;
+
+  /// Told when a change could not be saved for the others.
+  final void Function()? onNotShared;
 
   DebtOrder order = DebtOrder.highestInterest;
   int safetyMonths = 6;
@@ -164,55 +241,134 @@ class MoneyPlanChoices {
   /// Where a category was moved to by hand.
   Map<String, MoneyBucket> buckets = {};
 
-  String _key(String name) => 'money_plan.$householdId.$name';
+  /// What the database has, to send only what changed.
+  Map<String, String> _shared = {};
+  bool _reached = false;
+  Timer? _soon;
+
+  String get _key => 'money_plan.$householdId.choices';
+
+  Map<String, String> _pack() => {
+        'order': order == DebtOrder.smallestLoan ? 'smallest' : 'highest',
+        'safety': '$safetyMonths',
+        if (extraMinor case final extra?) 'extra': '$extra',
+        for (final e in cardRates.entries) 'card:${e.key}': '${e.value}',
+        for (final e in buckets.entries)
+          if (e.key.length <= 200) 'bucket:${e.key}': e.value.name,
+      };
+
+  void _unpack(Map<String, String> from) {
+    order = from['order'] == 'smallest'
+        ? DebtOrder.smallestLoan
+        : DebtOrder.highestInterest;
+    safetyMonths = from['safety'] == '3' ? 3 : 6;
+    extraMinor = int.tryParse(from['extra'] ?? '');
+    cardRates = {
+      for (final e in from.entries)
+        if (e.key.startsWith('card:'))
+          if (int.tryParse(e.value) case final rate?) e.key.substring(5): rate,
+    };
+    buckets = {
+      for (final e in from.entries)
+        if (e.key.startsWith('bucket:'))
+          for (final b in MoneyBucket.values)
+            if (b.name == e.value) e.key.substring(7): b,
+    };
+  }
 
   Future<void> load() async {
+    final kept = await _kept();
+    if (kept.isNotEmpty) _unpack(kept);
     try {
-      final prefs = await SharedPreferences.getInstance();
-      order = prefs.getString(_key('order')) == 'smallest'
-          ? DebtOrder.smallestLoan
-          : DebtOrder.highestInterest;
-      safetyMonths = prefs.getInt(_key('safety')) == 3 ? 3 : 6;
-      extraMinor = prefs.getInt(_key('extra'));
-      cardRates = {
-        for (final (id, value) in _pairs(prefs, 'cards'))
-          if (int.tryParse(value) case final rate?) id: rate,
+      final rows = await Supabase.instance.client
+          .from('plan_choices')
+          .select('choice, value')
+          .eq('household_id', householdId);
+      _shared = {
+        for (final r in rows) r['choice'].toString(): r['value'].toString(),
       };
-      buckets = {
-        for (final (name, value) in _pairs(prefs, 'buckets'))
-          for (final b in MoneyBucket.values)
-            if (b.name == value) name: b,
-      };
+      _reached = true;
+      // Nothing shared yet: this phone's own choices stay, and are shared with
+      // the next change.
+      if (_shared.isNotEmpty) {
+        _unpack(_shared);
+        await _keep();
+      }
     } catch (failure) {
       noteProblem('money plan: load choices', failure);
     }
   }
 
-  Iterable<(String, String)> _pairs(SharedPreferences prefs, String name) sync* {
-    for (final line in prefs.getStringList(_key(name)) ?? const <String>[]) {
-      final at = line.lastIndexOf('=');
-      if (at > 0) yield (line.substring(0, at), line.substring(at + 1));
+  /// Keeps the choices here now, and shares them once typing has stopped.
+  Future<void> save() async {
+    _soon?.cancel();
+    _soon = Timer(const Duration(milliseconds: 700), share);
+    await _keep();
+  }
+
+  /// Call when leaving the page, so a last change is not lost.
+  void close() {
+    if (_soon?.isActive ?? false) {
+      _soon!.cancel();
+      share();
     }
   }
 
-  Future<void> save() async {
+  Future<void> share() async {
+    final now = _pack();
+    final client = Supabase.instance.client;
+    try {
+      // Without the last look, what is here could be older than what the
+      // others chose, so only add and change, never remove.
+      final gone = [
+        for (final key in _shared.keys)
+          if (_reached && !now.containsKey(key)) key,
+      ];
+      final changed = {
+        for (final e in now.entries)
+          if (_shared[e.key] != e.value) e.key: e.value,
+      };
+      if (changed.isNotEmpty) {
+        await client.from('plan_choices').upsert([
+          for (final e in changed.entries)
+            {'household_id': householdId, 'choice': e.key, 'value': e.value},
+        ], onConflict: 'household_id,choice');
+      }
+      if (gone.isNotEmpty) {
+        await client
+            .from('plan_choices')
+            .delete()
+            .eq('household_id', householdId)
+            .inFilter('choice', gone);
+      }
+      _shared = now;
+    } catch (failure) {
+      noteProblem('money plan: share choices', failure);
+      onNotShared?.call();
+    }
+  }
+
+  Future<Map<String, String>> _kept() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_key('order'),
-          order == DebtOrder.smallestLoan ? 'smallest' : 'highest');
-      await prefs.setInt(_key('safety'), safetyMonths);
-      final extra = extraMinor;
-      if (extra == null) {
-        await prefs.remove(_key('extra'));
-      } else {
-        await prefs.setInt(_key('extra'), extra);
-      }
-      await prefs.setStringList(_key('cards'),
-          [for (final e in cardRates.entries) '${e.key}=${e.value}']);
-      await prefs.setStringList(_key('buckets'),
-          [for (final e in buckets.entries) '${e.key}=${e.value.name}']);
+      return {
+        for (final line in prefs.getStringList(_key) ?? const <String>[])
+          if (line.lastIndexOf('=') case final at when at > 0)
+            line.substring(0, at): line.substring(at + 1),
+      };
     } catch (failure) {
-      noteProblem('money plan: save choices', failure);
+      noteProblem('money plan: read kept choices', failure);
+      return const {};
+    }
+  }
+
+  Future<void> _keep() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setStringList(
+          _key, [for (final e in _pack().entries) '${e.key}=${e.value}']);
+    } catch (failure) {
+      noteProblem('money plan: keep choices', failure);
     }
   }
 }

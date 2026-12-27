@@ -19,6 +19,8 @@ import 'transaction_details_screen.dart';
 import '../models/loan_history.dart';
 import '../services/document_picker.dart' show canReadDocumentPhotos;
 import '../services/loan_file_picker.dart';
+import '../services/money_plan_service.dart' show averageMonthlyIncome;
+import '../models/debt_plan.dart' show EmiLoad, emiLoad;
 import '../services/loan_service.dart';
 import '../services/perf_log.dart';
 import '../widgets/card_emi_months_section.dart';
@@ -264,6 +266,11 @@ class _LoansScreenState extends State<LoansScreen> {
   // Actions
   // ---------------------------------------------------------------------
 
+  /// The currency of the first account: the one the add form uses.
+  String get _homeCurrency => widget.accounts.isEmpty
+      ? 'INR'
+      : widget.accounts.first['currency_code']?.toString() ?? 'INR';
+
   Future<void> _add({bool lent = false}) async {
     final result = await showDialog<_NewLoanInput>(
       context: context,
@@ -271,6 +278,11 @@ class _LoansScreenState extends State<LoansScreen> {
         accounts: widget.accounts,
         lent: lent,
         addCardEmis: _addCardEmis,
+        emisNow: summariseLoans([
+          for (final l in _loans)
+            if (!l.isClosed && !l.isRepaid && l.currencyCode == _homeCurrency) l,
+        ]).monthlyEmiMinor,
+        income: averageMonthlyIncome(widget.householdId, _homeCurrency),
       ),
     );
     if (result == null) return;

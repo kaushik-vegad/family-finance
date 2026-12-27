@@ -44,7 +44,12 @@ const _colors = {
 };
 
 class _MoneyRuleScreenState extends State<MoneyRuleScreen> {
-  late final _choices = MoneyPlanChoices(widget.householdId);
+  late final _choices = MoneyPlanChoices(widget.householdId, onNotShared: () {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('Kept on this phone only: it could not be shared with '
+            'your family.')));
+  });
 
   bool _loading = true;
   String? _error;
@@ -57,6 +62,12 @@ class _MoneyRuleScreenState extends State<MoneyRuleScreen> {
   void initState() {
     super.initState();
     _load();
+  }
+
+  @override
+  void dispose() {
+    _choices.close();
+    super.dispose();
   }
 
   Future<void> _load() async {

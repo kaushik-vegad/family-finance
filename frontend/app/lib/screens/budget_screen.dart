@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../models/budget_insights.dart';
+import '../models/money_rule.dart' show MoneyEntry;
 import '../models/budget_view.dart';
 import '../models/finance_category.dart';
 import '../services/category_service.dart';
@@ -71,7 +72,19 @@ class _BudgetScreenState extends State<BudgetScreen> {
   int _incomeReceived = 0;
   int _loadVersion = 0;
   String? _carryKey;
-  Map<String, int> _carryMemo = {};
+  CarryOver _carryMemo = const CarryOver(carried: {}, spentElsewhere: {});
+
+  /// What came in less what went out, for each past month with income.
+  Map<String, int> _moneyLeft = const {};
+
+  /// Bank, cash and wallets, and everything that is neither those nor a card:
+  /// loans, investments, money lent.
+  Set<String> _accountIds(bool Function(String type) test) => {
+        for (final a in widget.accounts)
+          if (test(a['account_type']?.toString() ?? '')) a['id'].toString(),
+      };
+  static bool _isSpendable(String type) =>
+      type == 'bank' || type == 'cash' || type == 'wallet';
 
   bool get _canEdit => widget.role != 'viewer';
   bool get _canDeleteFamilyPlans =>
@@ -270,11 +283,11 @@ class _BudgetScreenState extends State<BudgetScreen> {
                     List<Map<String, dynamic>>.from(await _client
                         .from('transactions')
                         .select(
-                          'id, amount_minor, currency_code, category_name, '
-                          'transaction_date, reversal_of_id',
+                          'id, transaction_type, account_id, '
+                          'transfer_account_id, amount_minor, currency_code, '
+                          'category_name, transaction_date, reversal_of_id',
                         )
                         .eq('household_id', transactionWorkspaceId)
-                        .eq('transaction_type', 'expense')
                         .gte('transaction_date', historyStart)
                         .lte('transaction_date', historyEnd)
                         .order('transaction_date')
@@ -346,11 +359,35 @@ class _BudgetScreenState extends State<BudgetScreen> {
         }
       }
 
+      final moneyLeft = moneyLeftByMonth(
+        [
+          for (final row in historyRows)
+            if (row['currency_code']?.toString() == _currency &&
+                row['reversal_of_id'] == null &&
+                !reversedIds.contains(row['id']?.toString()))
+              MoneyEntry(
+                date: DateTime.parse(
+                    row['transaction_date'].toString().substring(0, 10)),
+                type: row['transaction_type'].toString(),
+                amountMinor: (row['amount_minor'] as num?)?.toInt() ?? 0,
+                fromAccountId: row['account_id']?.toString(),
+                toAccountId: row['transfer_account_id']?.toString(),
+              ),
+        ],
+        spendableIds: _accountIds(_isSpendable),
+        putAwayIds:
+            _accountIds((t) => !_isSpendable(t) && t != 'credit_card'),
+      );
+
       if (!mounted) return;
       setState(() {
         _budgets = budgetRows;
+        _moneyLeft = moneyLeft;
         _expenseTransactions = List<Map<String, dynamic>>.from(expenseRows);
-        _historyTransactions = historyRows;
+        _historyTransactions = [
+          for (final row in historyRows)
+            if (row['transaction_type'] == 'expense') row,
+        ];
         _historyBudgets = historyBudgets;
         _reversedTransactionIds = reversedIds;
         _rolloverAvailable = rolloverAvailable;
@@ -435,8 +472,10 @@ class _BudgetScreenState extends State<BudgetScreen> {
   }
 
   /// What was carried INTO this month, per normalised category.
-  Map<String, int> get _carryByCategory {
-    if (!_rolloverAvailable) return const {};
+  CarryOver get _carryOver {
+    if (!_rolloverAvailable) {
+      return const CarryOver(carried: {}, spentElsewhere: {});
+    }
     final key = '$_loadVersion|$_currency|$_planScope|$_monthStart';
     if (_carryKey == key) return _carryMemo;
 
@@ -473,22 +512,117 @@ class _BudgetScreenState extends State<BudgetScreen> {
       );
     }
 
-    final result = <String, int>{};
-    for (final entry in records.entries) {
-      final carry = rolloverCarry(
-        month: _month,
-        records: entry.value,
-        spent: spent[entry.key] ?? const {},
-      );
-      if (carry != 0) result[entry.key] = carry;
-    }
+    final result = realCarryOver(
+      month: _month,
+      records: records,
+      spent: spent,
+      moneyLeft: _moneyLeft,
+    );
     _carryKey = key;
     _carryMemo = result;
     return result;
   }
 
   int _carryFor(String category) =>
-      _carryByCategory[_normaliseCategory(category)] ?? 0;
+      _carryOver.carried[_normaliseCategory(category)] ?? 0;
+
+  /// Left over last month in this category, but the money went elsewhere.
+  int _spentElsewhereFor(String category) =>
+      _carryOver.spentElsewhere[_normaliseCategory(category)] ?? 0;
+
+  /// How much more this month's budgets allow than there is money for. Zero
+  /// for another month, or when the accounts here are not the ones the plan
+  /// is about.
+  int get _shortfall {
+    if (!_isCurrentMonth ||
+        (_planScope == 'personal' &&
+            widget.personalWorkspaceId != widget.householdId)) {
+      return 0;
+    }
+    return budgetShortfall(
+      leftInBudgets: [
+        for (final row in _currencyBudgets)
+          _availableFor(row) - _spentFor(row['category_name'].toString()),
+      ],
+      spendableMinor: _moneyIn(_isSpendable),
+      cardOwedMinor: _cardsOwed,
+    );
+  }
+
+  int _moneyIn(bool Function(String type) test) => widget.accounts
+      .where((a) =>
+          test(a['account_type']?.toString() ?? '') &&
+          (a['currency_code'] ?? _currency) == _currency)
+      .fold<int>(
+          0, (s, a) => s + ((a['current_balance_minor'] as num?)?.toInt() ?? 0));
+
+  int get _cardsOwed {
+    var owed = 0;
+    for (final a in widget.accounts) {
+      if (a['account_type'] != 'credit_card' ||
+          (a['currency_code'] ?? _currency) != _currency) {
+        continue;
+      }
+      final balance = (a['current_balance_minor'] as num?)?.toInt() ?? 0;
+      if (balance < 0) owed -= balance;
+    }
+    return owed;
+  }
+
+  Widget _shortCard(int short) {
+    final cards = _cardsOwed;
+    final have = _moneyIn(_isSpendable) - cards;
+    final expected = (_incomePlanned ?? 0) - _incomeReceived;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 14),
+      child: Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: const Color(0xFFFEF3C7),
+          borderRadius: BorderRadius.circular(18),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Icon(Icons.warning_amber_rounded, color: Color(0xFFB45309)),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Budgets are ${_money(short)} more than your money',
+                      style: const TextStyle(fontWeight: FontWeight.w800)),
+                  const SizedBox(height: 4),
+                  Text(
+                    'They still allow ${_money(short + (have > 0 ? have : 0))} '
+                    'this month. Your bank, cash and wallets have '
+                    '${_money(have > 0 ? have : 0)}'
+                    '${cards > 0 ? ' after ${_money(cards)} owed on cards' : ''}.'
+                    '${_incomeAvailable && expected > 0 ? ' ${_money(expected)} of planned income is still to come.' : ''}',
+                    style: const TextStyle(fontSize: 13, height: 1.4),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Under a category: what was left last month but is not there any more.
+  Widget _elsewhereNote(String category) {
+    final gone = _spentElsewhereFor(category);
+    if (gone <= 0) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Text(
+        '${_money(gone)} left over last month was spent on other things, so it '
+        'is not added.',
+        style: const TextStyle(fontSize: 12, color: AppColors.inkSoft),
+      ),
+    );
+  }
 
   int _availableFor(Map<String, dynamic> row) =>
       ((row['limit_minor'] as num?)?.toInt() ?? 0) +
@@ -1111,6 +1245,7 @@ class _BudgetScreenState extends State<BudgetScreen> {
                 BudgetGroup.flexible => _flexibleRow(row),
                 BudgetGroup.occasional => _occasionalRow(row),
               },
+              _elsewhereNote(row['category_name'].toString()),
             ],
             if (group == BudgetGroup.flexible && _isCurrentMonth)
               Padding(
@@ -1884,6 +2019,8 @@ class _BudgetScreenState extends State<BudgetScreen> {
                     secondary:
                         const Icon(Icons.autorenew, color: AppColors.violet),
                     title: const Text('Carry left-over into next month'),
+                    subtitle: const Text(
+                        'Only money that is really left, not spent elsewhere'),
                     value: rollover,
                     onChanged: (_) => Navigator.of(sheet)
                         .pop(rollover ? 'rollover-off' : 'rollover-on'),
@@ -2230,6 +2367,8 @@ class _BudgetScreenState extends State<BudgetScreen> {
                 else ...[
                   _headlineCard(),
                   const SizedBox(height: 14),
+                  if (_shortfall case final short when short > 0)
+                    _shortCard(short),
                   _groupCard(BudgetGroup.fixed),
                   _groupCard(BudgetGroup.flexible),
                   _groupCard(BudgetGroup.occasional),

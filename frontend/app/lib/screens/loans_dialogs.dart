@@ -54,8 +54,15 @@ class _AddLoanDialog extends StatefulWidget {
   const _AddLoanDialog({
     required this.accounts,
     required this.addCardEmis,
+    required this.emisNow,
+    required this.income,
     this.lent = false,
   });
+
+  /// All EMIs paid a month already, and the average monthly income once it is
+  /// known (null when there is none in the app).
+  final int emisNow;
+  final Future<int?> income;
 
   /// Checks and adds card EMIs read from a file; true when they were added.
   final Future<bool> Function(List<BankEmi> emis) addCardEmis;
@@ -92,6 +99,112 @@ class _AddLoanDialogState extends State<_AddLoanDialog> {
   List<(DateTime, int)> _fileRates = const [];
 
   bool get _inParts => _parts && _kind == LoanKind.bankLoan;
+
+  int? _income;
+
+  /// The EMI typed or worked out so far.
+  int? get _emiSoFar {
+    if (!_hasInstalments) return null;
+    if (_inParts && _interestOnly) {
+      final owed = parseMinorUnits(_amount.text.trim());
+      final rate = parseRateBps(_rate.text);
+      return owed == null || rate == null
+          ? null
+          : monthlyInterestMinor(owed, rate);
+    }
+    return _isFlat ? _flatLoan?.emi : parseMinorUnits(_emi.text.trim());
+  }
+
+  EmiLoad? get _load {
+    final emi = _emiSoFar;
+    final income = _income;
+    if (emi == null || emi <= 0 || income == null) return null;
+    return emiLoad(widget.emisNow + emi, income);
+  }
+
+  String _loadWords() {
+    final income = _income!;
+    final all = widget.emisNow + _emiSoFar!;
+    int share(int minor) => (minor * 100 / income).round();
+    final now = widget.emisNow == 0
+        ? ''
+        : 'EMIs take ${share(widget.emisNow)}% of your income now. ';
+    return '${now}With this loan: ${_money(all, _formCurrency)} a month, '
+        '${share(all)}% of about ${_money(income, _formCurrency)}.'
+        '${switch (_load!) {
+      EmiLoad.fine => '',
+      EmiLoad.high => ' Above 30% it starts to feel tight.',
+      EmiLoad.tooHigh => ' Above 40% leaves little for a month when '
+          'something goes wrong.',
+    }}';
+  }
+
+  Widget _loadBox() {
+    final load = _load;
+    if (load == null) return const SizedBox.shrink();
+    final (background, color, icon) = switch (load) {
+      EmiLoad.fine => (
+          const Color(0xFFECFDF3),
+          AppColors.positive,
+          Icons.check_circle_outline
+        ),
+      EmiLoad.high => (
+          const Color(0xFFFEF3C7),
+          const Color(0xFFB45309),
+          Icons.info_outline
+        ),
+      EmiLoad.tooHigh => (
+          const Color(0xFFFEE2E2),
+          AppColors.negative,
+          Icons.warning_amber_rounded
+        ),
+    };
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+            color: background, borderRadius: BorderRadius.circular(14)),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(icon, size: 18, color: color),
+            const SizedBox(width: 8),
+            Expanded(
+                child: Text(_loadWords(),
+                    style: const TextStyle(fontSize: 13, height: 1.4))),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Asks once more before a new loan that makes the EMIs too heavy. One that
+  /// is already running is only recorded.
+  Future<void> _saveAfterWarning() async {
+    if (_isNew && _load == EmiLoad.tooHigh) {
+      final go = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('That is a lot of EMI'),
+          content: Text('${_loadWords()}\n\nA smaller loan, a longer wait, or '
+              'finishing another loan first would leave more room.'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              child: const Text('Save anyway'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: const Text('Go back'),
+            ),
+          ],
+        ),
+      );
+      if (go != true || !mounted) return;
+    }
+    _save();
+  }
 
   /// The lender quotes a flat rate: interest on the whole amount to the end.
   bool _flat = false;
@@ -312,6 +425,9 @@ class _AddLoanDialogState extends State<_AddLoanDialog> {
   @override
   void initState() {
     super.initState();
+    widget.income.then((income) {
+      if (mounted && income != null) setState(() => _income = income);
+    });
     _start = forecastDate(DateTime.now());
     _next = nextOccurrence(_start, 'monthly', 1, _start.day);
     if (widget.lent) _kind = LoanKind.lent;
@@ -688,7 +804,9 @@ class _AddLoanDialogState extends State<_AddLoanDialog> {
 
     final body = Column(
       children: [
-        FormPageHeader(title: lent ? 'Money I lent' : 'New loan', onSave: _save),
+        FormPageHeader(
+            title: lent ? 'Money I lent' : 'New loan',
+            onSave: _saveAfterWarning),
         Expanded(
           child: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
@@ -888,6 +1006,7 @@ class _AddLoanDialogState extends State<_AddLoanDialog> {
                     ),
                   ],
                 ],
+                _loadBox(),
                 const SizedBox(height: 14),
                 Row(
                   children: [
