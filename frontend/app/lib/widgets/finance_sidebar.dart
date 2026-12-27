@@ -19,6 +19,8 @@ enum FinanceSection {
   netWorth,
   reports,
   yearlyTrends,
+  moneyRule,
+  debtPlan,
   goals,
   firePlanning,
   settings,
@@ -42,6 +44,8 @@ extension FinanceSectionDetails on FinanceSection {
         FinanceSection.netWorth => 'Net worth',
         FinanceSection.reports => 'Reports',
         FinanceSection.yearlyTrends => 'Yearly trends',
+        FinanceSection.moneyRule => '50-30-20 rule',
+        FinanceSection.debtPlan => 'Debt-free plan',
         FinanceSection.goals => 'Goals',
         FinanceSection.firePlanning => 'FIRE plan',
         FinanceSection.settings => 'Settings',
@@ -55,7 +59,7 @@ extension FinanceSectionDetails on FinanceSection {
         FinanceSection.transactions =>
           'Search, filter and review household transactions.',
         FinanceSection.importStatement =>
-          'Bring in a bank or credit-card statement from a CSV file.',
+          'Bring in a bank or credit-card statement from a file or photo.',
         FinanceSection.recurring =>
           'Rent, EMIs, subscriptions, salary and bills that repeat.',
         FinanceSection.loans =>
@@ -79,6 +83,10 @@ extension FinanceSectionDetails on FinanceSection {
           'Explore monthly, yearly and category-wise reports.',
         FinanceSection.yearlyTrends =>
           'Compare financial performance across years.',
+        FinanceSection.moneyRule =>
+          'Needs, wants and savings, and what to improve.',
+        FinanceSection.debtPlan =>
+          'When every loan ends, and how to get there sooner.',
         FinanceSection.goals =>
           'Track savings targets and important milestones.',
         FinanceSection.firePlanning =>
@@ -104,6 +112,8 @@ extension FinanceSectionDetails on FinanceSection {
         FinanceSection.netWorth => Icons.area_chart_outlined,
         FinanceSection.reports => Icons.description_outlined,
         FinanceSection.yearlyTrends => Icons.trending_up_rounded,
+        FinanceSection.moneyRule => Icons.donut_large_rounded,
+        FinanceSection.debtPlan => Icons.lock_open_rounded,
         FinanceSection.goals => Icons.flag_outlined,
         FinanceSection.firePlanning => Icons.local_fire_department_outlined,
         FinanceSection.settings => Icons.settings_outlined,
@@ -125,6 +135,8 @@ extension FinanceSectionDetails on FinanceSection {
       this == FinanceSection.netWorth ||
       this == FinanceSection.reports ||
       this == FinanceSection.yearlyTrends ||
+      this == FinanceSection.moneyRule ||
+      this == FinanceSection.debtPlan ||
       this == FinanceSection.goals ||
       this == FinanceSection.firePlanning ||
       this == FinanceSection.settings ||
@@ -163,6 +175,8 @@ class FinanceSidebar extends StatelessWidget {
     FinanceSection.cashFlow,
     FinanceSection.netWorth,
     FinanceSection.yearlyTrends,
+    FinanceSection.moneyRule,
+    FinanceSection.debtPlan,
     FinanceSection.goals,
     FinanceSection.firePlanning,
     FinanceSection.settings,

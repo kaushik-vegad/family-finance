@@ -316,3 +316,69 @@ String durationLabel(int months) {
   ];
   return parts.join(' ');
 }
+
+/// The EMI of a flat-rate loan: interest on the whole amount until the end.
+/// Rounded up to a rupee, as lenders do.
+int flatEmiMinor({
+  required int principalMinor,
+  required int flatRateBps,
+  required int months,
+}) {
+  if (months <= 0) return 0;
+  final parts = 120000 * months;
+  final total =
+      principalMinor * 120000 + principalMinor * flatRateBps * months;
+  // Up to the next rupee, unless it is only a paisa over by rounding.
+  final paise = (total + parts - 1) ~/ parts;
+  return (paise + 99) ~/ 100 * 100;
+}
+
+/// The true yearly rate, on what is still owed, at which [months] payments of
+/// [paymentMinor] clear [principalMinor]. Rounded down to a hundredth of a
+/// percent, so the loan never runs on by a few rupees. Null when the payments
+/// do not even cover the amount.
+int? trueRateBps({
+  required int principalMinor,
+  required int paymentMinor,
+  required int months,
+}) {
+  if (principalMinor <= 0 || months <= 0) return null;
+  final total = paymentMinor * months;
+  if (total < principalMinor) return null;
+  if (total == principalMinor) return 0;
+  double worth(int bps) {
+    final r = bps / 120000;
+    var value = 0.0;
+    for (var n = 0; n < months; n++) {
+      value = (value + paymentMinor) / (1 + r);
+    }
+    return value;
+  }
+
+  var low = 0;
+  var high = 10000;
+  if (worth(high) > principalMinor) return null;
+  while (high - low > 1) {
+    final middle = (low + high) ~/ 2;
+    if (worth(middle) >= principalMinor) {
+      low = middle;
+    } else {
+      high = middle;
+    }
+  }
+  return low;
+}
+
+/// What is still owed after [paid] payments.
+int owedAfterMinor({
+  required int principalMinor,
+  required int annualRateBps,
+  required int paymentMinor,
+  required int paid,
+}) {
+  var owed = principalMinor;
+  for (var i = 0; i < paid && owed > 0; i++) {
+    owed += monthlyInterestMinor(owed, annualRateBps) - paymentMinor;
+  }
+  return owed < 0 ? 0 : owed;
+}

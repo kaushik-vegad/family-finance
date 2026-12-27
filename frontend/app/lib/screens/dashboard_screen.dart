@@ -72,7 +72,9 @@ import 'budget_screen.dart';
 import 'balance_sheet_screen.dart';
 import 'yearly_trends_screen.dart';
 import 'goals_screen.dart';
+import 'debt_plan_screen.dart';
 import 'fire_planning_screen.dart';
+import 'money_rule_screen.dart';
 import 'settings_screen.dart';
 
 class DashboardScreen extends StatefulWidget {
@@ -2148,6 +2150,30 @@ class _DashboardScreenState extends State<DashboardScreen> {
             ),
           ));
         },
+      );
+    }
+
+    if (_activeSection == FinanceSection.debtPlan) {
+      final household = _household;
+      if (household == null) return const SizedBox.shrink();
+
+      return DebtPlanScreen(
+        householdId: household['id'] as String,
+        accounts: List<Map<String, dynamic>>.from(_accounts),
+        currency: currency,
+        onOpenLoans: () => _selectSection(FinanceSection.loans),
+      );
+    }
+
+    if (_activeSection == FinanceSection.moneyRule) {
+      final household = _household;
+      if (household == null) return const SizedBox.shrink();
+
+      return MoneyRuleScreen(
+        householdId: household['id'] as String,
+        accounts: List<Map<String, dynamic>>.from(_accounts),
+        currency: currency,
+        onOpenDebtPlan: () => _selectSection(FinanceSection.debtPlan),
       );
     }
 

@@ -93,6 +93,39 @@ class _AddLoanDialogState extends State<_AddLoanDialog> {
 
   bool get _inParts => _parts && _kind == LoanKind.bankLoan;
 
+  /// The lender quotes a flat rate: interest on the whole amount to the end.
+  bool _flat = false;
+  final _paid = TextEditingController();
+
+  bool get _isFlat => _flat && _kind == LoanKind.bankLoan && !_inParts;
+
+  /// A flat-rate loan worked out: the EMI, the true rate on what is still
+  /// owed, and what is owed now. Null until enough is typed.
+  ({int amount, int emi, int rate, int owed, int left})? get _flatLoan {
+    final amount = parseMinorUnits(_amount.text.trim());
+    final flat = parseRateBps(_rate.text);
+    final months = int.tryParse(_months.text.trim());
+    final paid = _isNew ? 0 : int.tryParse(_paid.text.trim()) ?? 0;
+    if (amount == null || amount <= 0 || flat == null || months == null) {
+      return null;
+    }
+    if (months < 1 || months > 600 || paid < 0 || paid >= months) return null;
+    final typed = _emiTouched ? parseMinorUnits(_emi.text.trim()) : null;
+    final emi = typed ??
+        flatEmiMinor(principalMinor: amount, flatRateBps: flat, months: months);
+    final rate =
+        trueRateBps(principalMinor: amount, paymentMinor: emi, months: months);
+    if (rate == null) return null;
+    final owed = owedAfterMinor(
+        principalMinor: amount,
+        annualRateBps: rate,
+        paymentMinor: emi,
+        paid: paid);
+    return owed <= 0
+        ? null
+        : (amount: amount, emi: emi, rate: rate, owed: owed, left: months - paid);
+  }
+
   LoanKind _kind = LoanKind.bankLoan;
   bool _isNew = false;
   bool _emiTouched = false;
@@ -161,6 +194,8 @@ class _AddLoanDialogState extends State<_AddLoanDialog> {
       return;
     }
 
+    // A schedule already shows the true split, so its rate is not a flat one.
+    _flat = false;
     final owed = loan.outstandingMinor ?? loan.amountMinor;
     final rate = loan.rateBps;
     if (_name.text.trim().isEmpty) _name.text = loan.name ?? '';
@@ -285,7 +320,7 @@ class _AddLoanDialogState extends State<_AddLoanDialog> {
 
   @override
   void dispose() {
-    for (final c in [_name, _who, _amount, _original, _sanctioned, _rate, _months, _emi, _notes]) {
+    for (final c in [_name, _who, _amount, _original, _sanctioned, _paid, _rate, _months, _emi, _notes]) {
       c.dispose();
     }
     super.dispose();
@@ -337,6 +372,11 @@ class _AddLoanDialogState extends State<_AddLoanDialog> {
 
   void _recalcEmi() {
     if (_emiTouched || !_hasInstalments) return;
+    if (_isFlat) {
+      final loan = _flatLoan;
+      if (loan != null) _emi.text = minorToInputText(loan.emi);
+      return;
+    }
     final amount = parseMinorUnits(_amount.text.trim());
     final rate = parseRateBps(_rate.text);
     final months = int.tryParse(_months.text.trim());
@@ -361,8 +401,9 @@ class _AddLoanDialogState extends State<_AddLoanDialog> {
 
   void _save() {
     final name = _name.text.trim();
-    final amount = parseMinorUnits(_amount.text.trim());
-    final rate = parseRateBps(_rate.text);
+    final flatLoan = _isFlat ? _flatLoan : null;
+    final amount = flatLoan?.owed ?? parseMinorUnits(_amount.text.trim());
+    final rate = flatLoan?.rate ?? parseRateBps(_rate.text);
     final accountId = _accountId;
     String? fail;
 
@@ -380,10 +421,15 @@ class _AddLoanDialogState extends State<_AddLoanDialog> {
           : 'Add a bank, cash or wallet account first.';
     }
 
-    int? months;
-    int? emi;
-    var principal = amount ?? 0;
-    if (fail == null && _hasInstalments && !(_inParts && _interestOnly)) {
+    if (fail == null && _isFlat && flatLoan == null) {
+      fail = 'For a flat rate, enter the loan at the start, the rate, all the '
+          'months and the EMIs already paid. The EMI must be enough to pay the '
+          'loan back.';
+    }
+    int? months = flatLoan?.left;
+    int? emi = flatLoan?.emi;
+    var principal = flatLoan?.amount ?? amount ?? 0;
+    if (fail == null && flatLoan == null && _hasInstalments && !(_inParts && _interestOnly)) {
       final monthsText = _months.text.trim();
       if (monthsText.isNotEmpty) {
         months = int.tryParse(monthsText);
@@ -397,7 +443,7 @@ class _AddLoanDialogState extends State<_AddLoanDialog> {
         if (emi == null || emi <= 0) fail = 'Enter the EMI as an amount.';
       }
     }
-    if (fail == null && !_isNew) {
+    if (fail == null && !_isNew && flatLoan == null) {
       final originalText = _original.text.trim();
       if (originalText.isNotEmpty) {
         final original = parseMinorUnits(originalText);
@@ -466,7 +512,12 @@ class _AddLoanDialogState extends State<_AddLoanDialog> {
       nextDue: emi != null || (_inParts && _interestOnly) ? _next : null,
       accountId: accountId!,
       currency: account['currency_code']?.toString() ?? 'INR',
-      notes: _notes.text.trim().isEmpty ? null : _notes.text.trim(),
+      notes: _notes.text.trim().isNotEmpty
+          ? _notes.text.trim()
+          : flatLoan == null
+              ? null
+              : 'Flat rate ${_rate.text.trim()}% a year from the lender. The '
+                  'rate shown is the true one, on what is still owed.',
     ));
   }
 
@@ -474,6 +525,18 @@ class _AddLoanDialogState extends State<_AddLoanDialog> {
   /// is typed so far; null until amount, months and EMI are known.
   String? get _summary {
     if (!_hasInstalments) return null;
+    if (_isFlat) {
+      final loan = _flatLoan;
+      if (loan == null) return null;
+      final interest =
+          loan.emi * int.parse(_months.text.trim()) - loan.amount;
+      return 'EMI ${_money(loan.emi, _formCurrency)} · total interest '
+          '${_money(interest, _formCurrency)}. '
+          '${_rate.text.trim()}% flat is really '
+          '${(loan.rate / 100).toStringAsFixed(2)}% a year on what you still '
+          'owe.${_isNew ? '' : ' Still owed: ${_money(loan.owed, _formCurrency)}, '
+              '${loan.left} EMIs left.'}';
+    }
     if (_inParts && _interestOnly) {
       final owed = parseMinorUnits(_amount.text.trim());
       final rate = parseRateBps(_rate.text);
@@ -605,7 +668,9 @@ class _AddLoanDialogState extends State<_AddLoanDialog> {
   Widget build(BuildContext context) {
     final eligible = _eligible;
     final lent = _kind == LoanKind.lent;
-    final amountLabel = _isNew
+    final amountLabel = _isFlat
+        ? 'Loan at the start'
+        : _isNew
         ? (lent
             ? 'Amount lent'
             : _inParts
@@ -676,9 +741,48 @@ class _AddLoanDialogState extends State<_AddLoanDialog> {
                   _box('Interest a year', _rate,
                       number: true,
                       hint: '0',
-                      helper: lent ? 'Leave 0 for a friend' : 'Reducing balance, %',
+                      helper: lent
+                          ? 'Leave 0 for a friend'
+                          : _isFlat
+                              ? 'Flat rate, %'
+                              : 'Reducing balance, %',
                       onChanged: (_) => setState(_recalcEmi)),
                 ),
+                if (_kind == LoanKind.bankLoan && !_parts) ...[
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      const Expanded(
+                        child: Text('The bank\'s rate is',
+                            style: TextStyle(
+                                fontWeight: FontWeight.w700, fontSize: 14.5)),
+                      ),
+                      SegmentedButton<bool>(
+                        showSelectedIcon: false,
+                        segments: const [
+                          ButtonSegment(value: false, label: Text('Reducing')),
+                          ButtonSegment(value: true, label: Text('Flat')),
+                        ],
+                        selected: {_flat},
+                        onSelectionChanged: (v) => setState(() {
+                          _flat = v.first;
+                          _emiTouched = false;
+                          _recalcEmi();
+                        }),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    _flat
+                        ? 'Interest is charged on the whole loan until the '
+                            'end. The app works out the true rate.'
+                        : 'Interest is only on what is still owed, as with '
+                            'most bank loans. Your sanction letter says which.',
+                    style: const TextStyle(
+                        color: AppColors.inkSoft, fontSize: 12.5),
+                  ),
+                ],
                 if (_kind == LoanKind.bankLoan) ...[
                   const SizedBox(height: 14),
                   _switchRow(
@@ -739,7 +843,13 @@ class _AddLoanDialogState extends State<_AddLoanDialog> {
                 ] else if (_hasInstalments) ...[
                   const SizedBox(height: 14),
                   _pair(
-                    _box(_isNew ? 'Months' : 'Months left', _months,
+                    _box(
+                        _isFlat
+                            ? 'Months in all'
+                            : _isNew
+                                ? 'Months'
+                                : 'Months left',
+                        _months,
                         number: true,
                         hint: '60',
                         onChanged: (_) => setState(_recalcEmi)),
@@ -749,6 +859,13 @@ class _AddLoanDialogState extends State<_AddLoanDialog> {
                         hint: 'Worked out',
                         onChanged: (_) => setState(() => _emiTouched = true)),
                   ),
+                  if (_isFlat && !_isNew) ...[
+                    const SizedBox(height: 14),
+                    _box('EMIs already paid', _paid,
+                        number: true,
+                        hint: '0',
+                        onChanged: (_) => setState(_recalcEmi)),
+                  ],
                   const SizedBox(height: 14),
                   _dateBox('Next EMI on', _next, (d) => _next = d),
                   if (summary != null) ...[
@@ -760,8 +877,12 @@ class _AddLoanDialogState extends State<_AddLoanDialog> {
                         borderRadius: BorderRadius.circular(14),
                       ),
                       child: Text(
-                        '$summary\nThe EMI is worked out from amount, rate and '
-                        'months; change it to match your bank.',
+                        _isFlat
+                            ? '$summary\nIf your bank\'s EMI differs, type it '
+                                'above.'
+                            : '$summary\nThe EMI is worked out from amount, '
+                                'rate and months; change it to match your '
+                                'bank.',
                         style: const TextStyle(fontSize: 13, height: 1.45),
                       ),
                     ),
@@ -794,7 +915,7 @@ class _AddLoanDialogState extends State<_AddLoanDialog> {
                   ],
                 ),
                 const SizedBox(height: 6),
-                if (_inParts)
+                if (_inParts || (_isFlat && !_isNew))
                   const SizedBox.shrink()
                 else if (!_isNew)
                   _box('Original amount (optional)', _original,
