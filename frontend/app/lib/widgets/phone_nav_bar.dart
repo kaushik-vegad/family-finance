@@ -226,8 +226,6 @@ class _MoreSheetState extends State<_MoreSheet> {
     ('PLAN', [
       (FinanceSection.moneyRule, 'Needs, wants, savings',
           (Color(0xFFE0F2FE), Color(0xFF0369A1))),
-      (FinanceSection.debtPlan, 'When every loan ends',
-          (Color(0xFFDCFCE7), Color(0xFF15803D))),
       (FinanceSection.goals, 'Save towards things',
           (Color(0xFFFEF3C7), Color(0xFFB45309))),
       (FinanceSection.firePlanning, 'When work is optional',

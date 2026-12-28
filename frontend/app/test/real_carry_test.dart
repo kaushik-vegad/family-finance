@@ -1,5 +1,5 @@
 import 'package:family_finance/models/budget_insights.dart';
-import 'package:family_finance/models/debt_plan.dart';
+import 'package:family_finance/models/loan_math.dart';
 import 'package:family_finance/models/money_rule.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -157,27 +157,6 @@ void main() {
     expect(short(12000, 0), 0);
     expect(short(20000, 10000), 2000);
     expect(short(1000, 5000), 12000);
-  });
-
-  test('what extra payments have done', () {
-    // 25 lakh at 8.5%, EMI 25,000; 1 lakh extra a year ago.
-    final e = effectOfExtras(
-        owedMinor: 250000000,
-        rateBps: 850,
-        emiMinor: 2500000,
-        extras: [(10000000, 12)])!;
-    expect(e.monthsSooner > 5, true);
-    // Saved at least a year's interest on it, and the EMIs not paid cover it.
-    expect(e.interestSavedMinor > 850000, true);
-    expect(
-        effectOfExtras(
-            owedMinor: 250000000, rateBps: 850, emiMinor: 1780000,
-            extras: [(10000000, 0)]),
-        null);
-    expect(
-        effectOfExtras(
-            owedMinor: 100, rateBps: 0, emiMinor: 10, extras: const []),
-        null);
   });
 
   test('how heavy the EMIs are', () {

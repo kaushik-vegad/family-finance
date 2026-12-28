@@ -382,3 +382,14 @@ int owedAfterMinor({
   }
   return owed < 0 ? 0 : owed;
 }
+
+enum EmiLoad { fine, high, tooHigh }
+
+/// EMIs as a share of income: up to 30% is comfortable, above 40% leaves
+/// little for anything going wrong. A guide, not a lender's rule.
+EmiLoad emiLoad(int emiMinor, int incomeMinor) =>
+    emiMinor * 10 > incomeMinor * 4
+        ? EmiLoad.tooHigh
+        : emiMinor * 10 > incomeMinor * 3
+            ? EmiLoad.high
+            : EmiLoad.fine;

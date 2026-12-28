@@ -4,7 +4,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../models/credit_card_statement.dart' show toDbDate;
-import '../models/debt_plan.dart';
 import '../models/finance_category.dart' show categoryKey;
 import '../models/loan.dart';
 import '../models/money_rule.dart';
@@ -53,7 +52,7 @@ class MoneyData {
       );
 }
 
-/// Reads for the debt-free plan and the 50-30-20 page. It changes no entry.
+/// Reads for the 50-30-20 page. It changes no entry.
 class MoneyPlanService {
   MoneyPlanService([SupabaseClient? client])
       : _client = client ?? Supabase.instance.client;
@@ -136,16 +135,6 @@ class MoneyPlanService {
   }
 }
 
-/// The last full months that have income in them, three at most, newest first.
-List<DateTime> fullMonthsWithIncome(MoneyData data, DateTime today) => [
-      for (var back = 1; back <= 3; back++)
-        if (data.entries.any((e) =>
-            e.type == 'income' &&
-            e.date.year == DateTime(today.year, today.month - back).year &&
-            e.date.month == DateTime(today.year, today.month - back).month))
-          DateTime(today.year, today.month - back),
-    ];
-
 /// The average income of the last full months that have any (three at most),
 /// or null when there is none.
 Future<int?> averageMonthlyIncome(String householdId, String currency) async {
@@ -183,42 +172,8 @@ Future<int?> averageMonthlyIncome(String householdId, String currency) async {
   }
 }
 
-/// The extra payments ever made on each loan, as (amount, months ago).
-Future<Map<String, List<(int, int)>>> extraPayments(
-    String householdId, Set<String> loanIds) async {
-  if (loanIds.isEmpty) return const {};
-  final client = Supabase.instance.client;
-  final now = DateTime.now();
-  final (rows, reversed) = await (
-    fetchAllPages((first, last) async => List<Map<String, dynamic>>.from(
-        await client
-            .from('transactions')
-            .select('id, amount_minor, transaction_date, transfer_account_id, '
-                'reversal_of_id')
-            .eq('household_id', householdId)
-            .eq('transaction_type', 'transfer')
-            .inFilter('transfer_account_id', loanIds.toList())
-            .ilike('description', 'Extra payment:%')
-            .order('id')
-            .range(first, last))),
-    fetchReversedIds(client, householdId),
-  ).wait;
-  final result = <String, List<(int, int)>>{};
-  for (final r in rows) {
-    if (r['reversal_of_id'] != null || reversed.contains(r['id'].toString())) {
-      continue;
-    }
-    final date = DateTime.parse(r['transaction_date'].toString().substring(0, 10));
-    final ago = (now.year - date.year) * 12 + now.month - date.month;
-    result
-        .putIfAbsent(r['transfer_account_id'].toString(), () => [])
-        .add(((r['amount_minor'] as num?)?.toInt() ?? 0, ago < 0 ? 0 : ago));
-  }
-  return result;
-}
-
-/// Choices on the plan pages, shared by everyone in the household. Each is one
-/// row, so two people changing different things never undo each other. A copy
+/// Categories moved on the 50-30-20 page, shared by everyone in the household.
+/// Each is one row, so two people changing different things never undo each other. A copy
 /// is kept on the device for when there is no connection.
 class MoneyPlanChoices {
   MoneyPlanChoices(this.householdId, {this.onNotShared});
@@ -227,16 +182,6 @@ class MoneyPlanChoices {
 
   /// Told when a change could not be saved for the others.
   final void Function()? onNotShared;
-
-  DebtOrder order = DebtOrder.highestInterest;
-  int safetyMonths = 6;
-
-  /// Extra a month; null until chosen, then the safe amount is used.
-  int? extraMinor;
-
-  /// Cards whose balance is not paid in full, with the yearly rate in basis
-  /// points.
-  Map<String, int> cardRates = {};
 
   /// Where a category was moved to by hand.
   Map<String, MoneyBucket> buckets = {};
@@ -249,25 +194,11 @@ class MoneyPlanChoices {
   String get _key => 'money_plan.$householdId.choices';
 
   Map<String, String> _pack() => {
-        'order': order == DebtOrder.smallestLoan ? 'smallest' : 'highest',
-        'safety': '$safetyMonths',
-        if (extraMinor case final extra?) 'extra': '$extra',
-        for (final e in cardRates.entries) 'card:${e.key}': '${e.value}',
         for (final e in buckets.entries)
           if (e.key.length <= 200) 'bucket:${e.key}': e.value.name,
       };
 
   void _unpack(Map<String, String> from) {
-    order = from['order'] == 'smallest'
-        ? DebtOrder.smallestLoan
-        : DebtOrder.highestInterest;
-    safetyMonths = from['safety'] == '3' ? 3 : 6;
-    extraMinor = int.tryParse(from['extra'] ?? '');
-    cardRates = {
-      for (final e in from.entries)
-        if (e.key.startsWith('card:'))
-          if (int.tryParse(e.value) case final rate?) e.key.substring(5): rate,
-    };
     buckets = {
       for (final e in from.entries)
         if (e.key.startsWith('bucket:'))
@@ -283,7 +214,8 @@ class MoneyPlanChoices {
       final rows = await Supabase.instance.client
           .from('plan_choices')
           .select('choice, value')
-          .eq('household_id', householdId);
+          .eq('household_id', householdId)
+          .like('choice', 'bucket:%');
       _shared = {
         for (final r in rows) r['choice'].toString(): r['value'].toString(),
       };

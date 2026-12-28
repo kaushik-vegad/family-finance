@@ -1,5 +1,6 @@
 import '../models/money_format.dart';
 import '../services/invite_service.dart';
+import '../services/perf_log.dart';
 import '../theme/app_theme.dart';
 import '../widgets/invite_cards.dart';
 import 'package:material_ui/material_ui.dart';
@@ -13,11 +14,21 @@ class HouseholdSetupScreen extends StatelessWidget {
   const HouseholdSetupScreen({super.key});
 
   Future<void> _open(BuildContext context, String householdId) async {
-    final household = await Supabase.instance.client
-        .from('households')
-        .select('id, name, base_currency, workspace_type, created_at')
-        .eq('id', householdId)
-        .single();
+    final Map<String, dynamic> household;
+    try {
+      household = await Supabase.instance.client
+          .from('households')
+          .select('id, name, base_currency, workspace_type, created_at')
+          .eq('id', householdId)
+          .single();
+    } catch (failure) {
+      noteProblem('workspace setup: open', failure);
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('The workspace is ready, but it could not be opened. '
+              'Check the connection, then close and open the app.')));
+      return;
+    }
     if (!context.mounted) return;
     Navigator.of(context).pushReplacement(
       MaterialPageRoute(

@@ -20,7 +20,6 @@ import '../models/loan_history.dart';
 import '../services/document_picker.dart' show canReadDocumentPhotos;
 import '../services/loan_file_picker.dart';
 import '../services/money_plan_service.dart' show averageMonthlyIncome;
-import '../models/debt_plan.dart' show EmiLoad, emiLoad;
 import '../services/loan_service.dart';
 import '../services/perf_log.dart';
 import '../widgets/card_emi_months_section.dart';

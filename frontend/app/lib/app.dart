@@ -8,6 +8,7 @@ import 'screens/setup_screen.dart';
 import 'theme/app_theme.dart';
 import 'widgets/app_lock_gate.dart';
 import 'widgets/skeleton.dart';
+import 'services/connection_trouble.dart';
 import 'services/local_snapshot.dart';
 import 'services/perf_log.dart';
 
@@ -152,7 +153,12 @@ class _WorkspaceGateState extends State<_WorkspaceGate> {
                     const SizedBox(height: 12),
                     const Text('Could not load your workspaces.'),
                     const SizedBox(height: 8),
-                    Text('${snapshot.error}', textAlign: TextAlign.center),
+                    Text(
+                        isConnectionTrouble(snapshot.error!)
+                            ? 'There is no internet connection, or the server '
+                                'cannot be reached. Your account is safe.'
+                            : '${snapshot.error}',
+                        textAlign: TextAlign.center),
                     const SizedBox(height: 16),
                     FilledButton(
                       onPressed: () =>

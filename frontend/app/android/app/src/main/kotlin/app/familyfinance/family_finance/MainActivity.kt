@@ -15,6 +15,7 @@ class MainActivity : FlutterActivity() {
     private var paymentReminders: PaymentReminders? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        CrashNotes.install(applicationContext)
         super.onCreate(savedInstanceState)
         // Balances stay out of the recent-apps preview, screenshots and screen
         // recordings. Remove this line to allow screenshots again.
@@ -24,6 +25,7 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         onDeviceAi = OnDeviceAi(flutterEngine.dartExecutor.binaryMessenger)
+        CrashNotes(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
         snapshotCrypto = SnapshotCrypto(flutterEngine.dartExecutor.binaryMessenger)
         fingerprint = Fingerprint(this, flutterEngine.dartExecutor.binaryMessenger)
         paymentReminders = PaymentReminders(this, flutterEngine.dartExecutor.binaryMessenger)

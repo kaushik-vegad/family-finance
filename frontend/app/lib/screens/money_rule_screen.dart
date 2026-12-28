@@ -18,13 +18,11 @@ class MoneyRuleScreen extends StatefulWidget {
     required this.householdId,
     required this.accounts,
     required this.currency,
-    this.onOpenDebtPlan,
   });
 
   final String householdId;
   final List<Map<String, dynamic>> accounts;
   final String currency;
-  final VoidCallback? onOpenDebtPlan;
 
   @override
   State<MoneyRuleScreen> createState() => _MoneyRuleScreenState();
@@ -365,15 +363,6 @@ class _MoneyRuleScreenState extends State<MoneyRuleScreen> {
           child: Text('This month is not over, so the shares will change.',
               style: _soft),
         ),
-      if (widget.onOpenDebtPlan != null &&
-          (_data?.loans.any((l) => l.isLiability && !l.isRepaid && !l.isClosed) ??
-              false)) ...[
-        const SizedBox(height: 10),
-        OutlinedButton(
-          onPressed: widget.onOpenDebtPlan,
-          child: const Text('See the debt-free plan'),
-        ),
-      ],
     ]);
   }
 

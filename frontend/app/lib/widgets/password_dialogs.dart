@@ -9,6 +9,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../services/auth_problem.dart';
 import '../theme/app_theme.dart';
 
 /// The shortest password the app accepts. The server may ask for more.
@@ -22,10 +23,7 @@ String? _passwordProblem(String password, String repeated) {
   return null;
 }
 
-String _authMessage(Object error) {
-  if (error is AuthException) return error.message;
-  return 'Something went wrong: $error';
-}
+String _authMessage(Object error) => authProblem(error, registering: false);
 
 /// Asks for the current password and a new one, and changes it. The current
 /// password is checked by signing in with it again, which also makes the
@@ -87,7 +85,9 @@ class _ChangePasswordDialogState extends State<_ChangePasswordDialog> {
     try {
       try {
         await auth.signInWithPassword(email: email, password: _current.text);
-      } on AuthException {
+      } on AuthException catch (error) {
+        // No answer says nothing about the password.
+        if (error is AuthRetryableFetchException) rethrow;
         if (!mounted) return;
         setState(() {
           _busy = false;
@@ -237,7 +237,8 @@ class _ForgotPasswordDialogState extends State<_ForgotPasswordDialog> {
       if (!mounted) return;
       setState(() {
         _busy = false;
-        _error = error is AuthException
+        _error = error is AuthException &&
+                error is! AuthRetryableFetchException
             ? 'That code did not work. It may be mistyped or too old: '
                 'send a new one and try again.'
             : _authMessage(error);

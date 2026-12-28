@@ -29,6 +29,7 @@ import '../models/app_release.dart';
 import '../services/app_release_service.dart';
 import '../services/invite_service.dart';
 import '../services/connection_trouble.dart';
+import '../services/crash_notes.dart';
 import '../services/live_updates.dart';
 import '../services/loan_service.dart';
 import '../services/local_snapshot.dart';
@@ -72,7 +73,6 @@ import 'budget_screen.dart';
 import 'balance_sheet_screen.dart';
 import 'yearly_trends_screen.dart';
 import 'goals_screen.dart';
-import 'debt_plan_screen.dart';
 import 'fire_planning_screen.dart';
 import 'money_rule_screen.dart';
 import 'settings_screen.dart';
@@ -300,9 +300,21 @@ class _DashboardScreenState extends State<DashboardScreen> {
     _loadInvites();
     _loadNewVersion();
     _maybeShowWelcome();
+    CrashNotes.last.addListener(_onCrashNote);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _onCrashNote());
     LiveUpdates.instance.changes.addListener(_onLiveChange);
     Outbox.instance.sent.addListener(_onWaitingSaved);
     Outbox.instance.load().then((_) => Outbox.instance.sync());
+  }
+
+  /// The app closed by itself last time. Said once; the details are under
+  /// "Speed check".
+  void _onCrashNote() {
+    final note = CrashNotes.last.value;
+    if (note == null || !mounted) return;
+    CrashNotes.last.value = null;
+    _show('${note.words} The details are under Speed check in the account '
+        'menu.');
   }
 
   /// Entries added without a connection have been saved.
@@ -335,6 +347,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   @override
   void dispose() {
+    CrashNotes.last.removeListener(_onCrashNote);
     LiveUpdates.instance.changes.removeListener(_onLiveChange);
     LiveUpdates.instance.stop();
     Outbox.instance.sent.removeListener(_onWaitingSaved);
@@ -2153,18 +2166,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
       );
     }
 
-    if (_activeSection == FinanceSection.debtPlan) {
-      final household = _household;
-      if (household == null) return const SizedBox.shrink();
-
-      return DebtPlanScreen(
-        householdId: household['id'] as String,
-        accounts: List<Map<String, dynamic>>.from(_accounts),
-        currency: currency,
-        onOpenLoans: () => _selectSection(FinanceSection.loans),
-      );
-    }
-
     if (_activeSection == FinanceSection.moneyRule) {
       final household = _household;
       if (household == null) return const SizedBox.shrink();
@@ -2173,7 +2174,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
         householdId: household['id'] as String,
         accounts: List<Map<String, dynamic>>.from(_accounts),
         currency: currency,
-        onOpenDebtPlan: () => _selectSection(FinanceSection.debtPlan),
       );
     }
 

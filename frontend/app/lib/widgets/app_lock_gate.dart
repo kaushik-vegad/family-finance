@@ -69,7 +69,8 @@ class _AppLockGateState extends State<AppLockGate>
   @override
   void initState() {
     super.initState();
-    _auth = Supabase.instance.client.auth.onAuthStateChange.listen(_onAuth);
+    _auth = Supabase.instance.client.auth.onAuthStateChange.listen(_onAuth,
+        onError: (Object error) => noteProblem('app lock: sign-in', error));
     WidgetsBinding.instance.addObserver(this);
     mark('lock: reading the PIN setting');
     _service.reload();
