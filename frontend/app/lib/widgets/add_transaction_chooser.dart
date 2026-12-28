@@ -69,7 +69,7 @@ Widget _option(
 }) {
   return Padding(
     padding: const EdgeInsets.only(bottom: 10),
-    child: InkWell(
+    child: Tappable(
       borderRadius: BorderRadius.circular(16),
       onTap: () => Navigator.pop(context, choice),
       child: Container(

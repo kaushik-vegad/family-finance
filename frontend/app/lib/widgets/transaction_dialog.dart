@@ -36,10 +36,6 @@ class TransactionInput {
 }
 
 /// What was read from a bill, to fill the form with.
-/// What the dialog sends back when the camera button is tapped instead of
-/// Save: the caller reads a bill and opens the dialog again, filled in.
-const String kScanBillRequested = '__scan_bill__';
-
 class TransactionPrefill {
   const TransactionPrefill({
     required this.amountText,
@@ -61,7 +57,6 @@ class TransactionDialog extends StatefulWidget {
     required this.householdId,
     this.categories = const [],
     this.prefill,
-    this.canScanBill = false,
     this.usage = UsageRanking.empty,
     this.initialType,
     this.initialAccountId,
@@ -84,9 +79,6 @@ class TransactionDialog extends StatefulWidget {
   final String householdId;
   final List<FinanceCategory> categories;
   final TransactionPrefill? prefill;
-
-  /// Shows the camera button that reads a bill and fills the form in.
-  final bool canScanBill;
   @override
   State<TransactionDialog> createState() => _TransactionDialogState();
 }
@@ -726,25 +718,6 @@ class _TransactionDialogState extends State<TransactionDialog> {
         const SizedBox(height: 12),
         Row(
           children: [
-            if (widget.canScanBill && !transfer) ...[
-              Expanded(
-                child: OutlinedButton.icon(
-                  onPressed: () =>
-                      Navigator.pop(context, kScanBillRequested),
-                  style: OutlinedButton.styleFrom(
-                    minimumSize: const Size.fromHeight(42),
-                    foregroundColor: AppColors.ink,
-                    backgroundColor: Colors.white,
-                    side: const BorderSide(color: AppColors.outline),
-                    shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12)),
-                  ),
-                  icon: const Icon(Icons.receipt_long_outlined, size: 17),
-                  label: const Text('Attach bill'),
-                ),
-              ),
-              const SizedBox(width: 8),
-            ],
             Expanded(
               child: OutlinedButton.icon(
                 onPressed: () =>
@@ -830,12 +803,6 @@ class _TransactionDialogState extends State<TransactionDialog> {
                     style:
                         TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
               ),
-              if (widget.canScanBill)
-                TextButton.icon(
-                  onPressed: () => Navigator.pop(context, kScanBillRequested),
-                  icon: const Icon(Icons.document_scanner_outlined, size: 18),
-                  label: const Text('Scan bill'),
-                ),
             ],
           ),
         ),

@@ -88,6 +88,10 @@ ThemeData buildAppTheme() {
     fontFamily: 'Outfit',
     colorScheme: scheme,
     scaffoldBackgroundColor: AppColors.background,
+    // A touch is seen at once, before the page behind it has opened.
+    splashFactory: InkRipple.splashFactory,
+    splashColor: AppColors.violet.withValues(alpha: 0.16),
+    highlightColor: AppColors.violet.withValues(alpha: 0.08),
     appBarTheme: const AppBarTheme(
       backgroundColor: Colors.transparent,
       surfaceTintColor: Colors.transparent,
@@ -245,14 +249,52 @@ class SoftCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: padding,
+    return DecoratedBox(
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(24),
         boxShadow: appCardShadow,
       ),
-      child: child,
+      // A tap inside shows on this, in front of the white; without it the
+      // ripple is drawn behind the card, where nobody sees it.
+      child: Material(
+        type: MaterialType.transparency,
+        child: Padding(padding: padding, child: child),
+      ),
+    );
+  }
+}
+
+/// Something with its own background that can be tapped. The ripple shows in
+/// front of [child]; an InkWell around a coloured box draws it behind. For
+/// boxes with nothing else to tap inside.
+class Tappable extends StatelessWidget {
+  const Tappable({
+    super.key,
+    required this.child,
+    required this.onTap,
+    this.borderRadius,
+  });
+
+  final Widget child;
+  final VoidCallback? onTap;
+  final BorderRadius? borderRadius;
+
+  @override
+  Widget build(BuildContext context) {
+    return MergeSemantics(
+      child: Stack(
+        fit: StackFit.passthrough,
+        children: [
+          child,
+          Positioned.fill(
+            child: Material(
+              type: MaterialType.transparency,
+              child: InkWell(borderRadius: borderRadius, onTap: onTap),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

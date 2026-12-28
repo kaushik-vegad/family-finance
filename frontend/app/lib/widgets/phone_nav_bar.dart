@@ -135,7 +135,7 @@ class _NavButton extends StatelessWidget {
       button: true,
       selected: selected,
       label: label,
-      child: InkWell(
+      child: Tappable(
         borderRadius: BorderRadius.circular(22),
         onTap: onTap,
         child: Container(
@@ -449,7 +449,7 @@ class _SheetTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final (background, foreground) = colors;
-    return InkWell(
+    return Tappable(
       borderRadius: BorderRadius.circular(16),
       onTap: onTap,
       child: Container(

@@ -510,6 +510,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
   Future<void> _loadUsage(String householdId) async {
     final user = _client.auth.currentUser;
     if (user == null) return;
+    // So that the form opens at the first tap.
+    unawaited(CategoryService()
+        .quick(householdId, canWrite: _role != null && _role != 'viewer'));
     final snapshotName = 'usage.$householdId';
     if (_usageFor != householdId) {
       final kept = await const LocalSnapshot().load(user.id, snapshotName);
@@ -1194,6 +1197,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
     }
   }
 
+  /// The form being opened ('expense', 'scan' and so on), while it has to wait.
+  String? _opening;
+
   /// The + button: asks what to add, then opens the form for it.
   /// [chooser] false skips the question (Save & add another, or a screen
   /// that already knows), opening the form on [type] and [accountId].
@@ -1213,14 +1219,28 @@ class _DashboardScreenState extends State<DashboardScreen> {
       _show('Create an account before adding a transaction.');
       return;
     }
+    // Tapped again while the first tap is still opening the form.
+    if (_opening != null) return;
+    mark('new entry: tapped');
     final householdId = _household!['id'].toString();
     final picker = BillPicker();
-    final categories = await CategoryService()
-        .loadOrSeed(householdId, canWrite: _role != 'viewer');
-    if (!mounted) return;
+    final service = CategoryService();
+    final canWrite = _role != 'viewer';
+    var categories = service.inHand(householdId);
+    if (categories == null) {
+      // Only the first time on this phone does this wait for the server.
+      setState(() => _opening = scan ? 'scan' : type ?? 'add');
+      try {
+        categories = await service.quick(householdId, canWrite: canWrite);
+      } finally {
+        if (mounted) setState(() => _opening = null);
+      }
+      if (!mounted) return;
+    } else {
+      unawaited(service.quick(householdId, canWrite: canWrite));
+    }
 
     TransactionPrefill? prefill;
-    TransactionInput? result;
     _pendingBill = null;
     var initialType = type;
     var initialAccount = accountId;
@@ -1283,34 +1303,22 @@ class _DashboardScreenState extends State<DashboardScreen> {
       if (prefill == null || !mounted) return;
       initialType = 'expense';
     }
-    while (result == null) {
-      final answer = await showDialog<Object>(
-        context: context,
-        builder: (_) => TransactionDialog(
-          accounts: _accounts,
-          householdId: householdId,
-          categories: categories,
-          prefill: prefill,
-          canScanBill: true,
-          usage: _usageFor == householdId ? _usage : UsageRanking.empty,
-          initialType: initialType,
-          initialAccountId: initialAccount,
-          initialTargetId: targetId,
-        ),
-      );
-      if (answer == null || !mounted) return;
-      if (answer == kScanBillRequested) {
-        final choice = await showBillSourceChooser(context,
-            canReadPhotos: picker.canReadPhotos);
-        if (choice == null || !mounted) continue;
-        final scanned = await _readBill(picker, choice, householdId, categories);
-        if (!mounted) return;
-        // Nothing read: the form opens again with whatever was there before.
-        if (scanned != null) prefill = scanned;
-        continue;
-      }
-      result = answer as TransactionInput;
-    }
+    mark('new entry: form opens');
+    final shown = categories;
+    final result = await showDialog<TransactionInput>(
+      context: context,
+      builder: (_) => TransactionDialog(
+        accounts: _accounts,
+        householdId: householdId,
+        categories: shown,
+        prefill: prefill,
+        usage: _usageFor == householdId ? _usage : UsageRanking.empty,
+        initialType: initialType,
+        initialAccountId: initialAccount,
+        initialTargetId: targetId,
+      ),
+    );
+    if (result == null || !mounted) return;
     final input = result;
 
     // A bill read from a photo may already be in (a statement import, say).
@@ -3216,7 +3224,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final pace = now.day / days;
     final ahead = limit > 0 && spent / limit > pace + 0.05;
     final perDay = daysLeft <= 0 ? 0 : (left > 0 ? left ~/ daysLeft : 0);
-    return InkWell(
+    return Tappable(
       onTap: () => _selectSection(FinanceSection.budget),
       borderRadius: BorderRadius.circular(16),
       child: Container(
@@ -3297,7 +3305,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   /// Expense, Scan bill, Income, Transfer: one tap to the form.
   Widget _quickActions() {
-    Widget button(IconData icon, String label, VoidCallback onTap) => Expanded(
+    Widget button(IconData icon, String label, String what,
+            VoidCallback onTap) =>
+        Expanded(
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 4),
             child: SoftCard(
@@ -3317,7 +3327,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           color: AppColors.violet.withValues(alpha: 0.10),
                           borderRadius: BorderRadius.circular(12),
                         ),
-                        child: Icon(icon, size: 19, color: AppColors.violet),
+                        child: _opening == what
+                            ? const Padding(
+                                padding: EdgeInsets.all(9),
+                                child:
+                                    CircularProgressIndicator(strokeWidth: 2),
+                              )
+                            : Icon(icon, size: 19, color: AppColors.violet),
                       ),
                       const SizedBox(height: 6),
                       Text(label,
@@ -3332,13 +3348,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
         );
     return Row(
       children: [
-        button(Icons.remove_circle_outline, 'Expense',
+        button(Icons.remove_circle_outline, 'Expense', 'expense',
             () => _addTransaction(chooser: false, type: 'expense')),
-        button(Icons.document_scanner_outlined, 'Scan bill',
+        button(Icons.document_scanner_outlined, 'Scan bill', 'scan',
             () => _addTransaction(chooser: false, scan: true)),
-        button(Icons.add_circle_outline, 'Income',
+        button(Icons.add_circle_outline, 'Income', 'income',
             () => _addTransaction(chooser: false, type: 'income')),
-        button(Icons.swap_horiz_rounded, 'Transfer',
+        button(Icons.swap_horiz_rounded, 'Transfer', 'transfer',
             () => _addTransaction(chooser: false, type: 'transfer')),
       ],
     );

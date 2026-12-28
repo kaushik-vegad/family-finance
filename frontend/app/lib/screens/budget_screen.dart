@@ -110,7 +110,7 @@ class _BudgetScreenState extends State<BudgetScreen> {
 
   Future<void> _loadCategories() async {
     final list = await CategoryService()
-        .loadOrSeed(widget.householdId, canWrite: _canEdit);
+        .quick(widget.householdId, canWrite: _canEdit);
     if (mounted) setState(() => _categories = list);
   }
 

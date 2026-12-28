@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'local_snapshot.dart';
@@ -23,7 +25,48 @@ class CategoryService {
         FinanceCategory.fromJson(Map<String, dynamic>.from(row)),
     ];
     remember(list);
+    _hold(householdId, list);
     return list;
+  }
+
+  /// The lists read since the app was opened, by person and workspace, with
+  /// when that was.
+  static final Map<String, (DateTime, List<FinanceCategory>)> _held = {};
+
+  String _heldKey(String householdId) =>
+      '${_client.auth.currentUser?.id}/$householdId';
+
+  void _hold(String householdId, List<FinanceCategory> list) {
+    if (list.isNotEmpty) _held[_heldKey(householdId)] = (DateTime.now(), list);
+  }
+
+  /// The list read earlier, if there is one: no waiting at all.
+  List<FinanceCategory>? inHand(String householdId) =>
+      _held[_heldKey(householdId)]?.$2;
+
+  /// For opening a form at once: the list at hand, else the one kept on the
+  /// phone, and only when there is neither, the server's. A list that is not
+  /// fresh is read again meanwhile, for the next time.
+  Future<List<FinanceCategory>> quick(
+    String householdId, {
+    required bool canWrite,
+  }) async {
+    final held = _held[_heldKey(householdId)];
+    if (held != null) {
+      if (DateTime.now().difference(held.$1) > const Duration(minutes: 2)) {
+        // Once, however often it is asked for meanwhile.
+        _hold(householdId, held.$2);
+        unawaited(loadOrSeed(householdId, canWrite: canWrite));
+      }
+      return held.$2;
+    }
+    final userId = _client.auth.currentUser?.id;
+    final kept =
+        userId == null ? null : await _kept(userId, 'categories.$householdId');
+    if (kept == null) return loadOrSeed(householdId, canWrite: canWrite);
+    if (inHand(householdId) == null) _hold(householdId, kept);
+    unawaited(loadOrSeed(householdId, canWrite: canWrite));
+    return kept;
   }
 
   /// Each category's icon key by its name (lower case), from the last load,
@@ -118,7 +161,11 @@ class CategoryService {
           })
           .select()
           .single();
-      return FinanceCategory.fromJson(Map<String, dynamic>.from(row));
+      final created =
+          FinanceCategory.fromJson(Map<String, dynamic>.from(row));
+      final held = inHand(householdId);
+      if (held != null) _hold(householdId, [...held, created]);
+      return created;
     } on PostgrestException catch (error) {
       if (error.code != '23505') rethrow;
       final existing = (await load(householdId)).firstWhere(

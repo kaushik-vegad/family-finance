@@ -93,7 +93,7 @@ class _RecurringScreenState extends State<RecurringScreen> {
   }
 
   Future<void> _loadCategories() async {
-    final list = await _categoryService.loadOrSeed(widget.householdId,
+    final list = await _categoryService.quick(widget.householdId,
         canWrite: _canEdit);
     if (mounted) setState(() => _categories = list);
   }

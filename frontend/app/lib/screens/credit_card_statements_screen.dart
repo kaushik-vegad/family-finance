@@ -840,7 +840,7 @@ class _CreditCardStatementsScreenState
         child: Semantics(
           button: true,
           selected: selected,
-          child: InkWell(
+          child: Tappable(
             borderRadius: BorderRadius.circular(99),
             onTap: () => setState(() => _tab = value),
             child: Container(

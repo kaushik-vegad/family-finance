@@ -178,7 +178,7 @@ class _StatementImportScreenState extends State<StatementImportScreen> {
 
   Future<void> _loadSupportData() async {
     final rules = await _service.loadRules(widget.householdId);
-    final categories = await _categoryService.loadOrSeed(widget.householdId,
+    final categories = await _categoryService.quick(widget.householdId,
         canWrite: _canImport);
     if (!mounted) return;
     setState(() {
@@ -908,7 +908,7 @@ class _StatementImportScreenState extends State<StatementImportScreen> {
               ),
             ),
           const SizedBox(height: 12),
-          InkWell(
+          Tappable(
             borderRadius: BorderRadius.circular(16),
             onTap: _busy || _importing || _opening ? null : _pickFile,
             child: Container(
@@ -1425,7 +1425,7 @@ class _StatementImportScreenState extends State<StatementImportScreen> {
     final isTransfer = draft.transferAccountId != null;
     Widget pill(String text,
             {VoidCallback? onTap, Color? color, Color? border, IconData? icon}) =>
-        InkWell(
+        Tappable(
           borderRadius: BorderRadius.circular(10),
           onTap: onTap,
           child: Container(

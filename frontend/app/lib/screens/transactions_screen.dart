@@ -928,7 +928,9 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
 
   /// One row per transaction, grouped under the day it happened, with that
   /// day's total on the right. Tapping one opens its details.
-  Widget _transactionList(List<Map<String, dynamic>> rows) {
+  /// One heading and one card for each day, so that only the days in view are
+  /// drawn and a long month opens as fast as a short one.
+  List<Widget> _transactionList(List<Map<String, dynamic>> rows) {
     final sorted = List<Map<String, dynamic>>.from(rows)
       ..sort((a, b) {
         final dateA =
@@ -999,7 +1001,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
       ));
     });
 
-    return Column(children: children);
+    return children;
   }
 
   /// Where the money of a reversed entry went: back to the account it was
@@ -2044,7 +2046,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                                       )
                                     else if (MediaQuery.sizeOf(context).width <
                                         700)
-                                      _transactionList(filtered)
+                                      ..._transactionList(filtered)
                                     else
                                       _transactionTable(filtered),
                                     if (_hasMore && _loadingMore)

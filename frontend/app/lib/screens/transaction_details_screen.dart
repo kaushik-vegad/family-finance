@@ -146,7 +146,7 @@ class _TransactionDetailsScreenState extends State<TransactionDetailsScreen> {
     if (_categories.isEmpty) {
       try {
         final list =
-            await CategoryService().loadOrSeed(householdId, canWrite: false);
+            await CategoryService().quick(householdId, canWrite: false);
         if (mounted) setState(() => _categories = list);
       } catch (failure) {
         noteProblem('transaction details: changeCategory', failure);
@@ -259,7 +259,7 @@ class _TransactionDetailsScreenState extends State<TransactionDetailsScreen> {
     if (householdId == null) return;
     try {
       final categories =
-          await CategoryService().loadOrSeed(householdId, canWrite: false);
+          await CategoryService().quick(householdId, canWrite: false);
       if (mounted) setState(() => _categories = categories);
     } catch (failure) {
       noteProblem('transaction details: loadBill', failure);

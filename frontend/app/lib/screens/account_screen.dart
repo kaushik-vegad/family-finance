@@ -1502,7 +1502,7 @@ class _PayBillSheetState extends State<_PayBillSheet> {
     final on = _choice == value;
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
-      child: InkWell(
+      child: Tappable(
         borderRadius: BorderRadius.circular(16),
         onTap: () => setState(() {
           _choice = value;

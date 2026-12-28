@@ -400,7 +400,7 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
           Widget option(String value, IconData icon, String title,
               Widget subtitle) {
             final on = picked == value;
-            return InkWell(
+            return Tappable(
               borderRadius: BorderRadius.circular(16),
               onTap: () => setSheet(() => picked = value),
               child: Container(

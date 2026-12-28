@@ -25,14 +25,14 @@ http.Client? createNetworkClient() => ResilientClient();
 class ResilientClient extends http.BaseClient {
   /// The waits can be shortened, for tests.
   ResilientClient({
-    this.readWait = const Duration(seconds: 8),
+    this.readWait = const Duration(seconds: 5),
     this.retryWait = const Duration(seconds: 15),
   }) {
     _open();
   }
 
-  /// Ordinary reads come back in well under two seconds, so one still
-  /// waiting after this long is stuck.
+  /// Ordinary reads come back in about a second, so one still waiting after
+  /// this long is stuck.
   final Duration readWait;
 
   /// The second try gets longer: by then the connection is new.
