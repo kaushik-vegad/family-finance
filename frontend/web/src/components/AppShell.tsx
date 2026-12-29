@@ -17,6 +17,7 @@ import { NavLink } from 'react-router-dom'
 import { useAuth } from '../contexts/AuthContext'
 import { useWorkspace } from '../contexts/WorkspaceContext'
 import type { MemberRole } from '../lib/database.types'
+import { AddTransactionDrawer } from './AddTransactionDrawer'
 import { WorkspaceSwitcher } from './WorkspaceSwitcher'
 
 interface NavItem {
@@ -151,9 +152,10 @@ export function AppShell({ children }: { children: ReactNode }) {
   const { workspaces, activeWorkspace, memberRole, loading, error, switchWorkspace, refreshWorkspaces } =
     useWorkspace()
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
+  const [addDrawerOpen, setAddDrawerOpen] = useState(false)
 
   const handleAddClick = () => {
-    // Placeholder for the upcoming Add Entry dialog/drawer.
+    setAddDrawerOpen(true)
   }
 
   return (
@@ -217,7 +219,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             <button
               type="button"
               onClick={handleAddClick}
-              title="Adding entries arrives in the next step"
+              title="Add entry"
               className="btn-gradient inline-flex shrink-0 items-center gap-1.5 rounded-full px-4 py-2 text-sm font-semibold whitespace-nowrap"
             >
               <Plus className="h-4 w-4" />
@@ -244,6 +246,8 @@ export function AppShell({ children }: { children: ReactNode }) {
           )}
         </main>
       </div>
+
+      <AddTransactionDrawer open={addDrawerOpen} onClose={() => setAddDrawerOpen(false)} />
     </div>
   )
 }
