@@ -185,14 +185,17 @@ export function SpendPage() {
       {/* Filters bar */}
       <div className="card-surface flex flex-col gap-3 p-4 sm:flex-row sm:flex-wrap sm:items-center">
         <div className="relative min-w-0 flex-1 sm:min-w-[200px]">
-          <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-ink-soft" />
+          <Search
+            className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-ink-soft"
+            aria-hidden="true"
+          />
           <input
             type="search"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search category, note, account…"
             aria-label="Search transactions"
-            className="input-surface py-2 pr-3 pl-9 text-sm"
+            className="input-surface py-2 pr-3 pl-10 text-sm"
           />
         </div>
 

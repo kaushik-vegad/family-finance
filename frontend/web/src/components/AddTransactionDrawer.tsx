@@ -375,8 +375,11 @@ export function AddTransactionDrawer({ open, onClose }: AddTransactionDrawerProp
               >
                 Amount
               </label>
-              <div className="relative flex items-center">
-                <span className="pointer-events-none absolute left-4 text-2xl font-extrabold text-ink-soft">
+              <div className="input-surface flex items-center gap-2.5 px-4 py-3">
+                <span
+                  aria-hidden="true"
+                  className="shrink-0 select-none text-2xl font-extrabold leading-none text-ink-soft"
+                >
                   {symbol}
                 </span>
                 <input
@@ -390,7 +393,7 @@ export function AddTransactionDrawer({ open, onClose }: AddTransactionDrawerProp
                     setAmountText(event.target.value)
                     if (formError) setFormError(null)
                   }}
-                  className="input-surface py-3 pl-12 pr-4 text-2xl font-extrabold tracking-tight"
+                  className="w-full min-w-0 bg-transparent text-2xl font-extrabold leading-none tracking-tight text-ink outline-none placeholder:text-[#8f8db4]"
                 />
               </div>
               {amountTooLarge && (
