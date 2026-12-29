@@ -19,6 +19,8 @@ export type AccountType =
   | 'other'
 export type AccountVisibility = 'personal' | 'shared'
 export type TransactionType = 'income' | 'expense' | 'transfer'
+export type PlanScope = 'personal' | 'family'
+export type BudgetGroup = 'fixed' | 'flexible' | 'occasional'
 
 export interface Workspace {
   id: string
@@ -205,6 +207,65 @@ export interface Database {
             columns: ['account_id']
             isOneToOne: false
             referencedRelation: 'accounts'
+            referencedColumns: ['id']
+          },
+        ]
+      }
+      budgets: {
+        Row: {
+          id: string
+          household_id: string
+          category_name: string
+          currency_code: string
+          limit_minor: number
+          month_start: string
+          plan_scope: PlanScope
+          owner_user_id: string | null
+          rollover_enabled: boolean
+          budget_group: BudgetGroup
+          target_minor: number | null
+          target_date: string | null
+          created_by: string
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          household_id: string
+          category_name: string
+          currency_code: string
+          limit_minor: number
+          month_start: string
+          plan_scope?: PlanScope
+          owner_user_id?: string | null
+          rollover_enabled?: boolean
+          budget_group?: BudgetGroup
+          target_minor?: number | null
+          target_date?: string | null
+          created_by: string
+          created_at?: string
+        }
+        Update: {
+          id?: string
+          household_id?: string
+          category_name?: string
+          currency_code?: string
+          limit_minor?: number
+          month_start?: string
+          plan_scope?: PlanScope
+          owner_user_id?: string | null
+          rollover_enabled?: boolean
+          budget_group?: BudgetGroup
+          target_minor?: number | null
+          target_date?: string | null
+          created_by?: string
+          created_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'budgets_household_id_fkey'
+            columns: ['household_id']
+            isOneToOne: false
+            referencedRelation: 'households'
             referencedColumns: ['id']
           },
         ]
