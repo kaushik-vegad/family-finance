@@ -660,7 +660,7 @@ export function SettingsPage() {
                   }}
                   maxLength={80}
                   autoFocus
-                  placeholder="e.g., Home or Vegad Family"
+                  placeholder="e.g., Home or Our Family"
                   className="input-surface mt-1.5"
                   disabled={creatingFamily}
                 />

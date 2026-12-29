@@ -26,7 +26,7 @@ class WorkspaceInvite {
   final String role;
   final String invitedBy;
 
-  /// "Kaushik invited you to Vegad Family".
+  /// "Alex invited you to Our Family".
   String get title =>
       '${invitedBy.isEmpty ? 'You are' : invitedBy} invited '
       '${invitedBy.isEmpty ? '' : 'you '}to $workspace';
