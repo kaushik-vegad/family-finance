@@ -266,6 +266,7 @@ export interface Database {
           description: string | null
           transaction_date: string
           reversal_of_id: string | null
+          reversal_reason: string | null
           created_by: string
           created_at: string
         }
@@ -281,6 +282,7 @@ export interface Database {
           description?: string | null
           transaction_date?: string
           reversal_of_id?: string | null
+          reversal_reason?: string | null
           created_by: string
           created_at?: string
         }
@@ -296,6 +298,7 @@ export interface Database {
           description?: string | null
           transaction_date?: string
           reversal_of_id?: string | null
+          reversal_reason?: string | null
           created_by?: string
           created_at?: string
         }

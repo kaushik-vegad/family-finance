@@ -374,7 +374,7 @@ export function useWorkspaceTransactions(workspaceId: string | undefined) {
           const { data, error } = await client
             .from('transactions')
             .select(
-              'id, household_id, transaction_type, account_id, transfer_account_id, amount_minor, currency_code, category_name, description, transaction_date, reversal_of_id, created_by, created_at',
+              'id, household_id, transaction_type, account_id, transfer_account_id, amount_minor, currency_code, category_name, description, transaction_date, reversal_of_id, reversal_reason, created_by, created_at',
             )
             .eq('household_id', workspaceId)
             .order('transaction_date', { ascending: false })

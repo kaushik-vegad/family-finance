@@ -140,6 +140,20 @@ function amountDisplay(tx: TransactionRow): { text: string; className: string } 
   }
 }
 
+type ReversalStatusFilter = 'all' | 'active' | 'reversed' | 'withReversals' | 'reversal'
+
+/**
+ * Mirrors Flutter _tableDescription for reversal entries so raw
+ * "Reversal of transaction <uuid>: ..." text is never shown in the UI.
+ */
+function formatEntryDescription(tx: TransactionRow): string | null {
+  if (tx.reversal_of_id !== null) {
+    const reason = tx.reversal_reason?.trim() ?? ''
+    return reason ? `Reversal · ${reason}` : 'Reversal transaction'
+  }
+  return tx.description
+}
+
 type ActiveAction =
   | { type: 'reverse'; tx: TransactionRow }
   | { type: 'category'; tx: TransactionRow }
@@ -933,6 +947,7 @@ export function SpendPage() {
   const [selectedMonth, setSelectedMonth] = useState<Date | null>(() => currentMonthStartIst())
   const [search, setSearch] = useState('')
   const [typeFilter, setTypeFilter] = useState<'all' | TransactionType>('all')
+  const [statusFilter, setStatusFilter] = useState<ReversalStatusFilter>('all')
   const [memberFilter, setMemberFilter] = useState<string>('all')
   const [activeAction, setActiveAction] = useState<ActiveAction | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
@@ -987,6 +1002,15 @@ export function SpendPage() {
       if (selectedMonthPrefix && !tx.transaction_date.startsWith(selectedMonthPrefix)) return false
       if (typeFilter !== 'all' && tx.transaction_type !== typeFilter) return false
       if (isFamily && memberFilter !== 'all' && tx.created_by !== memberFilter) return false
+
+      const isReversal = tx.reversal_of_id !== null
+      const isReversed = reversedIds.has(tx.id)
+      // Matches Flutter transactions_screen.dart: reversal entries are hidden by default ('all').
+      if (statusFilter === 'all' && isReversal) return false
+      if (statusFilter === 'reversal' && !isReversal) return false
+      if (statusFilter === 'reversed' && !isReversed) return false
+      if (statusFilter === 'active' && (isReversal || isReversed)) return false
+
       if (!query) return true
       const acctName = accountsById.get(tx.account_id)?.name ?? ''
       const toAcctName = tx.transfer_account_id
@@ -994,8 +1018,9 @@ export function SpendPage() {
         : ''
       const title = renderEntryTitle(tx)
       const creator = resolveMemberLabel(tx.created_by, memberNames, user?.id)
+      const desc = formatEntryDescription(tx) ?? ''
       const haystack =
-        `${title} ${tx.category_name} ${tx.description ?? ''} ${acctName} ${toAcctName} ${creator}`.toLowerCase()
+        `${title} ${tx.category_name} ${desc} ${acctName} ${toAcctName} ${creator}`.toLowerCase()
       return haystack.includes(query)
     })
   }, [
@@ -1003,8 +1028,10 @@ export function SpendPage() {
     isFamily,
     memberFilter,
     memberNames,
+    reversedIds,
     search,
     selectedMonthPrefix,
+    statusFilter,
     transactions,
     typeFilter,
     user?.id,
@@ -1226,6 +1253,19 @@ export function SpendPage() {
           <option value="transfer">Transfers</option>
         </select>
 
+        <select
+          value={statusFilter}
+          onChange={(e) => setStatusFilter(e.target.value as ReversalStatusFilter)}
+          aria-label="Filter reversed entries"
+          className="input-surface w-full py-2 text-sm sm:w-auto sm:min-w-[175px]"
+        >
+          <option value="all">Show crossed out</option>
+          <option value="active">Hide reversed</option>
+          <option value="reversed">Only reversed</option>
+          <option value="withReversals">With reversal entries</option>
+          <option value="reversal">Only reversal entries</option>
+        </select>
+
         {isFamily && (
           <select
             value={memberFilter}
@@ -1300,6 +1340,7 @@ export function SpendPage() {
                   const isReversal = tx.reversal_of_id !== null
                   const amount = amountDisplay(tx)
                   const creator = resolveMemberLabel(tx.created_by, memberNames, user?.id)
+                  const descriptionText = formatEntryDescription(tx)
 
                   return (
                     <tr
@@ -1335,9 +1376,9 @@ export function SpendPage() {
                                 </span>
                               )}
                             </div>
-                            {tx.description && (
+                            {descriptionText && (
                               <p className="mt-0.5 text-xs break-words text-ink-soft">
-                                {tx.description}
+                                {descriptionText}
                               </p>
                             )}
                           </div>
@@ -1377,6 +1418,7 @@ export function SpendPage() {
               const isReversal = tx.reversal_of_id !== null
               const amount = amountDisplay(tx)
               const creator = resolveMemberLabel(tx.created_by, memberNames, user?.id)
+              const descriptionText = formatEntryDescription(tx)
 
               return (
                 <li
@@ -1408,8 +1450,10 @@ export function SpendPage() {
                           </span>
                         )}
                       </div>
-                      {tx.description && (
-                        <p className="mt-0.5 text-xs break-words text-ink-soft">{tx.description}</p>
+                      {descriptionText && (
+                        <p className="mt-0.5 text-xs break-words text-ink-soft">
+                          {descriptionText}
+                        </p>
                       )}
                       <p className="mt-1 text-xs text-ink-soft">
                         <span className="tabular-nums">{formatTxDate(tx.transaction_date)}</span>
