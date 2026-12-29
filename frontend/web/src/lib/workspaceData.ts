@@ -13,6 +13,44 @@ export type AccountBalanceRow = Database['public']['Views']['account_balances'][
   credit_card_details?: CreditCardDetailsSummary | null
 }
 export type TransactionRow = Database['public']['Tables']['transactions']['Row']
+export type CategoryRow = Database['public']['Tables']['categories']['Row']
+
+export const DEFAULT_EXPENSE_CATEGORIES = [
+  'Groceries',
+  'Milk & Dairy',
+  'Fruits & Vegetables',
+  'Food & Dining',
+  'Food Delivery',
+  'Rent',
+  'Electricity',
+  'Internet & Broadband',
+  'Mobile & Recharge',
+  'Fuel',
+  'Cab & Auto',
+  'Medicines',
+  'Medical & Doctor',
+  'Shopping',
+  'Entertainment',
+  'Subscriptions & OTT',
+  'Travel & Holidays',
+  'Education & School Fees',
+  'Health Insurance',
+  'Miscellaneous',
+] as const
+
+export const DEFAULT_INCOME_CATEGORIES = [
+  'Salary',
+  'Bonus',
+  'Business Income',
+  'Freelance & Side Income',
+  'Reimbursements',
+  'Interest Income',
+  'Dividends',
+  'Rental Income',
+  'Refunds & Cashback',
+  'Gifts Received',
+  'Other Income',
+] as const
 
 export interface WorkspaceTransactionsData {
   transactions: TransactionRow[]
@@ -119,6 +157,50 @@ export function useWorkspaceTransactions(workspaceId: string | undefined) {
         fetchReversedIds(client, workspaceId),
       ])
       return { transactions, reversedIds }
+    },
+  })
+}
+
+export function useWorkspaceCategories(
+  workspaceId: string | undefined,
+  options: { autoSeed?: boolean } = {},
+) {
+  const { autoSeed = false } = options
+  return useQuery<CategoryRow[]>({
+    queryKey: workspaceQueryKeys.categories(workspaceId ?? ''),
+    enabled: Boolean(supabase && workspaceId),
+    staleTime: 2 * 60_000,
+    queryFn: async () => {
+      if (!supabase || !workspaceId) return []
+      const { data, error } = await supabase
+        .from('categories')
+        .select(
+          'id, household_id, name, kind, group_name, icon, sort_order, is_default, is_active, created_by, created_at',
+        )
+        .eq('household_id', workspaceId)
+        .order('sort_order', { ascending: true })
+        .order('name', { ascending: true })
+      if (error) throw error
+
+      const rows = data ?? []
+      if (rows.length === 0 && autoSeed) {
+        const { error: seedError } = await supabase.rpc('ensure_categories', {
+          p_household_id: workspaceId,
+        })
+        if (!seedError) {
+          const { data: seeded, error: reloadError } = await supabase
+            .from('categories')
+            .select(
+              'id, household_id, name, kind, group_name, icon, sort_order, is_default, is_active, created_by, created_at',
+            )
+            .eq('household_id', workspaceId)
+            .order('sort_order', { ascending: true })
+            .order('name', { ascending: true })
+          if (!reloadError && seeded) return seeded
+        }
+      }
+
+      return rows
     },
   })
 }

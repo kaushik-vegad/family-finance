@@ -19,6 +19,7 @@ export type AccountType =
   | 'other'
 export type AccountVisibility = 'personal' | 'shared'
 export type TransactionType = 'income' | 'expense' | 'transfer'
+export type CategoryKind = 'expense' | 'income'
 export type PlanScope = 'personal' | 'family'
 export type BudgetGroup = 'fixed' | 'flexible' | 'occasional'
 export type GoalStatus = 'active' | 'paused' | 'completed'
@@ -207,6 +208,44 @@ export interface Database {
           },
           {
             foreignKeyName: 'credit_card_details_household_id_fkey'
+            columns: ['household_id']
+            isOneToOne: false
+            referencedRelation: 'households'
+            referencedColumns: ['id']
+          },
+        ]
+      }
+      categories: {
+        Row: {
+          id: string
+          household_id: string
+          name: string
+          kind: CategoryKind
+          group_name: string | null
+          icon: string | null
+          sort_order: number
+          is_default: boolean
+          is_active: boolean
+          created_by: string | null
+          created_at: string
+        }
+        Insert: {
+          household_id: string
+          name: string
+          kind: CategoryKind
+          group_name?: string | null
+          icon?: string | null
+          created_by?: string | null
+        }
+        Update: {
+          group_name?: string | null
+          icon?: string | null
+          sort_order?: number
+          is_active?: boolean
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'categories_household_id_fkey'
             columns: ['household_id']
             isOneToOne: false
             referencedRelation: 'households'
@@ -557,6 +596,20 @@ export interface Database {
       remove_goal_contribution: {
         Args: { p_contribution_id: string }
         Returns: undefined
+      }
+      update_account_details: {
+        Args: {
+          p_account_id: string
+          p_name: string
+          p_institution_name: string | null
+          p_last_four: string | null
+          p_opening_balance_minor: number
+        }
+        Returns: undefined
+      }
+      ensure_categories: {
+        Args: { p_household_id: string }
+        Returns: number
       }
     }
     Enums: Record<string, never>

@@ -6,6 +6,7 @@ import {
   HandCoins,
   Landmark,
   Loader2,
+  Pencil,
   PiggyBank,
   Plus,
   TrendingUp,
@@ -25,6 +26,20 @@ import {
   useWorkspaceMemberNames,
   type AccountBalanceRow,
 } from '../lib/workspaceData'
+
+function formatOrdinalDay(day: number): string {
+  if (day >= 11 && day <= 13) return `${day}th`
+  switch (day % 10) {
+    case 1:
+      return `${day}st`
+    case 2:
+      return `${day}nd`
+    case 3:
+      return `${day}rd`
+    default:
+      return `${day}th`
+  }
+}
 
 function AccountIcon({ type }: { type: AccountBalanceRow['account_type'] }) {
   const iconClass = 'h-5 w-5 text-violet-accent'
@@ -66,11 +81,35 @@ function VisibilityBadge({ visibility }: { visibility: AccountBalanceRow['visibi
 
 export function AccountsPage() {
   const { user } = useAuth()
-  const { activeWorkspace } = useWorkspace()
+  const { activeWorkspace, memberRole } = useWorkspace()
   const workspaceId = activeWorkspace?.id
   const baseCurrency = activeWorkspace?.base_currency ?? 'INR'
+  const isPersonalWorkspace = activeWorkspace?.workspace_type === 'personal'
 
-  const [addAccountOpen, setAddAccountOpen] = useState(false)
+  const [drawerOpen, setDrawerOpen] = useState(false)
+  const [editingAccount, setEditingAccount] = useState<AccountBalanceRow | null>(null)
+
+  const canEditAccount = (account: AccountBalanceRow): boolean => {
+    if (isPersonalWorkspace) {
+      return memberRole === 'owner' && account.owner_user_id === user?.id
+    }
+    return (memberRole === 'owner' || memberRole === 'admin') && account.visibility === 'shared'
+  }
+
+  const openAddDrawer = () => {
+    setEditingAccount(null)
+    setDrawerOpen(true)
+  }
+
+  const openEditDrawer = (account: AccountBalanceRow) => {
+    setEditingAccount(account)
+    setDrawerOpen(true)
+  }
+
+  const closeDrawer = () => {
+    setDrawerOpen(false)
+    setEditingAccount(null)
+  }
 
   const {
     data: accounts = [],
@@ -113,7 +152,7 @@ export function AccountsPage() {
           </span>
           <button
             type="button"
-            onClick={() => setAddAccountOpen(true)}
+            onClick={openAddDrawer}
             className="btn-gradient inline-flex shrink-0 items-center gap-1.5 rounded-full px-4 py-2 text-sm font-semibold whitespace-nowrap"
           >
             <Plus className="h-4 w-4" />
@@ -188,7 +227,7 @@ export function AccountsPage() {
           </p>
           <button
             type="button"
-            onClick={() => setAddAccountOpen(true)}
+            onClick={openAddDrawer}
             className="btn-gradient mt-5 inline-flex items-center gap-1.5 rounded-full px-5 py-2.5 text-sm font-semibold"
           >
             <Plus className="h-4 w-4" />
@@ -204,6 +243,9 @@ export function AccountsPage() {
                 account.visibility === 'shared'
                   ? 'Shared with household'
                   : resolveMemberLabel(account.owner_user_id, memberNames, user?.id)
+              const cardDetails =
+                account.account_type === 'credit_card' ? account.credit_card_details : null
+              const editable = canEditAccount(account)
 
               return (
                 <li
@@ -238,20 +280,52 @@ export function AccountsPage() {
                           {account.visibility === 'shared' ? ownerLabel : `Owner: ${ownerLabel}`}
                         </span>
                       </p>
+                      {cardDetails && (
+                        <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-ink-soft tabular-nums">
+                          <span>
+                            Limit:{' '}
+                            <span className="font-medium text-ink">
+                              {formatMoney(
+                                Number(cardDetails.credit_limit_minor),
+                                account.currency_code,
+                                { decimalDigits: 0 },
+                              )}
+                            </span>
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span>Closes {formatOrdinalDay(cardDetails.statement_closing_day)}</span>
+                          <span aria-hidden="true">·</span>
+                          <span>Due {formatOrdinalDay(cardDetails.payment_due_day)}</span>
+                        </p>
+                      )}
                     </div>
                   </div>
 
-                  <div className="flex items-baseline justify-between gap-3 pl-13.5 sm:flex-col sm:items-end sm:justify-center sm:gap-0.5 sm:pl-0">
-                    <span
-                      className={`text-base font-semibold tabular-nums ${
-                        balance < 0 ? 'text-negative' : 'text-ink'
-                      }`}
-                    >
-                      {formatMoney(balance, account.currency_code)}
-                    </span>
-                    <span className="text-[11px] font-medium text-ink-soft">
-                      {account.currency_code}
-                    </span>
+                  <div className="flex items-center justify-between gap-3 pl-13.5 sm:justify-end sm:gap-4 sm:pl-0">
+                    <div className="flex items-baseline gap-2 sm:flex-col sm:items-end sm:gap-0.5">
+                      <span
+                        className={`text-base font-semibold tabular-nums ${
+                          balance < 0 ? 'text-negative' : 'text-ink'
+                        }`}
+                      >
+                        {formatMoney(balance, account.currency_code)}
+                      </span>
+                      <span className="text-[11px] font-medium text-ink-soft">
+                        {account.currency_code}
+                      </span>
+                    </div>
+
+                    {editable && (
+                      <button
+                        type="button"
+                        onClick={() => openEditDrawer(account)}
+                        aria-label={`Edit ${account.name}`}
+                        className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-outline bg-white px-3 py-1.5 text-xs font-semibold text-ink-soft transition hover:border-violet-300 hover:bg-violet-50 hover:text-violet-accent"
+                      >
+                        <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Edit</span>
+                      </button>
+                    )}
                   </div>
                 </li>
               )
@@ -260,7 +334,11 @@ export function AccountsPage() {
         </div>
       )}
 
-      <AddAccountDrawer open={addAccountOpen} onClose={() => setAddAccountOpen(false)} />
+      <AddAccountDrawer
+        open={drawerOpen}
+        account={editingAccount}
+        onClose={closeDrawer}
+      />
     </section>
   )
 }

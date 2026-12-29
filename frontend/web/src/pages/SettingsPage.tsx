@@ -17,6 +17,7 @@ import {
 } from 'lucide-react'
 import { useEffect, useId, useMemo, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
+import { CategoriesSection } from '../components/CategoriesSection'
 import { useAuth } from '../contexts/AuthContext'
 import { useWorkspace } from '../contexts/WorkspaceContext'
 import type { MemberRole, WorkspaceType } from '../lib/database.types'
@@ -744,6 +745,9 @@ export function SettingsPage() {
           </div>
         )}
       </article>
+
+      {/* Workspace categories management */}
+      <CategoriesSection />
     </section>
   )
 }

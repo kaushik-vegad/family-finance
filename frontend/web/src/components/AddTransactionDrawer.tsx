@@ -13,7 +13,13 @@ import {
 import type { TransactionType } from '../lib/database.types'
 import { currencySymbol, formatMoney } from '../lib/moneyFormat'
 import { supabase } from '../lib/supabase'
-import { useWorkspaceAccounts, type AccountBalanceRow } from '../lib/workspaceData'
+import {
+  DEFAULT_EXPENSE_CATEGORIES,
+  DEFAULT_INCOME_CATEGORIES,
+  useWorkspaceAccounts,
+  useWorkspaceCategories,
+  type AccountBalanceRow,
+} from '../lib/workspaceData'
 
 interface AddTransactionDrawerProps {
   open: boolean
@@ -83,14 +89,18 @@ function eligibleTransferTargets(
 
 export function AddTransactionDrawer({ open, onClose }: AddTransactionDrawerProps) {
   const { user } = useAuth()
-  const { activeWorkspace } = useWorkspace()
+  const { activeWorkspace, memberRole } = useWorkspace()
   const queryClient = useQueryClient()
   const accountsQuery = useWorkspaceAccounts(activeWorkspace?.id)
   const accounts = accountsQuery.data ?? []
+  const canWrite = memberRole !== null && memberRole !== 'viewer'
+  const categoriesQuery = useWorkspaceCategories(activeWorkspace?.id, { autoSeed: canWrite })
+  const workspaceCategories = categoriesQuery.data ?? []
 
   const titleId = useId()
   const amountInputId = useId()
   const categoryInputId = useId()
+  const categoryListId = useId()
   const accountSelectId = useId()
   const targetSelectId = useId()
   const dateInputId = useId()
@@ -105,6 +115,17 @@ export function AddTransactionDrawer({ open, onClose }: AddTransactionDrawerProp
   const [description, setDescription] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
+
+  const categoryOptions = useMemo(() => {
+    const kind = entryType === 'income' ? 'income' : 'expense'
+    const activeNames = workspaceCategories
+      .filter((item) => item.kind === kind && item.is_active)
+      .map((item) => item.name)
+    if (activeNames.length > 0) return activeNames
+    return Array.from(
+      kind === 'income' ? DEFAULT_INCOME_CATEGORIES : DEFAULT_EXPENSE_CATEGORIES,
+    )
+  }, [entryType, workspaceCategories])
 
   const todayIso = getTodayIso()
   const yesterdayIso = getYesterdayIso()
@@ -571,6 +592,8 @@ export function AddTransactionDrawer({ open, onClose }: AddTransactionDrawerProp
                 <input
                   id={categoryInputId}
                   type="text"
+                  list={categoryListId}
+                  maxLength={80}
                   placeholder={entryType === 'income' ? 'e.g. Salary, Dividend' : 'e.g. Groceries, Rent'}
                   value={category}
                   onChange={(event) => {
@@ -579,6 +602,35 @@ export function AddTransactionDrawer({ open, onClose }: AddTransactionDrawerProp
                   }}
                   className="input-surface"
                 />
+                <datalist id={categoryListId}>
+                  {categoryOptions.map((option) => (
+                    <option key={option} value={option} />
+                  ))}
+                </datalist>
+                {categoryOptions.length > 0 && (
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {categoryOptions.slice(0, 8).map((option) => {
+                      const isSelected = category.trim().toLowerCase() === option.toLowerCase()
+                      return (
+                        <button
+                          key={option}
+                          type="button"
+                          onClick={() => {
+                            setCategory(option)
+                            if (formError) setFormError(null)
+                          }}
+                          className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition ${
+                            isSelected
+                              ? 'bg-violet-accent text-white'
+                              : 'border border-outline bg-white text-ink-soft hover:border-violet-300 hover:text-ink'
+                          }`}
+                        >
+                          {option}
+                        </button>
+                      )
+                    })}
+                  </div>
+                )}
               </div>
             )}
 

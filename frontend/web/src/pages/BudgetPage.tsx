@@ -17,7 +17,11 @@ import { useWorkspace, workspaceQueryKeys } from '../contexts/WorkspaceContext'
 import type { Database, PlanScope } from '../lib/database.types'
 import { currencySymbol, formatMoney } from '../lib/moneyFormat'
 import { supabase } from '../lib/supabase'
-import { useWorkspaceTransactions } from '../lib/workspaceData'
+import {
+  DEFAULT_EXPENSE_CATEGORIES,
+  useWorkspaceCategories,
+  useWorkspaceTransactions,
+} from '../lib/workspaceData'
 
 type BudgetCoreRow = Pick<
   Database['public']['Tables']['budgets']['Row'],
@@ -49,19 +53,6 @@ interface BudgetRowView {
   isOver: boolean
   isNear: boolean
 }
-
-const DEFAULT_CATEGORY_SUGGESTIONS = [
-  'Groceries',
-  'Food & Dining',
-  'Rent',
-  'Utilities',
-  'Transport',
-  'Shopping',
-  'Health',
-  'Entertainment',
-  'Education',
-  'Subscriptions',
-]
 
 const monthLabelFormatter = new Intl.DateTimeFormat('en-IN', {
   month: 'long',
@@ -564,6 +555,9 @@ export function BudgetPage() {
     return totals
   }, [transactions, baseCurrency, monthPrefix, reversedIds])
 
+  const categoriesQuery = useWorkspaceCategories(workspaceId, { autoSeed: canEdit })
+  const workspaceCategories = categoriesQuery.data ?? []
+
   const categorySuggestions = useMemo(() => {
     const seen = new Set<string>()
     const list: string[] = []
@@ -576,14 +570,17 @@ export function BudgetPage() {
       list.push(trimmed)
     }
 
+    for (const cat of workspaceCategories) {
+      if (cat.kind === 'expense' && cat.is_active) add(cat.name)
+    }
     for (const tx of transactions) {
       if (tx.transaction_type === 'expense') add(tx.category_name)
     }
-    for (const name of DEFAULT_CATEGORY_SUGGESTIONS) {
+    for (const name of DEFAULT_EXPENSE_CATEGORIES) {
       add(name)
     }
     return list.sort((a, b) => a.localeCompare(b))
-  }, [transactions])
+  }, [transactions, workspaceCategories])
 
   const budgetRows = useMemo<BudgetRowView[]>(() => {
     return scopedBudgets.map((budget) => {

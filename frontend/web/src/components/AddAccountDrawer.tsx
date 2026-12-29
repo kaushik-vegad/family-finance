@@ -7,10 +7,13 @@ import { formatAccountType } from '../lib/accountRules'
 import type { AccountType, AccountVisibility } from '../lib/database.types'
 import { currencyLabel, currencySymbol } from '../lib/moneyFormat'
 import { supabase } from '../lib/supabase'
+import type { AccountBalanceRow } from '../lib/workspaceData'
 
 interface AddAccountDrawerProps {
   open: boolean
   onClose: () => void
+  /** When provided, opens the drawer in edit mode for this account. */
+  account?: AccountBalanceRow | null
 }
 
 const ACCOUNT_TYPES: AccountType[] = [
@@ -43,6 +46,26 @@ const VISIBILITY_OPTIONS: { value: AccountVisibility; label: string; description
   { value: 'personal', label: 'Personal', description: 'Only you' },
 ]
 
+const DAY_OPTIONS = Array.from({ length: 31 }, (_, index) => index + 1)
+
+function formatOrdinalDay(day: number): string {
+  if (day >= 11 && day <= 13) return `${day}th`
+  switch (day % 10) {
+    case 1:
+      return `${day}st`
+    case 2:
+      return `${day}nd`
+    case 3:
+      return `${day}rd`
+    default:
+      return `${day}th`
+  }
+}
+
+function formatPlainMinor(minor: number): string {
+  return minor % 100 === 0 ? String(Math.trunc(minor / 100)) : (minor / 100).toFixed(2)
+}
+
 function parseSignedBalanceMinor(raw: string): { minor: number | null; tooLarge: boolean } {
   const cleaned = raw.replace(/,/g, '').trim()
   if (!cleaned) return { minor: 0, tooLarge: false }
@@ -52,7 +75,22 @@ function parseSignedBalanceMinor(raw: string): { minor: number | null; tooLarge:
   return { minor: Math.round(value * 100), tooLarge: false }
 }
 
-export function AddAccountDrawer({ open, onClose }: AddAccountDrawerProps) {
+function parsePositiveLimitMinor(raw: string): {
+  minor: number | null
+  empty: boolean
+  tooLarge: boolean
+} {
+  const cleaned = raw.replace(/,/g, '').trim()
+  if (!cleaned) return { minor: null, empty: true, tooLarge: false }
+  const value = Number(cleaned)
+  if (!Number.isFinite(value) || value <= 0) {
+    return { minor: null, empty: false, tooLarge: false }
+  }
+  if (value > 1e13) return { minor: null, empty: false, tooLarge: true }
+  return { minor: Math.round(value * 100), empty: false, tooLarge: false }
+}
+
+export function AddAccountDrawer({ open, onClose, account = null }: AddAccountDrawerProps) {
   const { user } = useAuth()
   const { activeWorkspace } = useWorkspace()
   const queryClient = useQueryClient()
@@ -64,7 +102,11 @@ export function AddAccountDrawer({ open, onClose }: AddAccountDrawerProps) {
   const balanceInputId = useId()
   const institutionInputId = useId()
   const lastFourInputId = useId()
+  const creditLimitInputId = useId()
+  const closingDaySelectId = useId()
+  const dueDaySelectId = useId()
 
+  const isEditing = Boolean(account)
   const isPersonalWorkspace = activeWorkspace?.workspace_type === 'personal'
   const defaultCurrency = (activeWorkspace?.base_currency ?? 'INR').toUpperCase()
   const defaultVisibility: AccountVisibility = isPersonalWorkspace ? 'personal' : 'shared'
@@ -76,6 +118,9 @@ export function AddAccountDrawer({ open, onClose }: AddAccountDrawerProps) {
   const [visibility, setVisibility] = useState<AccountVisibility>(defaultVisibility)
   const [institutionName, setInstitutionName] = useState('')
   const [lastFour, setLastFour] = useState('')
+  const [creditLimitText, setCreditLimitText] = useState('')
+  const [statementClosingDay, setStatementClosingDay] = useState(1)
+  const [paymentDueDay, setPaymentDueDay] = useState(15)
   const [submitting, setSubmitting] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
 
@@ -84,19 +129,40 @@ export function AddAccountDrawer({ open, onClose }: AddAccountDrawerProps) {
     return COMMON_CURRENCIES.includes(base) ? COMMON_CURRENCIES : [base, ...COMMON_CURRENCIES]
   }, [defaultCurrency])
 
-  // Reset transient form state each time the drawer opens or workspace changes.
+  // Reset form state each time the drawer opens, changes target account, or switches workspace.
   useEffect(() => {
     if (!open) return
-    setName('')
-    setAccountType('bank')
-    setCurrencyCode((activeWorkspace?.base_currency ?? 'INR').toUpperCase())
-    setBalanceText('')
-    setVisibility(activeWorkspace?.workspace_type === 'personal' ? 'personal' : 'shared')
-    setInstitutionName('')
-    setLastFour('')
+    if (account) {
+      setName(account.name)
+      setAccountType(account.account_type)
+      setCurrencyCode(account.currency_code.toUpperCase())
+      setBalanceText(formatPlainMinor(Number(account.opening_balance_minor ?? 0)))
+      setVisibility(account.visibility)
+      setInstitutionName(account.institution_name ?? '')
+      setLastFour(account.last_four ?? '')
+      const details = account.credit_card_details
+      setCreditLimitText(
+        details?.credit_limit_minor != null
+          ? formatPlainMinor(Number(details.credit_limit_minor))
+          : '',
+      )
+      setStatementClosingDay(Number(details?.statement_closing_day ?? 1))
+      setPaymentDueDay(Number(details?.payment_due_day ?? 15))
+    } else {
+      setName('')
+      setAccountType('bank')
+      setCurrencyCode((activeWorkspace?.base_currency ?? 'INR').toUpperCase())
+      setBalanceText('')
+      setVisibility(activeWorkspace?.workspace_type === 'personal' ? 'personal' : 'shared')
+      setInstitutionName('')
+      setLastFour('')
+      setCreditLimitText('')
+      setStatementClosingDay(1)
+      setPaymentDueDay(15)
+    }
     setFormError(null)
     setSubmitting(false)
-  }, [open, activeWorkspace?.id, activeWorkspace?.base_currency, activeWorkspace?.workspace_type])
+  }, [open, account, activeWorkspace?.id, activeWorkspace?.base_currency, activeWorkspace?.workspace_type])
 
   // Handle Escape key and lock background scrolling while open.
   useEffect(() => {
@@ -120,10 +186,72 @@ export function AddAccountDrawer({ open, onClose }: AddAccountDrawerProps) {
 
   if (!open) return null
 
-  const effectiveVisibility: AccountVisibility = isPersonalWorkspace ? 'personal' : visibility
+  const effectiveVisibility: AccountVisibility = isEditing && account
+    ? account.visibility
+    : isPersonalWorkspace
+      ? 'personal'
+      : visibility
   const symbol = currencySymbol(currencyCode).trim()
   const parsedBalance = parseSignedBalanceMinor(balanceText)
+  const parsedCreditLimit = parsePositiveLimitMinor(creditLimitText)
+  const isCreditCard = accountType === 'credit_card'
   const isDebtType = accountType === 'credit_card' || accountType === 'loan'
+
+  const invalidateWorkspaceQueries = async (workspaceId: string) => {
+    await Promise.all([
+      queryClient.invalidateQueries({
+        queryKey: workspaceQueryKeys.accounts(workspaceId),
+      }),
+      queryClient.invalidateQueries({
+        queryKey: workspaceQueryKeys.dashboard(workspaceId),
+      }),
+      queryClient.invalidateQueries({
+        queryKey: workspaceQueryKeys.transactions(workspaceId),
+      }),
+    ])
+  }
+
+  const saveCreditCardDetails = async (
+    accountId: string,
+    householdId: string,
+    hasExisting: boolean,
+    limitMinor: number,
+  ): Promise<string | null> => {
+    if (!supabase) return 'Supabase client is not ready.'
+    const payload = {
+      credit_limit_minor: limitMinor,
+      statement_closing_day: statementClosingDay,
+      payment_due_day: paymentDueDay,
+    }
+
+    if (hasExisting) {
+      const { error } = await supabase
+        .from('credit_card_details')
+        .update(payload)
+        .eq('account_id', accountId)
+        .eq('household_id', householdId)
+      return error ? error.message : null
+    }
+
+    const { error } = await supabase.from('credit_card_details').insert({
+      account_id: accountId,
+      household_id: householdId,
+      ...payload,
+    })
+    if (!error) return null
+
+    // If a row already exists concurrently, update it with only the updatable columns.
+    if (error.code === '23505') {
+      const { error: updateError } = await supabase
+        .from('credit_card_details')
+        .update(payload)
+        .eq('account_id', accountId)
+        .eq('household_id', householdId)
+      return updateError ? updateError.message : null
+    }
+
+    return error.message
+  }
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -145,7 +273,7 @@ export function AddAccountDrawer({ open, onClose }: AddAccountDrawerProps) {
     }
 
     const normalizedCurrency = currencyCode.trim().toUpperCase()
-    if (!/^[A-Z]{3}$/.test(normalizedCurrency)) {
+    if (!isEditing && !/^[A-Z]{3}$/.test(normalizedCurrency)) {
       setFormError('Choose a valid 3-letter currency code.')
       return
     }
@@ -171,24 +299,109 @@ export function AddAccountDrawer({ open, onClose }: AddAccountDrawerProps) {
       return
     }
 
+    if (isCreditCard) {
+      if (parsedCreditLimit.tooLarge) {
+        setFormError('That credit limit is too large.')
+        return
+      }
+      const existingHasDetails = Boolean(account?.credit_card_details)
+      if (!parsedCreditLimit.empty && parsedCreditLimit.minor === null) {
+        setFormError('Enter a valid credit limit greater than zero.')
+        return
+      }
+      if (parsedCreditLimit.empty && existingHasDetails) {
+        setFormError('Enter a credit limit greater than zero.')
+        return
+      }
+      if (
+        !Number.isInteger(statementClosingDay) ||
+        statementClosingDay < 1 ||
+        statementClosingDay > 31
+      ) {
+        setFormError('Statement closing day must be between 1 and 31.')
+        return
+      }
+      if (!Number.isInteger(paymentDueDay) || paymentDueDay < 1 || paymentDueDay > 31) {
+        setFormError('Payment due day must be between 1 and 31.')
+        return
+      }
+    }
+
     setSubmitting(true)
     setFormError(null)
 
-    const { error } = await supabase.from('accounts').insert({
-      household_id: activeWorkspace.id,
-      name: trimmedName,
-      account_type: accountType,
-      visibility: effectiveVisibility,
-      owner_user_id: effectiveVisibility === 'personal' ? user.id : null,
-      currency_code: normalizedCurrency,
-      opening_balance_minor: parsedBalance.minor,
-      institution_name: trimmedInstitution || null,
-      last_four: trimmedLastFour || null,
-    })
+    if (isEditing && account) {
+      const nextInstitution = trimmedInstitution || null
+      const nextLastFour = trimmedLastFour || null
+      const accountFieldsChanged =
+        trimmedName !== account.name ||
+        nextInstitution !== (account.institution_name ?? null) ||
+        nextLastFour !== (account.last_four ?? null) ||
+        parsedBalance.minor !== Number(account.opening_balance_minor ?? 0)
 
-    if (error) {
+      if (accountFieldsChanged) {
+        const { error: rpcError } = await supabase.rpc('update_account_details', {
+          p_account_id: account.id,
+          p_name: trimmedName,
+          p_institution_name: nextInstitution,
+          p_last_four: nextLastFour,
+          p_opening_balance_minor: parsedBalance.minor,
+        })
+
+        if (rpcError) {
+          const isRlsError =
+            rpcError.code === '42501' || rpcError.message.toLowerCase().includes('permission')
+          setFormError(
+            isRlsError && !isPersonalWorkspace
+              ? 'Only owners and admins can edit shared accounts in this Family workspace.'
+              : rpcError.message,
+          )
+          setSubmitting(false)
+          return
+        }
+      }
+
+      if (isCreditCard && parsedCreditLimit.minor !== null) {
+        const cardError = await saveCreditCardDetails(
+          account.id,
+          activeWorkspace.id,
+          Boolean(account.credit_card_details),
+          parsedCreditLimit.minor,
+        )
+        if (cardError) {
+          await invalidateWorkspaceQueries(activeWorkspace.id)
+          setFormError(`Could not save credit card settings: ${cardError}`)
+          setSubmitting(false)
+          return
+        }
+      }
+
+      await invalidateWorkspaceQueries(activeWorkspace.id)
+      setSubmitting(false)
+      onClose()
+      return
+    }
+
+    const { data: created, error } = await supabase
+      .from('accounts')
+      .insert({
+        household_id: activeWorkspace.id,
+        name: trimmedName,
+        account_type: accountType,
+        visibility: effectiveVisibility,
+        owner_user_id: effectiveVisibility === 'personal' ? user.id : null,
+        currency_code: normalizedCurrency,
+        opening_balance_minor: parsedBalance.minor,
+        institution_name: trimmedInstitution || null,
+        last_four: trimmedLastFour || null,
+      })
+      .select('id')
+      .single()
+
+    if (error || !created) {
       const isRlsError =
-        error.code === '42501' || error.message.toLowerCase().includes('row-level security')
+        error?.code === '42501' ||
+        error?.message.toLowerCase().includes('row-level security')
       if (isRlsError && !isPersonalWorkspace && effectiveVisibility === 'personal') {
         setFormError(
           'Personal accounts cannot be created in a Family workspace. Switch visibility to Shared or add it in your Personal workspace.',
@@ -198,24 +411,30 @@ export function AddAccountDrawer({ open, onClose }: AddAccountDrawerProps) {
           'Only owners and admins can add shared accounts in this Family workspace.',
         )
       } else {
-        setFormError(error.message)
+        setFormError(error?.message ?? 'Could not create account. Please try again.')
       }
       setSubmitting(false)
       return
     }
 
-    await Promise.all([
-      queryClient.invalidateQueries({
-        queryKey: workspaceQueryKeys.accounts(activeWorkspace.id),
-      }),
-      queryClient.invalidateQueries({
-        queryKey: workspaceQueryKeys.dashboard(activeWorkspace.id),
-      }),
-      queryClient.invalidateQueries({
-        queryKey: workspaceQueryKeys.transactions(activeWorkspace.id),
-      }),
-    ])
+    if (isCreditCard && parsedCreditLimit.minor !== null) {
+      const cardError = await saveCreditCardDetails(
+        created.id,
+        activeWorkspace.id,
+        false,
+        parsedCreditLimit.minor,
+      )
+      if (cardError) {
+        await invalidateWorkspaceQueries(activeWorkspace.id)
+        setFormError(
+          `Account created, but credit card settings could not be saved: ${cardError}`,
+        )
+        setSubmitting(false)
+        return
+      }
+    }
 
+    await invalidateWorkspaceQueries(activeWorkspace.id)
     setSubmitting(false)
     onClose()
   }
@@ -224,7 +443,7 @@ export function AddAccountDrawer({ open, onClose }: AddAccountDrawerProps) {
     <div className="fixed inset-0 z-50 flex justify-end">
       <button
         type="button"
-        aria-label="Close add account drawer"
+        aria-label={isEditing ? 'Close edit account drawer' : 'Close add account drawer'}
         disabled={submitting}
         onClick={onClose}
         className="fixed inset-0 bg-ink/30 backdrop-blur-[2px] transition-opacity"
@@ -239,7 +458,7 @@ export function AddAccountDrawer({ open, onClose }: AddAccountDrawerProps) {
         <div className="flex items-center justify-between border-b border-outline px-5 py-4">
           <div>
             <h2 id={titleId} className="text-lg font-bold tracking-tight text-ink">
-              Add account
+              {isEditing ? 'Edit account' : 'Add account'}
             </h2>
             {activeWorkspace && (
               <p className="text-xs font-medium text-ink-soft">{activeWorkspace.name}</p>
@@ -282,55 +501,71 @@ export function AddAccountDrawer({ open, onClose }: AddAccountDrawerProps) {
             </div>
 
             {/* Account type & Currency */}
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div>
-                <label
-                  htmlFor={typeSelectId}
-                  className="mb-1.5 block text-xs font-bold uppercase tracking-[0.06em] text-ink-soft"
-                >
-                  Account type
-                </label>
-                <select
-                  id={typeSelectId}
-                  value={accountType}
-                  onChange={(event) => {
-                    setAccountType(event.target.value as AccountType)
-                    if (formError) setFormError(null)
-                  }}
-                  className="input-surface"
-                >
-                  {ACCOUNT_TYPES.map((type) => (
-                    <option key={type} value={type}>
-                      {formatAccountType(type)}
-                    </option>
-                  ))}
-                </select>
+            {isEditing ? (
+              <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-outline bg-canvas/70 px-3.5 py-2.5 text-xs text-ink-soft">
+                <Lock className="h-3.5 w-3.5 shrink-0" />
+                <span className="font-semibold text-ink">{formatAccountType(accountType)}</span>
+                <span aria-hidden="true">·</span>
+                <span className="font-semibold text-ink">{currencyLabel(currencyCode)}</span>
+                <span aria-hidden="true">·</span>
+                <span className="font-semibold text-ink">
+                  {effectiveVisibility === 'shared' ? 'Shared' : 'Personal'}
+                </span>
+                <span className="w-full text-[11px] text-ink-soft">
+                  Account type, currency, and visibility cannot be changed after creation.
+                </span>
               </div>
+            ) : (
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div>
+                  <label
+                    htmlFor={typeSelectId}
+                    className="mb-1.5 block text-xs font-bold uppercase tracking-[0.06em] text-ink-soft"
+                  >
+                    Account type
+                  </label>
+                  <select
+                    id={typeSelectId}
+                    value={accountType}
+                    onChange={(event) => {
+                      setAccountType(event.target.value as AccountType)
+                      if (formError) setFormError(null)
+                    }}
+                    className="input-surface"
+                  >
+                    {ACCOUNT_TYPES.map((type) => (
+                      <option key={type} value={type}>
+                        {formatAccountType(type)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
 
-              <div>
-                <label
-                  htmlFor={currencySelectId}
-                  className="mb-1.5 block text-xs font-bold uppercase tracking-[0.06em] text-ink-soft"
-                >
-                  Currency
-                </label>
-                <select
-                  id={currencySelectId}
-                  value={currencyCode}
-                  onChange={(event) => {
-                    setCurrencyCode(event.target.value)
-                    if (formError) setFormError(null)
-                  }}
-                  className="input-surface"
-                >
-                  {currencyOptions.map((code) => (
-                    <option key={code} value={code}>
-                      {currencyLabel(code)}
-                    </option>
-                  ))}
-                </select>
+                <div>
+                  <label
+                    htmlFor={currencySelectId}
+                    className="mb-1.5 block text-xs font-bold uppercase tracking-[0.06em] text-ink-soft"
+                  >
+                    Currency
+                  </label>
+                  <select
+                    id={currencySelectId}
+                    value={currencyCode}
+                    onChange={(event) => {
+                      setCurrencyCode(event.target.value)
+                      if (formError) setFormError(null)
+                    }}
+                    className="input-surface"
+                  >
+                    {currencyOptions.map((code) => (
+                      <option key={code} value={code}>
+                        {currencyLabel(code)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
-            </div>
+            )}
 
             {/* Opening balance (flex wrapper with currency prefix + borderless input) */}
             <div>
@@ -373,82 +608,182 @@ export function AddAccountDrawer({ open, onClose }: AddAccountDrawerProps) {
               )}
             </div>
 
-            {/* Visibility */}
-            <div>
-              <div className="mb-1.5 flex items-center justify-between gap-2">
-                <span className="text-xs font-bold uppercase tracking-[0.06em] text-ink-soft">
-                  Visibility
-                </span>
-                {isPersonalWorkspace && (
-                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-ink-soft">
-                    <Lock className="h-3 w-3" />
-                    Locked to personal
-                  </span>
-                )}
-              </div>
+            {/* Credit card details */}
+            {isCreditCard && (
+              <div className="space-y-4 rounded-2xl border border-violet-200/80 bg-violet-50/40 p-4">
+                <div>
+                  <p className="text-xs font-extrabold uppercase tracking-[0.06em] text-violet-accent">
+                    Credit card details
+                  </p>
+                  <p className="mt-0.5 text-xs text-ink-soft">
+                    Set your limit and billing cycle for utilization tracking and reminders.
+                  </p>
+                </div>
 
-              {isPersonalWorkspace ? (
-                <div className="flex items-center gap-2.5 rounded-2xl border border-outline bg-canvas/70 px-3.5 py-2.5 text-sm">
-                  <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-sky-100 text-sky-900">
-                    <UserRound className="h-4 w-4" />
-                  </span>
-                  <div>
-                    <p className="font-semibold text-ink">Personal</p>
-                    <p className="text-xs text-ink-soft">
-                      Accounts in your Personal workspace are private to you.
+                <div>
+                  <label
+                    htmlFor={creditLimitInputId}
+                    className="mb-1.5 block text-xs font-bold uppercase tracking-[0.06em] text-ink-soft"
+                  >
+                    Credit limit
+                  </label>
+                  <div className="input-surface flex items-center gap-2.5 px-4 py-3">
+                    <span
+                      aria-hidden="true"
+                      className="shrink-0 select-none text-lg font-extrabold leading-none text-ink-soft"
+                    >
+                      {symbol}
+                    </span>
+                    <input
+                      id={creditLimitInputId}
+                      type="text"
+                      inputMode="decimal"
+                      placeholder="1,00,000"
+                      value={creditLimitText}
+                      onChange={(event) => {
+                        setCreditLimitText(event.target.value)
+                        if (formError) setFormError(null)
+                      }}
+                      className="w-full min-w-0 bg-transparent text-lg font-bold leading-none tracking-tight text-ink outline-none placeholder:text-[#8f8db4]"
+                    />
+                  </div>
+                  {parsedCreditLimit.tooLarge && (
+                    <p className="mt-1.5 text-xs font-medium text-negative">
+                      That credit limit is too large.
                     </p>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <label
+                      htmlFor={closingDaySelectId}
+                      className="mb-1.5 block text-xs font-bold uppercase tracking-[0.06em] text-ink-soft"
+                    >
+                      Statement closing day
+                    </label>
+                    <select
+                      id={closingDaySelectId}
+                      value={statementClosingDay}
+                      onChange={(event) => {
+                        setStatementClosingDay(Number(event.target.value))
+                        if (formError) setFormError(null)
+                      }}
+                      className="input-surface"
+                    >
+                      {DAY_OPTIONS.map((day) => (
+                        <option key={day} value={day}>
+                          {formatOrdinalDay(day)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor={dueDaySelectId}
+                      className="mb-1.5 block text-xs font-bold uppercase tracking-[0.06em] text-ink-soft"
+                    >
+                      Payment due day
+                    </label>
+                    <select
+                      id={dueDaySelectId}
+                      value={paymentDueDay}
+                      onChange={(event) => {
+                        setPaymentDueDay(Number(event.target.value))
+                        if (formError) setFormError(null)
+                      }}
+                      className="input-surface"
+                    >
+                      {DAY_OPTIONS.map((day) => (
+                        <option key={day} value={day}>
+                          {formatOrdinalDay(day)}
+                        </option>
+                      ))}
+                    </select>
                   </div>
                 </div>
-              ) : (
-                <>
-                  <div
-                    role="radiogroup"
-                    aria-label="Account visibility"
-                    className="grid grid-cols-2 gap-1 rounded-2xl bg-canvas p-1 ring-1 ring-outline"
-                  >
-                    {VISIBILITY_OPTIONS.map((option) => {
-                      const isSelected = visibility === option.value
-                      return (
-                        <button
-                          key={option.value}
-                          type="button"
-                          role="radio"
-                          aria-checked={isSelected}
-                          onClick={() => {
-                            setVisibility(option.value)
-                            if (formError) setFormError(null)
-                          }}
-                          className={`inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-sm font-semibold transition ${
-                            isSelected
-                              ? 'gradient-primary text-white shadow-xs'
-                              : 'text-ink-soft hover:text-ink'
-                          }`}
-                        >
-                          {option.value === 'shared' ? (
-                            <Users className="h-4 w-4" />
-                          ) : (
-                            <UserRound className="h-4 w-4" />
-                          )}
-                          <span>{option.label}</span>
-                        </button>
-                      )
-                    })}
-                  </div>
-                  <p className="mt-1.5 text-xs text-ink-soft">
-                    {VISIBILITY_OPTIONS.find((o) => o.value === visibility)?.description}
-                  </p>
-                  {visibility === 'personal' && (
-                    <div className="mt-2 flex items-start gap-2 rounded-2xl bg-violet-50/80 px-3.5 py-2.5 text-xs text-ink-soft">
-                      <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-violet-accent" />
-                      <span>
-                        Family workspace rules only permit creating shared accounts. For private
-                        accounts, switch to your Personal workspace.
-                      </span>
-                    </div>
+              </div>
+            )}
+
+            {/* Visibility (create mode only — immutable on edit) */}
+            {!isEditing && (
+              <div>
+                <div className="mb-1.5 flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold uppercase tracking-[0.06em] text-ink-soft">
+                    Visibility
+                  </span>
+                  {isPersonalWorkspace && (
+                    <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-ink-soft">
+                      <Lock className="h-3 w-3" />
+                      Locked to personal
+                    </span>
                   )}
-                </>
-              )}
-            </div>
+                </div>
+
+                {isPersonalWorkspace ? (
+                  <div className="flex items-center gap-2.5 rounded-2xl border border-outline bg-canvas/70 px-3.5 py-2.5 text-sm">
+                    <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-sky-100 text-sky-900">
+                      <UserRound className="h-4 w-4" />
+                    </span>
+                    <div>
+                      <p className="font-semibold text-ink">Personal</p>
+                      <p className="text-xs text-ink-soft">
+                        Accounts in your Personal workspace are private to you.
+                      </p>
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    <div
+                      role="radiogroup"
+                      aria-label="Account visibility"
+                      className="grid grid-cols-2 gap-1 rounded-2xl bg-canvas p-1 ring-1 ring-outline"
+                    >
+                      {VISIBILITY_OPTIONS.map((option) => {
+                        const isSelected = visibility === option.value
+                        return (
+                          <button
+                            key={option.value}
+                            type="button"
+                            role="radio"
+                            aria-checked={isSelected}
+                            onClick={() => {
+                              setVisibility(option.value)
+                              if (formError) setFormError(null)
+                            }}
+                            className={`inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-sm font-semibold transition ${
+                              isSelected
+                                ? 'gradient-primary text-white shadow-xs'
+                                : 'text-ink-soft hover:text-ink'
+                            }`}
+                          >
+                            {option.value === 'shared' ? (
+                              <Users className="h-4 w-4" />
+                            ) : (
+                              <UserRound className="h-4 w-4" />
+                            )}
+                            <span>{option.label}</span>
+                          </button>
+                        )
+                      })}
+                    </div>
+                    <p className="mt-1.5 text-xs text-ink-soft">
+                      {VISIBILITY_OPTIONS.find((o) => o.value === visibility)?.description}
+                    </p>
+                    {visibility === 'personal' && (
+                      <div className="mt-2 flex items-start gap-2 rounded-2xl bg-violet-50/80 px-3.5 py-2.5 text-xs text-ink-soft">
+                        <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-violet-accent" />
+                        <span>
+                          Family workspace rules only permit creating shared accounts. For private
+                          accounts, switch to your Personal workspace.
+                        </span>
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
 
             {/* Optional Institution name & Last 4 digits */}
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
@@ -497,6 +832,13 @@ export function AddAccountDrawer({ open, onClose }: AddAccountDrawerProps) {
               </div>
             </div>
 
+            {isEditing && (
+              <p className="text-xs text-ink-soft">
+                Changes to account details are recorded in the account audit history. Existing
+                entries stay as they are.
+              </p>
+            )}
+
             {formError && (
               <div
                 role="alert"
@@ -519,11 +861,11 @@ export function AddAccountDrawer({ open, onClose }: AddAccountDrawerProps) {
             </button>
             <button
               type="submit"
-              disabled={submitting || parsedBalance.tooLarge}
+              disabled={submitting || parsedBalance.tooLarge || parsedCreditLimit.tooLarge}
               className="btn-gradient inline-flex flex-1 items-center justify-center gap-2 rounded-full px-5 py-2.5 text-sm font-semibold"
             >
               {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
-              <span>{submitting ? 'Saving…' : 'Save account'}</span>
+              <span>{submitting ? 'Saving…' : isEditing ? 'Save changes' : 'Save account'}</span>
             </button>
           </div>
         </form>

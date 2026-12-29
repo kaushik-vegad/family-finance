@@ -40,6 +40,7 @@ export const workspaceQueryKeys = {
   transactions: (workspaceId: string) => ['transactions', workspaceId] as const,
   accounts: (workspaceId: string) => ['accounts', workspaceId] as const,
   dashboard: (workspaceId: string) => ['dashboard', workspaceId] as const,
+  categories: (workspaceId: string) => ['categories', workspaceId] as const,
 }
 
 const WorkspaceContext = createContext<WorkspaceContextValue | null>(null)
