@@ -89,6 +89,12 @@ export function AccountsPage() {
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [editingAccount, setEditingAccount] = useState<AccountBalanceRow | null>(null)
 
+  const canCreateAccount =
+    Boolean(activeWorkspace) &&
+    (isPersonalWorkspace
+      ? memberRole === 'owner'
+      : memberRole === 'owner' || memberRole === 'admin')
+
   const canEditAccount = (account: AccountBalanceRow): boolean => {
     if (isPersonalWorkspace) {
       return memberRole === 'owner' && account.owner_user_id === user?.id
@@ -150,14 +156,16 @@ export function AccountsPage() {
           <span className="rounded-full border border-outline bg-white px-3 py-1 text-xs font-semibold text-ink-soft tabular-nums">
             {accounts.length} {accounts.length === 1 ? 'account' : 'accounts'}
           </span>
-          <button
-            type="button"
-            onClick={openAddDrawer}
-            className="btn-gradient inline-flex shrink-0 items-center gap-1.5 rounded-full px-4 py-2 text-sm font-semibold whitespace-nowrap"
-          >
-            <Plus className="h-4 w-4" />
-            <span>Add Account</span>
-          </button>
+          {canCreateAccount && (
+            <button
+              type="button"
+              onClick={openAddDrawer}
+              className="btn-gradient inline-flex shrink-0 items-center gap-1.5 rounded-full px-4 py-2 text-sm font-semibold whitespace-nowrap"
+            >
+              <Plus className="h-4 w-4" />
+              <span>Add Account</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -223,16 +231,20 @@ export function AccountsPage() {
           </div>
           <h2 className="mt-3 text-base font-semibold text-ink">No accounts yet</h2>
           <p className="mt-1 text-sm text-ink-soft">
-            Add a bank account, cash wallet, or credit card to start tracking balances.
+            {canCreateAccount
+              ? 'Add a bank account, cash wallet, or credit card to start tracking balances.'
+              : 'Ask a workspace owner or admin to add shared accounts.'}
           </p>
-          <button
-            type="button"
-            onClick={openAddDrawer}
-            className="btn-gradient mt-5 inline-flex items-center gap-1.5 rounded-full px-5 py-2.5 text-sm font-semibold"
-          >
-            <Plus className="h-4 w-4" />
-            <span>Add Account</span>
-          </button>
+          {canCreateAccount && (
+            <button
+              type="button"
+              onClick={openAddDrawer}
+              className="btn-gradient mt-5 inline-flex items-center gap-1.5 rounded-full px-5 py-2.5 text-sm font-semibold"
+            >
+              <Plus className="h-4 w-4" />
+              <span>Add Account</span>
+            </button>
+          )}
         </div>
       ) : (
         <div className="card-surface overflow-hidden">

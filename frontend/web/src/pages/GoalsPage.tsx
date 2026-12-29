@@ -24,6 +24,7 @@ import type {
   GoalStatus,
   PlanScope,
 } from '../lib/database.types'
+import { todayIstIso } from '../lib/dateUtils'
 import { currencySymbol, formatMoney } from '../lib/moneyFormat'
 import { supabase } from '../lib/supabase'
 import { useWorkspaceAccounts, type AccountBalanceRow } from '../lib/workspaceData'
@@ -50,14 +51,6 @@ const dateFormatter = new Intl.DateTimeFormat('en-IN', {
   month: 'short',
   year: 'numeric',
 })
-
-function todayIsoDate(): string {
-  const now = new Date()
-  const year = now.getFullYear()
-  const month = String(now.getMonth() + 1).padStart(2, '0')
-  const day = String(now.getDate()).padStart(2, '0')
-  return `${year}-${month}-${day}`
-}
 
 function formatGoalDate(dateStr: string | null): string {
   if (!dateStr) return 'No target date'
@@ -484,7 +477,7 @@ function ContributionDrawer({
   const noteInputId = useId()
 
   const [amountText, setAmountText] = useState('')
-  const [contributionDate, setContributionDate] = useState(() => todayIsoDate())
+  const [contributionDate, setContributionDate] = useState(() => todayIstIso())
   const [noteText, setNoteText] = useState('')
   const [fromAccountId, setFromAccountId] = useState('')
   const [method, setMethod] = useState<GoalContributionMethod>('set_aside')
@@ -517,7 +510,7 @@ function ContributionDrawer({
   useEffect(() => {
     if (!open || !goalView) return
     setAmountText('')
-    setContributionDate(todayIsoDate())
+    setContributionDate(todayIstIso())
     setNoteText('')
     setMethod('set_aside')
     setFromAccountId(sourceAccounts[0]?.id ?? '')
@@ -611,7 +604,7 @@ function ContributionDrawer({
       const { error } = await supabase.rpc('record_goal_contribution', {
         p_goal_id: goal.id,
         p_amount_minor: amountMinor,
-        p_contribution_date: contributionDate || todayIsoDate(),
+        p_contribution_date: contributionDate || todayIstIso(),
         p_note: noteText.trim() || null,
         p_method: selectedSource ? method : null,
         p_from_account_id: selectedSource ? selectedSource.id : null,

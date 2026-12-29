@@ -11,6 +11,7 @@ import {
   transferLabel,
 } from '../lib/accountRules'
 import type { TransactionType } from '../lib/database.types'
+import { todayIstIso, yesterdayIstIso } from '../lib/dateUtils'
 import { currencySymbol, formatMoney } from '../lib/moneyFormat'
 import { supabase } from '../lib/supabase'
 import {
@@ -34,23 +35,6 @@ const ENTRY_TABS: { value: TransactionType; label: string }[] = [
   { value: 'income', label: 'Income' },
   { value: 'transfer', label: 'Transfer' },
 ]
-
-function toLocalIsoDate(date: Date): string {
-  const year = date.getFullYear()
-  const month = String(date.getMonth() + 1).padStart(2, '0')
-  const day = String(date.getDate()).padStart(2, '0')
-  return `${year}-${month}-${day}`
-}
-
-function getTodayIso(): string {
-  return toLocalIsoDate(new Date())
-}
-
-function getYesterdayIso(): string {
-  const date = new Date()
-  date.setDate(date.getDate() - 1)
-  return toLocalIsoDate(date)
-}
 
 function parseAmountMinor(raw: string): number | null {
   const cleaned = raw.replace(/,/g, '').trim()
@@ -115,7 +99,7 @@ export function AddTransactionDrawer({ open, onClose }: AddTransactionDrawerProp
   const [category, setCategory] = useState('')
   const [accountId, setAccountId] = useState('')
   const [targetAccountId, setTargetAccountId] = useState('')
-  const [transactionDate, setTransactionDate] = useState(getTodayIso)
+  const [transactionDate, setTransactionDate] = useState(() => todayIstIso())
   const [description, setDescription] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
@@ -134,13 +118,14 @@ export function AddTransactionDrawer({ open, onClose }: AddTransactionDrawerProp
         workspaceTransactions,
         categoryKind,
         kindCategories.map((item) => item.name),
+        user?.id,
         6,
       ),
-    [workspaceTransactions, categoryKind, kindCategories],
+    [workspaceTransactions, categoryKind, kindCategories, user?.id],
   )
 
-  const todayIso = getTodayIso()
-  const yesterdayIso = getYesterdayIso()
+  const todayIso = todayIstIso()
+  const yesterdayIso = yesterdayIstIso()
 
   const sourceAccounts = useMemo(
     () => accountsForEntry(entryType, accounts),
@@ -168,7 +153,7 @@ export function AddTransactionDrawer({ open, onClose }: AddTransactionDrawerProp
     setEntryType('expense')
     setAmountText('')
     setCategory('')
-    setTransactionDate(getTodayIso())
+    setTransactionDate(todayIstIso())
     setDescription('')
     setFormError(null)
     setSubmitting(false)

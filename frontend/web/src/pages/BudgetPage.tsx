@@ -16,6 +16,7 @@ import { CategoryPicker } from '../components/CategoryPicker'
 import { useAuth } from '../contexts/AuthContext'
 import { useWorkspace, workspaceQueryKeys } from '../contexts/WorkspaceContext'
 import type { Database, PlanScope } from '../lib/database.types'
+import { currentMonthStartIst, daysInMonth, istDayOfMonth } from '../lib/dateUtils'
 import { currencySymbol, formatMoney } from '../lib/moneyFormat'
 import { supabase } from '../lib/supabase'
 import {
@@ -56,18 +57,13 @@ interface BudgetRowView {
   txCount: number
   ratio: number
   isOver: boolean
-  isNear: boolean
+  isHeadingOver: boolean
 }
 
 const monthLabelFormatter = new Intl.DateTimeFormat('en-IN', {
   month: 'long',
   year: 'numeric',
 })
-
-function startOfCurrentMonth(): Date {
-  const now = new Date()
-  return new Date(now.getFullYear(), now.getMonth(), 1)
-}
 
 function shiftMonth(month: Date, delta: number): Date {
   return new Date(month.getFullYear(), month.getMonth() + delta, 1)
@@ -458,8 +454,8 @@ export function BudgetPage() {
   const planScope: PlanScope =
     activeWorkspace?.workspace_type === 'personal' ? 'personal' : 'family'
 
-  const currentMonth = useMemo(() => startOfCurrentMonth(), [])
-  const [selectedMonth, setSelectedMonth] = useState<Date>(() => startOfCurrentMonth())
+  const currentMonth = useMemo(() => currentMonthStartIst(), [])
+  const [selectedMonth, setSelectedMonth] = useState<Date>(() => currentMonthStartIst())
 
   const monthStart = toMonthStartIso(selectedMonth)
   const monthPrefix = toMonthPrefix(selectedMonth)
@@ -602,12 +598,17 @@ export function BudgetPage() {
         transactions,
         'expense',
         expenseCategories.map((cat) => cat.name),
+        user?.id,
         6,
       ),
-    [transactions, expenseCategories],
+    [transactions, expenseCategories, user?.id],
   )
 
   const budgetRows = useMemo<BudgetRowView[]>(() => {
+    const todayDay = istDayOfMonth()
+    const totalDays = daysInMonth(selectedMonth.getFullYear(), selectedMonth.getMonth() + 1)
+    const progress = totalDays > 0 ? todayDay / totalDays : 0
+
     return scopedBudgets.map((budget) => {
       const limitMinor = Math.max(0, Number(budget.limit_minor ?? 0))
       const spend = spendingByCategory.get(normalizeCategory(budget.category_name))
@@ -616,7 +617,16 @@ export function BudgetPage() {
       const remainingMinor = limitMinor - spentMinor
       const ratio = limitMinor > 0 ? spentMinor / limitMinor : 0
       const isOver = spentMinor > limitMinor
-      const isNear = !isOver && ratio >= 0.85
+      // Matches Flutter paceState() in frontend/app/lib/models/budget_view.dart.
+      const evenPace = limitMinor * progress
+      const projected = progress > 0 ? spentMinor * (totalDays / todayDay) : 0
+      const isHeadingOver =
+        !isOver &&
+        isCurrentMonth &&
+        todayDay >= 3 &&
+        limitMinor > 0 &&
+        spentMinor > evenPace * 1.1 &&
+        projected > limitMinor
       return {
         budget,
         limitMinor,
@@ -625,10 +635,10 @@ export function BudgetPage() {
         txCount,
         ratio,
         isOver,
-        isNear,
+        isHeadingOver,
       }
     })
-  }, [scopedBudgets, spendingByCategory])
+  }, [scopedBudgets, spendingByCategory, isCurrentMonth, selectedMonth])
 
   const unbudgetedCategories = useMemo(() => {
     const budgetedKeys = new Set(scopedBudgets.map((b) => normalizeCategory(b.category_name)))
@@ -756,7 +766,7 @@ export function BudgetPage() {
           {!isCurrentMonth && (
             <button
               type="button"
-              onClick={() => setSelectedMonth(startOfCurrentMonth())}
+              onClick={() => setSelectedMonth(currentMonthStartIst())}
               className="rounded-full border border-outline bg-white px-3 py-1.5 text-xs font-semibold text-ink-soft transition hover:border-violet-300 hover:text-ink"
             >
               This month
@@ -939,8 +949,16 @@ export function BudgetPage() {
 
           <ul className="divide-y divide-outline">
             {budgetRows.map((row) => {
-              const { budget, limitMinor, spentMinor, remainingMinor, txCount, ratio, isOver, isNear } =
-                row
+              const {
+                budget,
+                limitMinor,
+                spentMinor,
+                remainingMinor,
+                txCount,
+                ratio,
+                isOver,
+                isHeadingOver,
+              } = row
               const pct = Math.round(ratio * 100)
               const barWidth = Math.min(100, Math.max(0, ratio * 100))
               const allowDelete = canDeleteBudget(budget)
@@ -962,9 +980,9 @@ export function BudgetPage() {
                           <span className="inline-flex shrink-0 items-center rounded-full bg-rose-50 px-2.5 py-0.5 text-[11px] font-semibold text-negative ring-1 ring-rose-200 whitespace-nowrap">
                             Over budget
                           </span>
-                        ) : isNear ? (
+                        ) : isHeadingOver ? (
                           <span className="inline-flex shrink-0 items-center rounded-full bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800 ring-1 ring-amber-200 whitespace-nowrap">
-                            Near limit
+                            Heading over
                           </span>
                         ) : null}
                       </div>
@@ -1057,7 +1075,7 @@ export function BudgetPage() {
                       className={`h-full rounded-full transition-all duration-300 ${
                         isOver
                           ? 'bg-red-600'
-                          : isNear
+                          : isHeadingOver
                             ? 'bg-amber-500'
                             : 'gradient-primary'
                       }`}

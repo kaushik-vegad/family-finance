@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { workspaceQueryKeys } from '../contexts/WorkspaceContext'
 import type { CategoryKind, Database } from './database.types'
+import { shiftIsoDate, todayIstIso } from './dateUtils'
 import { supabase } from './supabase'
 import { fetchAllPages, fetchMemberNames, fetchReversedIds } from './transactionQueries'
 
@@ -233,17 +234,29 @@ export function findCategoryGroup(
   return trimmed || 'Other'
 }
 
+/**
+ * Ranks category names by the current user's non-reversal entries over the last
+ * 90 IST days, matching UsageRanking.fromRows in
+ * frontend/app/lib/models/usage_ranking.dart.
+ */
 export function rankCategoryNamesByUsage(
   transactions: TransactionRow[],
   kind: CategoryKind,
   availableNames: string[],
+  userId: string | undefined,
   limit = 6,
 ): string[] {
+  if (!userId) return availableNames.slice(0, limit)
+
+  const sinceIso = shiftIsoDate(todayIstIso(), -90)
   const counts = new Map<string, number>()
   const latestDate = new Map<string, string>()
 
   for (const tx of transactions) {
+    if (tx.reversal_of_id !== null) continue
+    if (tx.created_by !== userId) continue
     if (tx.transaction_type !== kind) continue
+    if (!tx.transaction_date || tx.transaction_date < sinceIso) continue
     const key = categoryKey(tx.category_name)
     if (!key) continue
     counts.set(key, (counts.get(key) ?? 0) + 1)

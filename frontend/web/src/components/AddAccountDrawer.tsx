@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { AlertCircle, Info, Loader2, Lock, UserRound, Users, X } from 'lucide-react'
-import { useEffect, useId, useMemo, useState, type FormEvent } from 'react'
+import { AlertCircle, Loader2, Lock, UserRound, Users, X } from 'lucide-react'
+import { useEffect, useId, useState, type FormEvent } from 'react'
 import { useAuth } from '../contexts/AuthContext'
 import { useWorkspace, workspaceQueryKeys } from '../contexts/WorkspaceContext'
 import { formatAccountType } from '../lib/accountRules'
@@ -16,35 +16,8 @@ interface AddAccountDrawerProps {
   account?: AccountBalanceRow | null
 }
 
-const ACCOUNT_TYPES: AccountType[] = [
-  'bank',
-  'cash',
-  'wallet',
-  'credit_card',
-  'investment',
-  'loan',
-  'receivable',
-  'other',
-]
-
-const COMMON_CURRENCIES = [
-  'INR',
-  'USD',
-  'EUR',
-  'GBP',
-  'JPY',
-  'CNY',
-  'AED',
-  'CAD',
-  'AUD',
-  'SGD',
-  'CHF',
-]
-
-const VISIBILITY_OPTIONS: { value: AccountVisibility; label: string; description: string }[] = [
-  { value: 'shared', label: 'Shared', description: 'Visible to family members' },
-  { value: 'personal', label: 'Personal', description: 'Only you' },
-]
+// Matches Flutter AccountDialog._types (loans, investments, and receivables require companion detail rows).
+const ACCOUNT_TYPES: AccountType[] = ['bank', 'credit_card', 'cash', 'wallet', 'other']
 
 const DAY_OPTIONS = Array.from({ length: 31 }, (_, index) => index + 1)
 
@@ -98,7 +71,6 @@ export function AddAccountDrawer({ open, onClose, account = null }: AddAccountDr
   const titleId = useId()
   const nameInputId = useId()
   const typeSelectId = useId()
-  const currencySelectId = useId()
   const balanceInputId = useId()
   const institutionInputId = useId()
   const lastFourInputId = useId()
@@ -109,13 +81,17 @@ export function AddAccountDrawer({ open, onClose, account = null }: AddAccountDr
   const isEditing = Boolean(account)
   const isPersonalWorkspace = activeWorkspace?.workspace_type === 'personal'
   const defaultCurrency = (activeWorkspace?.base_currency ?? 'INR').toUpperCase()
-  const defaultVisibility: AccountVisibility = isPersonalWorkspace ? 'personal' : 'shared'
+  const currencyCode = isEditing && account ? account.currency_code.toUpperCase() : defaultCurrency
+  const effectiveVisibility: AccountVisibility =
+    isEditing && account
+      ? account.visibility
+      : isPersonalWorkspace
+        ? 'personal'
+        : 'shared'
 
   const [name, setName] = useState('')
   const [accountType, setAccountType] = useState<AccountType>('bank')
-  const [currencyCode, setCurrencyCode] = useState(defaultCurrency)
   const [balanceText, setBalanceText] = useState('')
-  const [visibility, setVisibility] = useState<AccountVisibility>(defaultVisibility)
   const [institutionName, setInstitutionName] = useState('')
   const [lastFour, setLastFour] = useState('')
   const [creditLimitText, setCreditLimitText] = useState('')
@@ -124,20 +100,13 @@ export function AddAccountDrawer({ open, onClose, account = null }: AddAccountDr
   const [submitting, setSubmitting] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
 
-  const currencyOptions = useMemo(() => {
-    const base = defaultCurrency
-    return COMMON_CURRENCIES.includes(base) ? COMMON_CURRENCIES : [base, ...COMMON_CURRENCIES]
-  }, [defaultCurrency])
-
   // Reset form state each time the drawer opens, changes target account, or switches workspace.
   useEffect(() => {
     if (!open) return
     if (account) {
       setName(account.name)
       setAccountType(account.account_type)
-      setCurrencyCode(account.currency_code.toUpperCase())
       setBalanceText(formatPlainMinor(Number(account.opening_balance_minor ?? 0)))
-      setVisibility(account.visibility)
       setInstitutionName(account.institution_name ?? '')
       setLastFour(account.last_four ?? '')
       const details = account.credit_card_details
@@ -151,9 +120,7 @@ export function AddAccountDrawer({ open, onClose, account = null }: AddAccountDr
     } else {
       setName('')
       setAccountType('bank')
-      setCurrencyCode((activeWorkspace?.base_currency ?? 'INR').toUpperCase())
       setBalanceText('')
-      setVisibility(activeWorkspace?.workspace_type === 'personal' ? 'personal' : 'shared')
       setInstitutionName('')
       setLastFour('')
       setCreditLimitText('')
@@ -186,11 +153,6 @@ export function AddAccountDrawer({ open, onClose, account = null }: AddAccountDr
 
   if (!open) return null
 
-  const effectiveVisibility: AccountVisibility = isEditing && account
-    ? account.visibility
-    : isPersonalWorkspace
-      ? 'personal'
-      : visibility
   const symbol = currencySymbol(currencyCode).trim()
   const parsedBalance = parseSignedBalanceMinor(balanceText)
   const parsedCreditLimit = parsePositiveLimitMinor(creditLimitText)
@@ -283,7 +245,15 @@ export function AddAccountDrawer({ open, onClose, account = null }: AddAccountDr
       return
     }
     if (parsedBalance.minor === null) {
-      setFormError('Enter the opening balance as a number, or leave it blank for 0.')
+      setFormError(
+        !isEditing && isCreditCard
+          ? 'Enter what is owed right now, or 0.'
+          : 'Enter the opening balance as a number, or leave it blank for 0.',
+      )
+      return
+    }
+    if (!isEditing && isCreditCard && parsedBalance.minor < 0) {
+      setFormError('Enter what is owed as a positive amount.')
       return
     }
 
@@ -305,13 +275,20 @@ export function AddAccountDrawer({ open, onClose, account = null }: AddAccountDr
         return
       }
       const existingHasDetails = Boolean(account?.credit_card_details)
-      if (!parsedCreditLimit.empty && parsedCreditLimit.minor === null) {
-        setFormError('Enter a valid credit limit greater than zero.')
-        return
-      }
-      if (parsedCreditLimit.empty && existingHasDetails) {
-        setFormError('Enter a credit limit greater than zero.')
-        return
+      if (!isEditing) {
+        if (parsedCreditLimit.empty || parsedCreditLimit.minor === null) {
+          setFormError('Enter the credit limit.')
+          return
+        }
+      } else {
+        if (!parsedCreditLimit.empty && parsedCreditLimit.minor === null) {
+          setFormError('Enter a valid credit limit greater than zero.')
+          return
+        }
+        if (parsedCreditLimit.empty && existingHasDetails) {
+          setFormError('Enter a credit limit greater than zero.')
+          return
+        }
       }
       if (
         !Number.isInteger(statementClosingDay) ||
@@ -382,6 +359,10 @@ export function AddAccountDrawer({ open, onClose, account = null }: AddAccountDr
       return
     }
 
+    // Match Flutter AccountDialog: on create, a credit card's "owed right now" is negated.
+    const openingBalanceMinor =
+      isCreditCard && parsedBalance.minor > 0 ? -parsedBalance.minor : parsedBalance.minor
+
     const { data: created, error } = await supabase
       .from('accounts')
       .insert({
@@ -391,7 +372,7 @@ export function AddAccountDrawer({ open, onClose, account = null }: AddAccountDr
         visibility: effectiveVisibility,
         owner_user_id: effectiveVisibility === 'personal' ? user.id : null,
         currency_code: normalizedCurrency,
-        opening_balance_minor: parsedBalance.minor,
+        opening_balance_minor: openingBalanceMinor,
         institution_name: trimmedInstitution || null,
         last_four: trimmedLastFour || null,
       })
@@ -402,11 +383,7 @@ export function AddAccountDrawer({ open, onClose, account = null }: AddAccountDr
       const isRlsError =
         error?.code === '42501' ||
         error?.message.toLowerCase().includes('row-level security')
-      if (isRlsError && !isPersonalWorkspace && effectiveVisibility === 'personal') {
-        setFormError(
-          'Personal accounts cannot be created in a Family workspace. Switch visibility to Shared or add it in your Personal workspace.',
-        )
-      } else if (isRlsError && !isPersonalWorkspace) {
+      if (isRlsError && !isPersonalWorkspace) {
         setFormError(
           'Only owners and admins can add shared accounts in this Family workspace.',
         )
@@ -417,12 +394,12 @@ export function AddAccountDrawer({ open, onClose, account = null }: AddAccountDr
       return
     }
 
-    if (isCreditCard && parsedCreditLimit.minor !== null) {
+    if (isCreditCard) {
       const cardError = await saveCreditCardDetails(
         created.id,
         activeWorkspace.id,
         false,
-        parsedCreditLimit.minor,
+        parsedCreditLimit.minor!,
       )
       if (cardError) {
         await invalidateWorkspaceQueries(activeWorkspace.id)
@@ -542,27 +519,18 @@ export function AddAccountDrawer({ open, onClose, account = null }: AddAccountDr
                 </div>
 
                 <div>
-                  <label
-                    htmlFor={currencySelectId}
-                    className="mb-1.5 block text-xs font-bold uppercase tracking-[0.06em] text-ink-soft"
-                  >
-                    Currency
-                  </label>
-                  <select
-                    id={currencySelectId}
-                    value={currencyCode}
-                    onChange={(event) => {
-                      setCurrencyCode(event.target.value)
-                      if (formError) setFormError(null)
-                    }}
-                    className="input-surface"
-                  >
-                    {currencyOptions.map((code) => (
-                      <option key={code} value={code}>
-                        {currencyLabel(code)}
-                      </option>
-                    ))}
-                  </select>
+                  <div className="mb-1.5 flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold uppercase tracking-[0.06em] text-ink-soft">
+                      Currency
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-ink-soft">
+                      <Lock className="h-3 w-3" />
+                      Workspace
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2 rounded-2xl border border-outline bg-canvas/70 px-3.5 py-2.5 text-sm font-semibold text-ink">
+                    <span>{currencyLabel(currencyCode)}</span>
+                  </div>
                 </div>
               </div>
             )}
@@ -573,7 +541,7 @@ export function AddAccountDrawer({ open, onClose, account = null }: AddAccountDr
                 htmlFor={balanceInputId}
                 className="mb-1.5 block text-xs font-bold uppercase tracking-[0.06em] text-ink-soft"
               >
-                Opening balance
+                {!isEditing && isCreditCard ? 'Owed right now' : 'Opening balance'}
               </label>
               <div className="input-surface flex items-center gap-2.5 px-4 py-3">
                 <span
@@ -586,7 +554,7 @@ export function AddAccountDrawer({ open, onClose, account = null }: AddAccountDr
                   id={balanceInputId}
                   type="text"
                   inputMode="decimal"
-                  placeholder="0.00"
+                  placeholder={!isEditing && isCreditCard ? '0' : '0.00'}
                   value={balanceText}
                   onChange={(event) => {
                     setBalanceText(event.target.value)
@@ -599,11 +567,17 @@ export function AddAccountDrawer({ open, onClose, account = null }: AddAccountDr
                 <p className="mt-1.5 text-xs font-medium text-negative">
                   That opening balance is too large.
                 </p>
+              ) : !isEditing && isCreditCard && parsedBalance.minor !== null && parsedBalance.minor < 0 ? (
+                <p className="mt-1.5 text-xs font-medium text-negative">
+                  Enter what is owed as a positive amount.
+                </p>
               ) : (
                 <p className="mt-1.5 text-xs text-ink-soft">
-                  {isDebtType
-                    ? 'Leave blank for 0. Use a negative amount (e.g. -5000) for money owed.'
-                    : 'Leave blank for 0. Negative amounts are allowed.'}
+                  {!isEditing && isCreditCard
+                    ? 'Leave blank for 0. Enter what is owed as a positive amount (e.g. 5000) — it is stored as owed.'
+                    : isDebtType
+                      ? 'What the account owed when you started, as a negative amount (e.g. -5000).'
+                      : 'Leave blank for 0. Negative amounts are allowed.'}
                 </p>
               )}
             </div>
@@ -625,7 +599,7 @@ export function AddAccountDrawer({ open, onClose, account = null }: AddAccountDr
                     htmlFor={creditLimitInputId}
                     className="mb-1.5 block text-xs font-bold uppercase tracking-[0.06em] text-ink-soft"
                   >
-                    Credit limit
+                    Credit limit {!isEditing && <span className="text-negative">*</span>}
                   </label>
                   <div className="input-surface flex items-center gap-2.5 px-4 py-3">
                     <span
@@ -706,19 +680,17 @@ export function AddAccountDrawer({ open, onClose, account = null }: AddAccountDr
               </div>
             )}
 
-            {/* Visibility (create mode only — immutable on edit) */}
+            {/* Visibility (create mode only — strictly determined by workspace type) */}
             {!isEditing && (
               <div>
                 <div className="mb-1.5 flex items-center justify-between gap-2">
                   <span className="text-xs font-bold uppercase tracking-[0.06em] text-ink-soft">
                     Visibility
                   </span>
-                  {isPersonalWorkspace && (
-                    <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-ink-soft">
-                      <Lock className="h-3 w-3" />
-                      Locked to personal
-                    </span>
-                  )}
+                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-ink-soft">
+                    <Lock className="h-3 w-3" />
+                    {isPersonalWorkspace ? 'Locked to personal' : 'Locked to shared'}
+                  </span>
                 </div>
 
                 {isPersonalWorkspace ? (
@@ -734,53 +706,17 @@ export function AddAccountDrawer({ open, onClose, account = null }: AddAccountDr
                     </div>
                   </div>
                 ) : (
-                  <>
-                    <div
-                      role="radiogroup"
-                      aria-label="Account visibility"
-                      className="grid grid-cols-2 gap-1 rounded-2xl bg-canvas p-1 ring-1 ring-outline"
-                    >
-                      {VISIBILITY_OPTIONS.map((option) => {
-                        const isSelected = visibility === option.value
-                        return (
-                          <button
-                            key={option.value}
-                            type="button"
-                            role="radio"
-                            aria-checked={isSelected}
-                            onClick={() => {
-                              setVisibility(option.value)
-                              if (formError) setFormError(null)
-                            }}
-                            className={`inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-sm font-semibold transition ${
-                              isSelected
-                                ? 'gradient-primary text-white shadow-xs'
-                                : 'text-ink-soft hover:text-ink'
-                            }`}
-                          >
-                            {option.value === 'shared' ? (
-                              <Users className="h-4 w-4" />
-                            ) : (
-                              <UserRound className="h-4 w-4" />
-                            )}
-                            <span>{option.label}</span>
-                          </button>
-                        )
-                      })}
+                  <div className="flex items-center gap-2.5 rounded-2xl border border-outline bg-canvas/70 px-3.5 py-2.5 text-sm">
+                    <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-violet-100 text-violet-900">
+                      <Users className="h-4 w-4" />
+                    </span>
+                    <div>
+                      <p className="font-semibold text-ink">Shared</p>
+                      <p className="text-xs text-ink-soft">
+                        Everyone in this Family workspace can see it.
+                      </p>
                     </div>
-                    <p className="mt-1.5 text-xs text-ink-soft">
-                      {VISIBILITY_OPTIONS.find((o) => o.value === visibility)?.description}
-                    </p>
-                    {visibility === 'personal' && (
-                      <div className="mt-2 flex items-start gap-2 rounded-2xl bg-violet-50/80 px-3.5 py-2.5 text-xs text-ink-soft">
-                        <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-violet-accent" />
-                        <span>
-                          Family workspace rules only permit creating shared accounts. For private
-                          accounts, switch to your Personal workspace.
-                        </span>
-                      </div>
-                    )}
-                  </>
+                  </div>
                 )}
               </div>
             )}

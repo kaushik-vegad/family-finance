@@ -115,6 +115,15 @@ export function SpendPage() {
       .sort((a, b) => a.label.localeCompare(b.label))
   }, [memberNames, transactions, user?.id])
 
+  const renderEntryTitle = (tx: TransactionRow) => {
+    if (tx.transaction_type === 'transfer') {
+      const from = accountsById.get(tx.account_id)
+      const to = tx.transfer_account_id ? accountsById.get(tx.transfer_account_id) : undefined
+      return transferLabel(from?.account_type, to?.account_type)
+    }
+    return tx.category_name
+  }
+
   const filtered = useMemo(() => {
     const query = search.trim().toLowerCase()
     return transactions.filter((tx) => {
@@ -125,8 +134,9 @@ export function SpendPage() {
       const toAcctName = tx.transfer_account_id
         ? (accountsById.get(tx.transfer_account_id)?.name ?? '')
         : ''
+      const title = renderEntryTitle(tx)
       const creator = resolveMemberLabel(tx.created_by, memberNames, user?.id)
-      const haystack = `${tx.category_name} ${tx.description ?? ''} ${acctName} ${toAcctName} ${creator}`.toLowerCase()
+      const haystack = `${title} ${tx.category_name} ${tx.description ?? ''} ${acctName} ${toAcctName} ${creator}`.toLowerCase()
       return haystack.includes(query)
     })
   }, [accountsById, isFamily, memberFilter, memberNames, search, transactions, typeFilter, user?.id])
@@ -151,15 +161,6 @@ export function SpendPage() {
       return `${from?.name ?? 'Account'} → ${to?.name ?? 'Account'}`
     }
     return from?.name ?? 'Account'
-  }
-
-  const renderEntryTitle = (tx: TransactionRow) => {
-    if (tx.transaction_type === 'transfer') {
-      const from = accountsById.get(tx.account_id)
-      const to = tx.transfer_account_id ? accountsById.get(tx.transfer_account_id) : undefined
-      return tx.category_name || transferLabel(from?.account_type, to?.account_type)
-    }
-    return tx.category_name
   }
 
   return (
