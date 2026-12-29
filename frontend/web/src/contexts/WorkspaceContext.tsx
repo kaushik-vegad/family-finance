@@ -30,7 +30,7 @@ interface WorkspaceContextValue {
   loading: boolean
   error: string | null
   switchWorkspace: (workspaceId: string) => void
-  refreshWorkspaces: () => Promise<void>
+  refreshWorkspaces: (preferredWorkspaceId?: string) => Promise<void>
 }
 
 const STORAGE_KEY_PREFIX = 'family-finance:active-workspace:'
@@ -60,8 +60,16 @@ function writeStoredWorkspaceId(userId: string, workspaceId: string): void {
   }
 }
 
-function pickInitialWorkspaceId(memberships: WorkspaceMembership[], userId: string): string | null {
+function pickInitialWorkspaceId(
+  memberships: WorkspaceMembership[],
+  userId: string,
+  preferredWorkspaceId?: string,
+): string | null {
   if (memberships.length === 0) return null
+
+  if (preferredWorkspaceId && memberships.some((m) => m.workspace.id === preferredWorkspaceId)) {
+    return preferredWorkspaceId
+  }
 
   const storedId = readStoredWorkspaceId(userId)
   if (storedId && memberships.some((m) => m.workspace.id === storedId)) {
@@ -83,48 +91,51 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
 
   const debounceTimerRef = useRef<number | null>(null)
 
-  const refreshWorkspaces = useCallback(async () => {
-    if (!supabase || !user) {
-      setMemberships([])
-      setActiveWorkspaceId(null)
+  const refreshWorkspaces = useCallback(
+    async (preferredWorkspaceId?: string) => {
+      if (!supabase || !user) {
+        setMemberships([])
+        setActiveWorkspaceId(null)
+        setError(null)
+        setLoading(false)
+        return
+      }
+
+      setLoading(true)
       setError(null)
+
+      const { data, error: queryError } = await supabase
+        .from('household_members')
+        .select('role, households(id, name, base_currency, workspace_type, created_at)')
+        .eq('user_id', user.id)
+
+      if (queryError) {
+        setError(queryError.message)
+        setLoading(false)
+        return
+      }
+
+      const rows = (data ?? []) as unknown as HouseholdMemberRow[]
+      const nextMemberships: WorkspaceMembership[] = rows
+        .filter((row): row is { role: MemberRole; households: Workspace } => row.households !== null)
+        .map((row) => ({
+          role: row.role,
+          workspace: row.households,
+        }))
+        .sort((a, b) => a.workspace.created_at.localeCompare(b.workspace.created_at))
+
+      setMemberships(nextMemberships)
+
+      const nextId = pickInitialWorkspaceId(nextMemberships, user.id, preferredWorkspaceId)
+      setActiveWorkspaceId(nextId)
+      if (nextId) {
+        writeStoredWorkspaceId(user.id, nextId)
+      }
+
       setLoading(false)
-      return
-    }
-
-    setLoading(true)
-    setError(null)
-
-    const { data, error: queryError } = await supabase
-      .from('household_members')
-      .select('role, households(id, name, base_currency, workspace_type, created_at)')
-      .eq('user_id', user.id)
-
-    if (queryError) {
-      setError(queryError.message)
-      setLoading(false)
-      return
-    }
-
-    const rows = (data ?? []) as unknown as HouseholdMemberRow[]
-    const nextMemberships: WorkspaceMembership[] = rows
-      .filter((row): row is { role: MemberRole; households: Workspace } => row.households !== null)
-      .map((row) => ({
-        role: row.role,
-        workspace: row.households,
-      }))
-      .sort((a, b) => a.workspace.created_at.localeCompare(b.workspace.created_at))
-
-    setMemberships(nextMemberships)
-
-    const nextId = pickInitialWorkspaceId(nextMemberships, user.id)
-    setActiveWorkspaceId(nextId)
-    if (nextId) {
-      writeStoredWorkspaceId(user.id, nextId)
-    }
-
-    setLoading(false)
-  }, [user])
+    },
+    [user],
+  )
 
   useEffect(() => {
     void refreshWorkspaces()

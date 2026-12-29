@@ -35,6 +35,25 @@ export interface Workspace {
 export interface Database {
   public: {
     Tables: {
+      profiles: {
+        Row: {
+          id: string
+          display_name: string | null
+          created_at: string
+          updated_at: string
+        }
+        Insert: {
+          id: string
+          display_name?: string | null
+          created_at?: string
+          updated_at?: string
+        }
+        Update: {
+          display_name?: string | null
+          updated_at?: string
+        }
+        Relationships: []
+      }
       households: {
         Row: {
           id: string
@@ -143,6 +162,51 @@ export interface Database {
         Relationships: [
           {
             foreignKeyName: 'accounts_household_id_fkey'
+            columns: ['household_id']
+            isOneToOne: false
+            referencedRelation: 'households'
+            referencedColumns: ['id']
+          },
+        ]
+      }
+      credit_card_details: {
+        Row: {
+          id: string
+          account_id: string
+          household_id: string
+          credit_limit_minor: number
+          statement_closing_day: number
+          payment_due_day: number
+          entity_scope: PlanScope
+          entity_owner_user_id: string | null
+          created_at: string
+          updated_at: string
+        }
+        Insert: {
+          id?: string
+          account_id: string
+          household_id: string
+          credit_limit_minor: number
+          statement_closing_day: number
+          payment_due_day: number
+          created_at?: string
+          updated_at?: string
+        }
+        Update: {
+          credit_limit_minor?: number
+          statement_closing_day?: number
+          payment_due_day?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'credit_card_details_account_id_fkey'
+            columns: ['account_id']
+            isOneToOne: true
+            referencedRelation: 'accounts'
+            referencedColumns: ['id']
+          },
+          {
+            foreignKeyName: 'credit_card_details_household_id_fkey'
             columns: ['household_id']
             isOneToOne: false
             referencedRelation: 'households'
@@ -427,6 +491,13 @@ export interface Database {
       }
     }
     Functions: {
+      create_household: {
+        Args: {
+          p_name: string
+          p_base_currency?: string
+        }
+        Returns: string
+      }
       household_member_names: {
         Args: { p_household_id: string }
         Returns: { user_id: string; display_name: string }[]

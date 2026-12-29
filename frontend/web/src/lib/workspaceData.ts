@@ -4,7 +4,14 @@ import type { Database } from './database.types'
 import { supabase } from './supabase'
 import { fetchAllPages, fetchMemberNames, fetchReversedIds } from './transactionQueries'
 
-export type AccountBalanceRow = Database['public']['Views']['account_balances']['Row']
+export type CreditCardDetailsSummary = Pick<
+  Database['public']['Tables']['credit_card_details']['Row'],
+  'credit_limit_minor' | 'statement_closing_day' | 'payment_due_day'
+>
+
+export type AccountBalanceRow = Database['public']['Views']['account_balances']['Row'] & {
+  credit_card_details?: CreditCardDetailsSummary | null
+}
 export type TransactionRow = Database['public']['Tables']['transactions']['Row']
 
 export interface WorkspaceTransactionsData {
@@ -38,7 +45,37 @@ export function useWorkspaceAccounts(workspaceId: string | undefined) {
         .order('account_type', { ascending: true })
         .order('name', { ascending: true })
       if (error) throw error
-      return data ?? []
+
+      const accounts: AccountBalanceRow[] = data ?? []
+      const creditCardIds = accounts
+        .filter((account) => account.account_type === 'credit_card')
+        .map((account) => account.id)
+
+      if (creditCardIds.length === 0) return accounts
+
+      const { data: cardDetails, error: cardError } = await supabase
+        .from('credit_card_details')
+        .select('account_id, credit_limit_minor, statement_closing_day, payment_due_day')
+        .eq('household_id', workspaceId)
+        .in('account_id', creditCardIds)
+      if (cardError) throw cardError
+
+      const detailsByAccountId = new Map<string, CreditCardDetailsSummary>()
+      for (const detail of cardDetails ?? []) {
+        detailsByAccountId.set(detail.account_id, {
+          credit_limit_minor: detail.credit_limit_minor,
+          statement_closing_day: detail.statement_closing_day,
+          payment_due_day: detail.payment_due_day,
+        })
+      }
+
+      return accounts.map((account) => {
+        if (account.account_type !== 'credit_card') return account
+        return {
+          ...account,
+          credit_card_details: detailsByAccountId.get(account.id) ?? null,
+        }
+      })
     },
   })
 }
