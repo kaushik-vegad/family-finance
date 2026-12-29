@@ -638,6 +638,27 @@ export interface Database {
         Args: { p_household_id: string }
         Returns: number
       }
+      reverse_transaction: {
+        Args: {
+          p_transaction_id: string
+          p_reason: string
+        }
+        Returns: string
+      }
+      set_transaction_category: {
+        Args: {
+          p_transaction_id: string
+          p_category: string
+        }
+        Returns: undefined
+      }
+      split_transaction: {
+        Args: {
+          p_transaction_id: string
+          p_entries: Json
+        }
+        Returns: number
+      }
     }
     Enums: Record<string, never>
     CompositeTypes: Record<string, never>

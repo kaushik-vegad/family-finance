@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { AlertCircle, ArrowUpDown, CheckCircle2, Info, Loader2, X } from 'lucide-react'
-import { useEffect, useId, useMemo, useState, type FormEvent } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react'
 import { useAuth } from '../contexts/AuthContext'
 import { useWorkspace, workspaceQueryKeys } from '../contexts/WorkspaceContext'
 import {
@@ -93,6 +93,7 @@ export function AddTransactionDrawer({ open, onClose }: AddTransactionDrawerProp
   const dateInputId = useId()
   const noteInputId = useId()
 
+  const amountInputRef = useRef<HTMLInputElement | null>(null)
   const [entryType, setEntryType] = useState<TransactionType>('expense')
   const [amountText, setAmountText] = useState('')
   const [category, setCategory] = useState('')
@@ -100,8 +101,10 @@ export function AddTransactionDrawer({ open, onClose }: AddTransactionDrawerProp
   const [targetAccountId, setTargetAccountId] = useState('')
   const [transactionDate, setTransactionDate] = useState(() => todayIstIso())
   const [description, setDescription] = useState('')
-  const [submitting, setSubmitting] = useState(false)
+  const [savingMode, setSavingMode] = useState<'close' | 'another' | null>(null)
   const [formError, setFormError] = useState<string | null>(null)
+  const [savedNotice, setSavedNotice] = useState<string | null>(null)
+  const submitting = savingMode !== null
 
   const categoryKind = entryType === 'income' ? 'income' : 'expense'
 
@@ -156,7 +159,8 @@ export function AddTransactionDrawer({ open, onClose }: AddTransactionDrawerProp
     setTransactionDate(todayIstIso())
     setDescription('')
     setFormError(null)
-    setSubmitting(false)
+    setSavedNotice(null)
+    setSavingMode(null)
   }, [open, activeWorkspace?.id])
 
   // Keep selected source account valid when entry type or workspace accounts change.
@@ -233,6 +237,7 @@ export function AddTransactionDrawer({ open, onClose }: AddTransactionDrawerProp
   const handleTypeChange = (nextType: TransactionType) => {
     setEntryType(nextType)
     setFormError(null)
+    setSavedNotice(null)
   }
 
   const handleSwapTransfer = () => {
@@ -240,10 +245,10 @@ export function AddTransactionDrawer({ open, onClose }: AddTransactionDrawerProp
     setAccountId(selectedTarget.id)
     setTargetAccountId(selectedSource.id)
     setFormError(null)
+    setSavedNotice(null)
   }
 
-  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault()
+  const saveEntry = async (addAnother: boolean) => {
     if (submitting) return
 
     if (!supabase || !activeWorkspace || !user) {
@@ -275,8 +280,9 @@ export function AddTransactionDrawer({ open, onClose }: AddTransactionDrawerProp
       return
     }
 
-    setSubmitting(true)
+    setSavingMode(addAnother ? 'another' : 'close')
     setFormError(null)
+    setSavedNotice(null)
 
     const { error } = await supabase.from('transactions').insert({
       household_id: activeWorkspace.id,
@@ -293,7 +299,7 @@ export function AddTransactionDrawer({ open, onClose }: AddTransactionDrawerProp
 
     if (error) {
       setFormError(error.message)
-      setSubmitting(false)
+      setSavingMode(null)
       return
     }
 
@@ -309,8 +315,23 @@ export function AddTransactionDrawer({ open, onClose }: AddTransactionDrawerProp
       }),
     ])
 
-    setSubmitting(false)
+    setSavingMode(null)
+
+    if (addAnother) {
+      setAmountText('')
+      setDescription('')
+      setFormError(null)
+      setSavedNotice('Saved. Add the next entry.')
+      window.requestAnimationFrame(() => amountInputRef.current?.focus())
+      return
+    }
+
     onClose()
+  }
+
+  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    void saveEntry(false)
   }
 
   const submitLabel =
@@ -356,8 +377,18 @@ export function AddTransactionDrawer({ open, onClose }: AddTransactionDrawerProp
           </button>
         </div>
 
-        <form onSubmit={(event) => void handleSubmit(event)} className="flex min-h-0 flex-1 flex-col">
+        <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
           <div className="flex-1 space-y-5 overflow-y-auto px-5 py-5">
+            {savedNotice && (
+              <div
+                role="status"
+                className="flex items-center gap-2 rounded-2xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-sm font-medium text-positive"
+              >
+                <CheckCircle2 className="h-4 w-4 shrink-0" />
+                <span>{savedNotice}</span>
+              </div>
+            )}
+
             {/* Entry type segmented tabs */}
             <div
               role="tablist"
@@ -401,6 +432,7 @@ export function AddTransactionDrawer({ open, onClose }: AddTransactionDrawerProp
                   {symbol}
                 </span>
                 <input
+                  ref={amountInputRef}
                   id={amountInputId}
                   type="text"
                   inputMode="decimal"
@@ -410,6 +442,7 @@ export function AddTransactionDrawer({ open, onClose }: AddTransactionDrawerProp
                   onChange={(event) => {
                     setAmountText(event.target.value)
                     if (formError) setFormError(null)
+                    if (savedNotice) setSavedNotice(null)
                   }}
                   className="w-full min-w-0 bg-transparent text-2xl font-extrabold leading-none tracking-tight text-ink outline-none placeholder:text-[#8f8db4]"
                 />
@@ -680,7 +713,10 @@ export function AddTransactionDrawer({ open, onClose }: AddTransactionDrawerProp
                 rows={2}
                 placeholder="Add a short note…"
                 value={description}
-                onChange={(event) => setDescription(event.target.value)}
+                onChange={(event) => {
+                  setDescription(event.target.value)
+                  if (savedNotice) setSavedNotice(null)
+                }}
                 className="input-surface resize-none"
               />
             </div>
@@ -696,14 +732,30 @@ export function AddTransactionDrawer({ open, onClose }: AddTransactionDrawerProp
             )}
           </div>
 
-          <div className="flex items-center gap-3 border-t border-outline bg-white px-5 py-4">
+          <div className="flex flex-wrap items-center gap-2.5 border-t border-outline bg-white px-5 py-4">
             <button
               type="button"
               onClick={onClose}
               disabled={submitting}
-              className="rounded-full border border-outline bg-white px-5 py-2.5 text-sm font-semibold text-ink-soft transition hover:bg-canvas hover:text-ink disabled:opacity-50"
+              className="rounded-full border border-outline bg-white px-4 py-2.5 text-sm font-semibold text-ink-soft transition hover:bg-canvas hover:text-ink disabled:opacity-50"
             >
               Cancel
+            </button>
+            <button
+              type="button"
+              onClick={() => void saveEntry(true)}
+              disabled={
+                submitting ||
+                accountsQuery.isLoading ||
+                !selectedSource ||
+                Boolean(liveOverspendError) ||
+                amountTooLarge ||
+                (isTransfer && !selectedTarget)
+              }
+              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-full border border-input-border bg-white px-4 py-2.5 text-sm font-semibold whitespace-nowrap text-violet-accent transition hover:border-violet-accent hover:bg-violet-50 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {savingMode === 'another' && <Loader2 className="h-4 w-4 animate-spin" />}
+              <span>{savingMode === 'another' ? 'Saving…' : 'Save & add another'}</span>
             </button>
             <button
               type="submit"
@@ -715,10 +767,10 @@ export function AddTransactionDrawer({ open, onClose }: AddTransactionDrawerProp
                 amountTooLarge ||
                 (isTransfer && !selectedTarget)
               }
-              className="btn-gradient inline-flex flex-1 items-center justify-center gap-2 rounded-full px-5 py-2.5 text-sm font-semibold"
+              className="btn-gradient inline-flex flex-1 items-center justify-center gap-2 rounded-full px-4 py-2.5 text-sm font-semibold whitespace-nowrap"
             >
-              {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
-              <span>{submitting ? 'Saving…' : submitLabel}</span>
+              {savingMode === 'close' && <Loader2 className="h-4 w-4 animate-spin" />}
+              <span>{savingMode === 'close' ? 'Saving…' : submitLabel}</span>
             </button>
           </div>
         </form>
