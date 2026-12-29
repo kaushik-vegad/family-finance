@@ -191,7 +191,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       {/* Main column */}
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="sticky top-0 z-30 border-b border-outline/80 bg-white/80 backdrop-blur-md">
-          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
+          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6 lg:px-8">
             <div className="flex flex-wrap items-center gap-2.5">
               <button
                 type="button"
@@ -228,7 +228,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6 lg:px-8">
+        <main className="w-full flex-1 px-4 py-6 sm:px-6 lg:px-8">
           {error ? (
             <div className="card-surface p-6">
               <h2 className="text-lg font-semibold text-ink">Could not load your workspaces</h2>
