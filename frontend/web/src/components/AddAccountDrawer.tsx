@@ -485,7 +485,7 @@ export function AddAccountDrawer({ open, onClose }: AddAccountDrawerProps) {
                   type="text"
                   inputMode="numeric"
                   maxLength={4}
-                  placeholder="0804"
+                  placeholder="1234"
                   value={lastFour}
                   onChange={(event) => {
                     const digitsOnly = event.target.value.replace(/\D/g, '').slice(0, 4)
