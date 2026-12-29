@@ -7,12 +7,14 @@ import {
   Landmark,
   Loader2,
   PiggyBank,
+  Plus,
   TrendingUp,
   UserRound,
   Users,
   Wallet,
 } from 'lucide-react'
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
+import { AddAccountDrawer } from '../components/AddAccountDrawer'
 import { useAuth } from '../contexts/AuthContext'
 import { useWorkspace } from '../contexts/WorkspaceContext'
 import { formatAccountType } from '../lib/accountRules'
@@ -68,6 +70,8 @@ export function AccountsPage() {
   const workspaceId = activeWorkspace?.id
   const baseCurrency = activeWorkspace?.base_currency ?? 'INR'
 
+  const [addAccountOpen, setAddAccountOpen] = useState(false)
+
   const {
     data: accounts = [],
     isLoading,
@@ -103,9 +107,19 @@ export function AccountsPage() {
             Personal and shared balances in {activeWorkspace?.name ?? 'your workspace'}.
           </p>
         </div>
-        <span className="rounded-full border border-outline bg-white px-3 py-1 text-xs font-semibold text-ink-soft tabular-nums">
-          {accounts.length} {accounts.length === 1 ? 'account' : 'accounts'}
-        </span>
+        <div className="flex items-center gap-2.5">
+          <span className="rounded-full border border-outline bg-white px-3 py-1 text-xs font-semibold text-ink-soft tabular-nums">
+            {accounts.length} {accounts.length === 1 ? 'account' : 'accounts'}
+          </span>
+          <button
+            type="button"
+            onClick={() => setAddAccountOpen(true)}
+            className="btn-gradient inline-flex shrink-0 items-center gap-1.5 rounded-full px-4 py-2 text-sm font-semibold whitespace-nowrap"
+          >
+            <Plus className="h-4 w-4" />
+            <span>Add Account</span>
+          </button>
+        </div>
       </div>
 
       {/* High-contrast summary row */}
@@ -172,6 +186,14 @@ export function AccountsPage() {
           <p className="mt-1 text-sm text-ink-soft">
             Add a bank account, cash wallet, or credit card to start tracking balances.
           </p>
+          <button
+            type="button"
+            onClick={() => setAddAccountOpen(true)}
+            className="btn-gradient mt-5 inline-flex items-center gap-1.5 rounded-full px-5 py-2.5 text-sm font-semibold"
+          >
+            <Plus className="h-4 w-4" />
+            <span>Add Account</span>
+          </button>
         </div>
       ) : (
         <div className="card-surface overflow-hidden">
@@ -237,6 +259,8 @@ export function AccountsPage() {
           </ul>
         </div>
       )}
+
+      <AddAccountDrawer open={addAccountOpen} onClose={() => setAddAccountOpen(false)} />
     </section>
   )
 }
