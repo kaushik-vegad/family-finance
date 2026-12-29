@@ -1,0 +1,87 @@
+import { useQuery } from '@tanstack/react-query'
+import { workspaceQueryKeys } from '../contexts/WorkspaceContext'
+import type { Database } from './database.types'
+import { supabase } from './supabase'
+import { fetchAllPages, fetchMemberNames, fetchReversedIds } from './transactionQueries'
+
+export type AccountBalanceRow = Database['public']['Views']['account_balances']['Row']
+export type TransactionRow = Database['public']['Tables']['transactions']['Row']
+
+export interface WorkspaceTransactionsData {
+  transactions: TransactionRow[]
+  reversedIds: Set<string>
+}
+
+export function resolveMemberLabel(
+  userId: string | null | undefined,
+  memberNames: Record<string, string>,
+  currentUserId?: string | null,
+): string {
+  if (!userId) return 'Unknown member'
+  const named = memberNames[userId]?.trim()
+  if (named) return userId === currentUserId ? `${named} (You)` : named
+  return userId === currentUserId ? 'You' : 'Member'
+}
+
+export function useWorkspaceAccounts(workspaceId: string | undefined) {
+  return useQuery<AccountBalanceRow[]>({
+    queryKey: workspaceQueryKeys.accounts(workspaceId ?? ''),
+    enabled: Boolean(supabase && workspaceId),
+    queryFn: async () => {
+      if (!supabase || !workspaceId) return []
+      const { data, error } = await supabase
+        .from('account_balances')
+        .select(
+          'id, household_id, name, account_type, visibility, owner_user_id, currency_code, opening_balance_minor, current_balance_minor, institution_name, last_four, created_at, updated_at',
+        )
+        .eq('household_id', workspaceId)
+        .order('account_type', { ascending: true })
+        .order('name', { ascending: true })
+      if (error) throw error
+      return data ?? []
+    },
+  })
+}
+
+export function useWorkspaceMemberNames(workspaceId: string | undefined) {
+  return useQuery<Record<string, string>>({
+    queryKey: ['member-names', workspaceId ?? ''],
+    enabled: Boolean(supabase && workspaceId),
+    staleTime: 5 * 60_000,
+    queryFn: async () => {
+      if (!supabase || !workspaceId) return {}
+      return fetchMemberNames(supabase, workspaceId)
+    },
+  })
+}
+
+export function useWorkspaceTransactions(workspaceId: string | undefined) {
+  return useQuery<WorkspaceTransactionsData>({
+    queryKey: workspaceQueryKeys.transactions(workspaceId ?? ''),
+    enabled: Boolean(supabase && workspaceId),
+    queryFn: async () => {
+      if (!supabase || !workspaceId) {
+        return { transactions: [], reversedIds: new Set<string>() }
+      }
+      const client = supabase
+      const [transactions, reversedIds] = await Promise.all([
+        fetchAllPages(async (from, to) => {
+          const { data, error } = await client
+            .from('transactions')
+            .select(
+              'id, household_id, transaction_type, account_id, transfer_account_id, amount_minor, currency_code, category_name, description, transaction_date, reversal_of_id, created_by, created_at',
+            )
+            .eq('household_id', workspaceId)
+            .order('transaction_date', { ascending: false })
+            .order('created_at', { ascending: false })
+            .order('id', { ascending: false })
+            .range(from, to)
+          if (error) throw error
+          return data ?? []
+        }),
+        fetchReversedIds(client, workspaceId),
+      ])
+      return { transactions, reversedIds }
+    },
+  })
+}
