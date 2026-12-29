@@ -235,6 +235,46 @@ export interface Database {
         Args: { p_household_id: string }
         Returns: { user_id: string; display_name: string }[]
       }
+      household_pending_invites: {
+        Args: { p_household_id: string }
+        Returns: {
+          id: string
+          invite_email: string
+          invited_role: Exclude<MemberRole, 'owner'>
+          expires_at: string
+        }[]
+      }
+      invite_household_member: {
+        Args: {
+          p_household_id: string
+          p_email: string
+          p_role?: Exclude<MemberRole, 'owner'>
+        }
+        Returns: undefined
+      }
+      cancel_household_invite: {
+        Args: { p_invite_id: string }
+        Returns: undefined
+      }
+      set_household_member_role: {
+        Args: {
+          p_household_id: string
+          p_user_id: string
+          p_role: MemberRole
+        }
+        Returns: undefined
+      }
+      remove_household_member: {
+        Args: {
+          p_household_id: string
+          p_user_id: string
+        }
+        Returns: undefined
+      }
+      leave_household: {
+        Args: { p_household_id: string }
+        Returns: undefined
+      }
     }
     Enums: Record<string, never>
     CompositeTypes: Record<string, never>
