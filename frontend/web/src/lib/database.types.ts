@@ -21,6 +21,8 @@ export type AccountVisibility = 'personal' | 'shared'
 export type TransactionType = 'income' | 'expense' | 'transfer'
 export type PlanScope = 'personal' | 'family'
 export type BudgetGroup = 'fixed' | 'flexible' | 'occasional'
+export type GoalStatus = 'active' | 'paused' | 'completed'
+export type GoalContributionMethod = 'set_aside' | 'moved' | 'invested'
 
 export interface Workspace {
   id: string
@@ -270,6 +272,139 @@ export interface Database {
           },
         ]
       }
+      savings_goals: {
+        Row: {
+          id: string
+          household_id: string
+          name: string
+          description: string | null
+          target_amount_minor: number
+          current_amount_minor: number
+          currency_code: string
+          target_date: string | null
+          status: GoalStatus
+          plan_scope: PlanScope
+          owner_user_id: string | null
+          investment_account_id: string | null
+          created_by: string
+          created_at: string
+          updated_at: string
+        }
+        Insert: {
+          id?: string
+          household_id: string
+          name: string
+          description?: string | null
+          target_amount_minor: number
+          current_amount_minor?: number
+          currency_code: string
+          target_date?: string | null
+          status?: GoalStatus
+          plan_scope?: PlanScope
+          owner_user_id?: string | null
+          investment_account_id?: string | null
+          created_by: string
+          created_at?: string
+          updated_at?: string
+        }
+        Update: {
+          id?: string
+          household_id?: string
+          name?: string
+          description?: string | null
+          target_amount_minor?: number
+          current_amount_minor?: number
+          currency_code?: string
+          target_date?: string | null
+          status?: GoalStatus
+          plan_scope?: PlanScope
+          owner_user_id?: string | null
+          investment_account_id?: string | null
+          created_by?: string
+          created_at?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'savings_goals_household_id_fkey'
+            columns: ['household_id']
+            isOneToOne: false
+            referencedRelation: 'households'
+            referencedColumns: ['id']
+          },
+          {
+            foreignKeyName: 'savings_goals_investment_account_id_fkey'
+            columns: ['investment_account_id']
+            isOneToOne: false
+            referencedRelation: 'accounts'
+            referencedColumns: ['id']
+          },
+        ]
+      }
+      goal_contributions: {
+        Row: {
+          id: string
+          goal_id: string
+          household_id: string
+          amount_minor: number
+          contribution_date: string
+          note: string | null
+          account_id: string | null
+          method: GoalContributionMethod | null
+          transaction_id: string | null
+          created_by: string
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          goal_id: string
+          household_id: string
+          amount_minor: number
+          contribution_date?: string
+          note?: string | null
+          account_id?: string | null
+          method?: GoalContributionMethod | null
+          transaction_id?: string | null
+          created_by: string
+          created_at?: string
+        }
+        Update: {
+          id?: string
+          goal_id?: string
+          household_id?: string
+          amount_minor?: number
+          contribution_date?: string
+          note?: string | null
+          account_id?: string | null
+          method?: GoalContributionMethod | null
+          transaction_id?: string | null
+          created_by?: string
+          created_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'goal_contributions_goal_household_fk'
+            columns: ['goal_id', 'household_id']
+            isOneToOne: false
+            referencedRelation: 'savings_goals'
+            referencedColumns: ['id', 'household_id']
+          },
+          {
+            foreignKeyName: 'goal_contributions_account_id_fkey'
+            columns: ['account_id']
+            isOneToOne: false
+            referencedRelation: 'accounts'
+            referencedColumns: ['id']
+          },
+          {
+            foreignKeyName: 'goal_contributions_transaction_id_fkey'
+            columns: ['transaction_id']
+            isOneToOne: false
+            referencedRelation: 'transactions'
+            referencedColumns: ['id']
+          },
+        ]
+      }
     }
     Views: {
       account_balances: {
@@ -334,6 +469,22 @@ export interface Database {
       }
       leave_household: {
         Args: { p_household_id: string }
+        Returns: undefined
+      }
+      record_goal_contribution: {
+        Args: {
+          p_goal_id: string
+          p_amount_minor: number
+          p_contribution_date: string
+          p_note?: string | null
+          p_method?: GoalContributionMethod | null
+          p_from_account_id?: string | null
+          p_to_account_id?: string | null
+        }
+        Returns: string
+      }
+      remove_goal_contribution: {
+        Args: { p_contribution_id: string }
         Returns: undefined
       }
     }
