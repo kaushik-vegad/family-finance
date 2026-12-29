@@ -12,15 +12,20 @@ import {
   X,
 } from 'lucide-react'
 import { useEffect, useId, useMemo, useState, type FormEvent } from 'react'
+import { CategoryPicker } from '../components/CategoryPicker'
 import { useAuth } from '../contexts/AuthContext'
 import { useWorkspace, workspaceQueryKeys } from '../contexts/WorkspaceContext'
 import type { Database, PlanScope } from '../lib/database.types'
 import { currencySymbol, formatMoney } from '../lib/moneyFormat'
 import { supabase } from '../lib/supabase'
 import {
-  DEFAULT_EXPENSE_CATEGORIES,
+  buildDefaultCategoryRows,
+  categoriesOfKind,
+  categoryKey,
+  rankCategoryNamesByUsage,
   useWorkspaceCategories,
   useWorkspaceTransactions,
+  type CategoryRow,
 } from '../lib/workspaceData'
 
 type BudgetCoreRow = Pick<
@@ -130,7 +135,9 @@ interface BudgetFormDrawerProps {
   userId: string | undefined
   existingBudgets: BudgetCoreRow[]
   spendingByCategory: Map<string, CategorySpendSummary>
-  categorySuggestions: string[]
+  expenseCategories: CategoryRow[]
+  suggestedCategoryNames: string[]
+  canCreateCategory: boolean
   onClose: () => void
   onSaved: (message: string) => void
 }
@@ -149,7 +156,9 @@ function BudgetFormDrawer({
   userId,
   existingBudgets,
   spendingByCategory,
-  categorySuggestions,
+  expenseCategories,
+  suggestedCategoryNames,
+  canCreateCategory,
   onClose,
   onSaved,
 }: BudgetFormDrawerProps) {
@@ -157,7 +166,6 @@ function BudgetFormDrawer({
 
   const titleId = useId()
   const categoryInputId = useId()
-  const categoryListId = useId()
   const amountInputId = useId()
 
   const [categoryText, setCategoryText] = useState('')
@@ -339,25 +347,21 @@ function BudgetFormDrawer({
               >
                 Category
               </label>
-              <input
+              <CategoryPicker
                 id={categoryInputId}
-                type="text"
-                list={categoryListId}
-                maxLength={80}
-                autoFocus
-                placeholder="e.g. Groceries"
+                categories={expenseCategories}
+                kind="expense"
                 value={categoryText}
-                onChange={(event) => {
-                  setCategoryText(event.target.value)
+                onChange={(nextName) => {
+                  setCategoryText(nextName)
                   if (formError) setFormError(null)
                 }}
-                className="input-surface"
+                suggestedNames={suggestedCategoryNames}
+                canCreate={canCreateCategory}
+                workspaceId={workspaceId}
+                userId={userId}
+                placeholder="Choose an expense category"
               />
-              <datalist id={categoryListId}>
-                {categorySuggestions.map((item) => (
-                  <option key={item} value={item} />
-                ))}
-              </datalist>
               {matchedSpend && (
                 <p className="mt-1.5 text-xs font-medium text-ink-soft tabular-nums">
                   Spent so far in {monthLabel}:{' '}
@@ -558,29 +562,50 @@ export function BudgetPage() {
   const categoriesQuery = useWorkspaceCategories(workspaceId, { autoSeed: canEdit })
   const workspaceCategories = categoriesQuery.data ?? []
 
-  const categorySuggestions = useMemo(() => {
-    const seen = new Set<string>()
-    const list: string[] = []
-    const add = (raw: string) => {
-      const trimmed = raw.trim()
-      if (!trimmed) return
-      const key = trimmed.toLowerCase()
-      if (seen.has(key)) return
+  const expenseCategories = useMemo<CategoryRow[]>(() => {
+    const active = categoriesOfKind(workspaceCategories, 'expense')
+    const base =
+      active.length > 0 ? active : categoriesOfKind(buildDefaultCategoryRows('expense'), 'expense')
+
+    const seen = new Set(base.map((cat) => categoryKey(cat.name)))
+    const extras: CategoryRow[] = []
+
+    for (const tx of transactions) {
+      if (tx.transaction_type !== 'expense') continue
+      const trimmed = tx.category_name.trim()
+      if (!trimmed) continue
+      const key = categoryKey(trimmed)
+      if (seen.has(key)) continue
       seen.add(key)
-      list.push(trimmed)
+      extras.push({
+        id: `tx:expense:${key}`,
+        household_id: workspaceId ?? '',
+        name: trimmed,
+        kind: 'expense',
+        group_name: 'My categories',
+        icon: null,
+        sort_order: 1000,
+        is_default: false,
+        is_active: true,
+        created_by: null,
+        created_at: '',
+      })
     }
 
-    for (const cat of workspaceCategories) {
-      if (cat.kind === 'expense' && cat.is_active) add(cat.name)
-    }
-    for (const tx of transactions) {
-      if (tx.transaction_type === 'expense') add(tx.category_name)
-    }
-    for (const name of DEFAULT_EXPENSE_CATEGORIES) {
-      add(name)
-    }
-    return list.sort((a, b) => a.localeCompare(b))
-  }, [transactions, workspaceCategories])
+    extras.sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()))
+    return [...base, ...extras]
+  }, [transactions, workspaceCategories, workspaceId])
+
+  const suggestedCategoryNames = useMemo(
+    () =>
+      rankCategoryNamesByUsage(
+        transactions,
+        'expense',
+        expenseCategories.map((cat) => cat.name),
+        6,
+      ),
+    [transactions, expenseCategories],
+  )
 
   const budgetRows = useMemo<BudgetRowView[]>(() => {
     return scopedBudgets.map((budget) => {
@@ -1107,7 +1132,9 @@ export function BudgetPage() {
         userId={user?.id}
         existingBudgets={scopedBudgets}
         spendingByCategory={spendingByCategory}
-        categorySuggestions={categorySuggestions}
+        expenseCategories={expenseCategories}
+        suggestedCategoryNames={suggestedCategoryNames}
+        canCreateCategory={canEdit}
         onClose={() => setDrawerOpen(false)}
         onSaved={(message) => setActionFeedback({ tone: 'success', message })}
       />

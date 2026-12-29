@@ -2,30 +2,37 @@ import { useQueryClient } from '@tanstack/react-query'
 import {
   AlertCircle,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   Eye,
   EyeOff,
   Loader2,
   Plus,
   RefreshCw,
   RotateCcw,
+  Search,
   Tag,
   X,
 } from 'lucide-react'
-import { useId, useMemo, useState, type FormEvent } from 'react'
+import { useEffect, useId, useMemo, useState, type FormEvent } from 'react'
 import { useAuth } from '../contexts/AuthContext'
 import { useWorkspace, workspaceQueryKeys } from '../contexts/WorkspaceContext'
 import type { CategoryKind } from '../lib/database.types'
 import { supabase } from '../lib/supabase'
-import { useWorkspaceCategories, type CategoryRow } from '../lib/workspaceData'
+import {
+  categoriesOfKind,
+  categoryKey,
+  categoryNameExists,
+  groupCategories,
+  searchCategories,
+  useWorkspaceCategories,
+  type CategoryRow,
+} from '../lib/workspaceData'
 
 const KIND_TABS: { value: CategoryKind; label: string }[] = [
   { value: 'expense', label: 'Expense' },
   { value: 'income', label: 'Income' },
 ]
-
-function normalizeKey(name: string): string {
-  return name.trim().toLowerCase()
-}
 
 function describeCategoryError(message: string): string {
   const lower = message.toLowerCase()
@@ -49,9 +56,11 @@ export function CategoriesSection() {
 
   const [activeKind, setActiveKind] = useState<CategoryKind>('expense')
   const [showHidden, setShowHidden] = useState(false)
+  const [searchQuery, setSearchQuery] = useState('')
+  const [expandedGroups, setExpandedGroups] = useState<Set<string>>(() => new Set())
   const [addOpen, setAddOpen] = useState(false)
   const [newName, setNewName] = useState('')
-  const [newGroup, setNewGroup] = useState('')
+  const [newGroup, setNewGroup] = useState('My categories')
   const [saving, setSaving] = useState(false)
   const [seeding, setSeeding] = useState(false)
   const [busyId, setBusyId] = useState<string | null>(null)
@@ -61,40 +70,75 @@ export function CategoriesSection() {
   const categoriesQuery = useWorkspaceCategories(workspaceId, { autoSeed: canEdit })
   const allCategories = categoriesQuery.data ?? []
 
-  const kindCategories = useMemo(
-    () => allCategories.filter((cat) => cat.kind === activeKind),
+  const activeOnlyForKind = useMemo(
+    () => categoriesOfKind(allCategories, activeKind),
     [allCategories, activeKind],
   )
 
-  const hiddenCount = useMemo(
-    () => kindCategories.filter((cat) => !cat.is_active).length,
-    [kindCategories],
+  const allForKind = useMemo(
+    () => categoriesOfKind(allCategories, activeKind, { includeHidden: true }),
+    [allCategories, activeKind],
   )
+
+  const hiddenCount = allForKind.length - activeOnlyForKind.length
 
   const visibleCategories = useMemo(
-    () => (showHidden ? kindCategories : kindCategories.filter((cat) => cat.is_active)),
-    [kindCategories, showHidden],
+    () => searchCategories(showHidden ? allForKind : activeOnlyForKind, searchQuery),
+    [allForKind, activeOnlyForKind, showHidden, searchQuery],
   )
 
-  const groupSuggestions = useMemo(() => {
-    const groups = new Set<string>()
-    for (const cat of kindCategories) {
-      const trimmed = cat.group_name?.trim()
-      if (trimmed) groups.add(trimmed)
-    }
-    return Array.from(groups).sort((a, b) => a.localeCompare(b))
-  }, [kindCategories])
+  // Groups preserve display order (lowest sort_order per group), matching Flutter's groupCategories().
+  const groupedCategories = useMemo(
+    () => groupCategories(visibleCategories),
+    [visibleCategories],
+  )
 
-  const groupedCategories = useMemo(() => {
-    const map = new Map<string, CategoryRow[]>()
-    for (const cat of visibleCategories) {
-      const groupLabel = cat.group_name?.trim() || (cat.is_default ? 'General' : 'My categories')
-      const list = map.get(groupLabel)
-      if (list) list.push(cat)
-      else map.set(groupLabel, [cat])
+  const groupSuggestions = useMemo(
+    () => groupCategories(allForKind).map((g) => g.name),
+    [allForKind],
+  )
+
+  // Default to expanding the first main category when switching kind/workspace or loading initially.
+  useEffect(() => {
+    setExpandedGroups((prev) => {
+      const valid = new Set(groupSuggestions)
+      const next = new Set(Array.from(prev).filter((name) => valid.has(name)))
+      if (next.size === 0 && groupSuggestions.length > 0) {
+        next.add(groupSuggestions[0])
+      }
+      return next
+    })
+  }, [activeKind, workspaceId, groupSuggestions])
+
+  const isSearching = searchQuery.trim().length > 0
+  const allExpanded =
+    groupedCategories.length > 0 &&
+    groupedCategories.every((group) => expandedGroups.has(group.name))
+
+  const toggleGroup = (groupName: string) => {
+    setExpandedGroups((prev) => {
+      const next = new Set(prev)
+      if (next.has(groupName)) next.delete(groupName)
+      else next.add(groupName)
+      return next
+    })
+  }
+
+  const toggleAllGroups = () => {
+    if (allExpanded) {
+      setExpandedGroups(new Set())
+    } else {
+      setExpandedGroups(new Set(groupedCategories.map((g) => g.name)))
     }
-    return Array.from(map.entries())
-  }, [visibleCategories])
+  }
+
+  const openAddInGroup = (groupName: string) => {
+    setNewGroup(groupName)
+    setNewName('')
+    setFormError(null)
+    setAddOpen(true)
+    setExpandedGroups((prev) => new Set(prev).add(groupName))
+  }
 
   const invalidateCategories = async () => {
     if (!workspaceId) return
@@ -137,7 +181,7 @@ export function CategoriesSection() {
 
     const trimmedName = newName.trim()
     if (!trimmedName) {
-      setFormError('Enter a category name.')
+      setFormError('Enter a subcategory name.')
       return
     }
     if (trimmedName.length > 80) {
@@ -147,15 +191,21 @@ export function CategoriesSection() {
 
     const trimmedGroup = newGroup.trim()
     if (trimmedGroup.length > 60) {
-      setFormError('Group name must be 60 characters or fewer.')
+      setFormError('Main category name must be 60 characters or fewer.')
       return
     }
+    const targetGroup = trimmedGroup || 'My categories'
 
-    const existingLocal = kindCategories.find(
-      (cat) => normalizeKey(cat.name) === normalizeKey(trimmedName),
+    const existingLocal = allForKind.find(
+      (cat) => categoryKey(cat.name) === categoryKey(trimmedName),
     )
     if (existingLocal && existingLocal.is_active) {
       setFormError(`"${existingLocal.name}" already exists.`)
+      return
+    }
+
+    if (!existingLocal && categoryNameExists(allCategories, trimmedName, activeKind)) {
+      setFormError('That category already exists. Check hidden categories too.')
       return
     }
 
@@ -174,12 +224,13 @@ export function CategoriesSection() {
         return
       }
       await invalidateCategories()
+      const groupToExpand = (existingLocal.group_name ?? '').trim() || 'Other'
+      setExpandedGroups((prev) => new Set(prev).add(groupToExpand))
       setNewName('')
-      setNewGroup('')
       setAddOpen(false)
       setNotice({
         tone: 'success',
-        text: `Restored "${existingLocal.name}".`,
+        text: `Restored "${existingLocal.name}" under ${groupToExpand}.`,
       })
       setSaving(false)
       return
@@ -189,7 +240,7 @@ export function CategoriesSection() {
       household_id: workspaceId,
       name: trimmedName,
       kind: activeKind,
-      group_name: trimmedGroup || 'My categories',
+      group_name: targetGroup,
       created_by: user.id,
     })
 
@@ -197,19 +248,23 @@ export function CategoriesSection() {
       if (error.code === '23505') {
         const { data: rows } = await supabase
           .from('categories')
-          .select('id, name, kind, is_active')
+          .select('id, name, group_name, is_active')
           .eq('household_id', workspaceId)
           .eq('kind', activeKind)
         const match = (rows ?? []).find(
-          (row) => normalizeKey(row.name) === normalizeKey(trimmedName),
+          (row) => categoryKey(row.name) === categoryKey(trimmedName),
         )
         if (match && !match.is_active) {
           await supabase.from('categories').update({ is_active: true }).eq('id', match.id)
           await invalidateCategories()
+          const groupToExpand = (match.group_name ?? '').trim() || 'Other'
+          setExpandedGroups((prev) => new Set(prev).add(groupToExpand))
           setNewName('')
-          setNewGroup('')
           setAddOpen(false)
-          setNotice({ tone: 'success', text: `Restored "${match.name}".` })
+          setNotice({
+            tone: 'success',
+            text: `Restored "${match.name}" under ${groupToExpand}.`,
+          })
           setSaving(false)
           return
         }
@@ -222,10 +277,10 @@ export function CategoriesSection() {
     }
 
     await invalidateCategories()
+    setExpandedGroups((prev) => new Set(prev).add(targetGroup))
     setNewName('')
-    setNewGroup('')
     setAddOpen(false)
-    setNotice({ tone: 'success', text: `Added "${trimmedName}".` })
+    setNotice({ tone: 'success', text: `Added "${trimmedName}" under ${targetGroup}.` })
     setSaving(false)
   }
 
@@ -272,9 +327,9 @@ export function CategoriesSection() {
             </p>
             <h2 className="mt-0.5 text-lg font-semibold text-ink">Categories</h2>
             <p className="mt-1 max-w-xl text-sm leading-relaxed text-ink-soft">
-              Manage expense and income categories for {activeWorkspace?.name ?? 'this workspace'}.
-              Categories are hidden rather than permanently deleted so past transactions keep their
-              labels.
+              Subcategories are grouped under main categories for{' '}
+              {activeWorkspace?.name ?? 'this workspace'}. Categories are hidden rather than
+              deleted so past transactions and budgets stay intact.
             </p>
           </div>
         </div>
@@ -298,7 +353,11 @@ export function CategoriesSection() {
             <button
               type="button"
               onClick={() => {
-                setAddOpen((prev) => !prev)
+                setAddOpen((prev) => {
+                  const next = !prev
+                  if (next && !newGroup.trim()) setNewGroup('My categories')
+                  return next
+                })
                 setFormError(null)
               }}
               className={
@@ -360,7 +419,7 @@ export function CategoriesSection() {
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
               <label htmlFor={nameInputId} className="block text-xs font-semibold text-ink-soft">
-                New {activeKind} category
+                Subcategory name ({activeKind})
               </label>
               <input
                 id={nameInputId}
@@ -379,7 +438,7 @@ export function CategoriesSection() {
             </div>
             <div>
               <label htmlFor={groupInputId} className="block text-xs font-semibold text-ink-soft">
-                Group (optional)
+                Main category (group)
               </label>
               <input
                 id={groupInputId}
@@ -402,6 +461,28 @@ export function CategoriesSection() {
               </datalist>
             </div>
           </div>
+
+          {groupSuggestions.length > 0 && (
+            <div className="flex flex-wrap gap-1.5">
+              {groupSuggestions.map((group) => {
+                const isSelected = categoryKey(newGroup) === categoryKey(group)
+                return (
+                  <button
+                    key={group}
+                    type="button"
+                    onClick={() => setNewGroup(group)}
+                    className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition ${
+                      isSelected
+                        ? 'bg-violet-accent text-white'
+                        : 'border border-outline bg-white text-ink-soft hover:border-violet-300 hover:text-ink'
+                    }`}
+                  >
+                    {group}
+                  </button>
+                )
+              })}
+            </div>
+          )}
 
           {formError && (
             <p className="flex items-center gap-1.5 text-xs font-medium text-negative">
@@ -427,54 +508,92 @@ export function CategoriesSection() {
         </form>
       )}
 
-      {/* Kind tabs + Show hidden toggle */}
-      <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-outline pt-4">
-        <div
-          role="tablist"
-          aria-label="Category kind"
-          className="inline-grid grid-cols-2 gap-1 rounded-2xl bg-canvas p-1 ring-1 ring-outline"
-        >
-          {KIND_TABS.map((tab) => {
-            const selected = activeKind === tab.value
-            return (
+      {/* Kind tabs, Search, Show hidden, and Expand/Collapse */}
+      <div className="mt-5 space-y-3 border-t border-outline pt-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div
+            role="tablist"
+            aria-label="Category kind"
+            className="inline-grid grid-cols-2 gap-1 rounded-2xl bg-canvas p-1 ring-1 ring-outline"
+          >
+            {KIND_TABS.map((tab) => {
+              const selected = activeKind === tab.value
+              return (
+                <button
+                  key={tab.value}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  onClick={() => {
+                    setActiveKind(tab.value)
+                    setFormError(null)
+                  }}
+                  className={`rounded-xl px-4 py-1.5 text-xs font-semibold transition ${
+                    selected ? 'gradient-primary text-white shadow-xs' : 'text-ink-soft hover:text-ink'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              )
+            })}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {(hiddenCount > 0 || showHidden) && (
               <button
-                key={tab.value}
                 type="button"
-                role="tab"
-                aria-selected={selected}
-                onClick={() => {
-                  setActiveKind(tab.value)
-                  setFormError(null)
-                }}
-                className={`rounded-xl px-4 py-1.5 text-xs font-semibold transition ${
-                  selected ? 'gradient-primary text-white shadow-xs' : 'text-ink-soft hover:text-ink'
+                onClick={() => setShowHidden((prev) => !prev)}
+                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition ${
+                  showHidden
+                    ? 'border-violet-300 bg-violet-50 text-violet-accent'
+                    : 'border-outline bg-white text-ink-soft hover:border-violet-300 hover:text-ink'
                 }`}
               >
-                {tab.label}
+                {showHidden ? (
+                  <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
+                ) : (
+                  <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+                <span>Show hidden ({hiddenCount})</span>
               </button>
-            )
-          })}
+            )}
+
+            {groupedCategories.length > 1 && !isSearching && (
+              <button
+                type="button"
+                onClick={toggleAllGroups}
+                className="rounded-full border border-outline bg-white px-3 py-1.5 text-xs font-semibold text-ink-soft transition hover:border-violet-300 hover:text-ink"
+              >
+                {allExpanded ? 'Collapse all' : 'Expand all'}
+              </button>
+            )}
+          </div>
         </div>
 
-        {hiddenCount > 0 && (
-          <button
-            type="button"
-            onClick={() => setShowHidden((prev) => !prev)}
-            className="inline-flex items-center gap-1.5 rounded-full border border-outline bg-white px-3 py-1.5 text-xs font-semibold text-ink-soft transition hover:border-violet-300 hover:text-ink"
-          >
-            {showHidden ? (
-              <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
-            ) : (
-              <Eye className="h-3.5 w-3.5" aria-hidden="true" />
-            )}
-            <span>
-              {showHidden ? 'Hide archived' : `Show hidden (${hiddenCount})`}
-            </span>
-          </button>
-        )}
+        <div className="flex items-center gap-2 rounded-2xl border border-input-border bg-white px-3.5 py-2 focus-within:border-violet-accent focus-within:ring-2 focus-within:ring-violet-accent/15">
+          <Search className="h-4 w-4 shrink-0 text-ink-soft" aria-hidden="true" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(event) => setSearchQuery(event.target.value)}
+            placeholder="Search main categories or subcategories"
+            aria-label="Search categories"
+            className="w-full min-w-0 bg-transparent text-sm text-ink outline-none placeholder:text-[#8f8db4]"
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => setSearchQuery('')}
+              aria-label="Clear search"
+              className="rounded-full p-0.5 text-ink-soft hover:bg-canvas hover:text-ink"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
+          )}
+        </div>
       </div>
 
-      {/* Category list */}
+      {/* Expandable Main Category -> nested Subcategory list */}
       <div className="mt-4">
         {categoriesQuery.isLoading ? (
           <div className="flex items-center gap-2 py-4 text-sm text-ink-soft">
@@ -487,66 +606,128 @@ export function CategoriesSection() {
           </div>
         ) : groupedCategories.length === 0 ? (
           <div className="rounded-2xl border border-outline bg-canvas/50 px-4 py-6 text-center text-sm text-ink-soft">
-            No {activeKind} categories yet.
-            {canEdit && ' Use “Load defaults” or “Add category” to get started.'}
+            {isSearching
+              ? `No ${activeKind} categories match "${searchQuery.trim()}".`
+              : `No ${activeKind} categories yet.${canEdit ? ' Use “Load defaults” or “Add category” to get started.' : ''}`}
           </div>
         ) : (
-          <div className="space-y-4">
-            {groupedCategories.map(([groupLabel, items]) => (
-              <div key={groupLabel}>
-                <p className="mb-2 text-[11px] font-bold tracking-[0.08em] text-ink-soft uppercase">
-                  {groupLabel}
-                </p>
-                <div className="flex flex-wrap gap-2">
-                  {items.map((cat) => {
-                    const isBusy = busyId === cat.id
-                    return (
-                      <div
-                        key={cat.id}
-                        className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition ${
-                          cat.is_active
-                            ? 'border-outline bg-white text-ink'
-                            : 'border-dashed border-outline bg-canvas/70 text-ink-soft'
-                        }`}
+          <div className="space-y-2.5">
+            {groupedCategories.map((group) => {
+              const isExpanded = isSearching || expandedGroups.has(group.name)
+              const groupHiddenCount = group.items.filter((item) => !item.is_active).length
+              return (
+                <div
+                  key={group.name}
+                  className="overflow-hidden rounded-2xl border border-outline bg-white"
+                >
+                  <div className="flex items-center justify-between gap-2 bg-canvas/45 px-4 py-2.5">
+                    <button
+                      type="button"
+                      aria-expanded={isExpanded}
+                      onClick={() => toggleGroup(group.name)}
+                      className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                    >
+                      {isExpanded ? (
+                        <ChevronDown className="h-4 w-4 shrink-0 text-violet-accent" aria-hidden="true" />
+                      ) : (
+                        <ChevronRight className="h-4 w-4 shrink-0 text-ink-soft" aria-hidden="true" />
+                      )}
+                      <span className="truncate text-sm font-semibold text-ink">
+                        {group.name}
+                      </span>
+                      <span className="shrink-0 rounded-full border border-outline bg-white px-2 py-0.5 text-[11px] font-semibold text-ink-soft tabular-nums">
+                        {group.items.length}
+                      </span>
+                      {groupHiddenCount > 0 && (
+                        <span className="shrink-0 rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-ink-soft">
+                          {groupHiddenCount} hidden
+                        </span>
+                      )}
+                    </button>
+
+                    {canEdit && (
+                      <button
+                        type="button"
+                        onClick={() => openAddInGroup(group.name)}
+                        aria-label={`Add subcategory under ${group.name}`}
+                        className="inline-flex shrink-0 items-center gap-1 rounded-full border border-outline bg-white px-2.5 py-1 text-[11px] font-semibold text-ink-soft transition hover:border-violet-300 hover:text-violet-accent"
                       >
-                        <span className={cat.is_active ? '' : 'line-through'}>{cat.name}</span>
-                        {!cat.is_default && (
-                          <span className="rounded-full bg-violet-50 px-1.5 py-0.5 text-[10px] font-semibold text-violet-accent">
-                            Custom
-                          </span>
-                        )}
-                        {canEdit && (
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() => void handleToggleActive(cat)}
-                            aria-label={
-                              cat.is_active
-                                ? `Hide ${cat.name} category`
-                                : `Restore ${cat.name} category`
-                            }
-                            title={
-                              cat.is_active
-                                ? 'Hide category (keeps existing entries intact)'
-                                : 'Restore category'
-                            }
-                            className="ml-0.5 rounded-full p-0.5 text-ink-soft transition hover:bg-canvas hover:text-ink disabled:opacity-40"
+                        <Plus className="h-3 w-3" aria-hidden="true" />
+                        <span>Add</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {isExpanded && (
+                    <ul className="divide-y divide-outline/80 border-t border-outline/80 pl-6 sm:pl-9">
+                      {group.items.map((cat) => {
+                        const isBusy = busyId === cat.id
+                        return (
+                          <li
+                            key={cat.id}
+                            className="flex items-center justify-between gap-3 py-2.5 pr-4 pl-2"
                           >
-                            {isBusy ? (
-                              <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
-                            ) : cat.is_active ? (
-                              <EyeOff className="h-3 w-3" aria-hidden="true" />
-                            ) : (
-                              <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                            <div className="flex min-w-0 flex-wrap items-center gap-2">
+                              <span
+                                className={`truncate text-sm ${
+                                  cat.is_active
+                                    ? 'font-medium text-ink'
+                                    : 'text-ink-soft line-through'
+                                }`}
+                              >
+                                {cat.name}
+                              </span>
+                              {!cat.is_default && (
+                                <span className="rounded-full bg-violet-50 px-2 py-0.5 text-[10px] font-semibold text-violet-accent">
+                                  Custom
+                                </span>
+                              )}
+                              {!cat.is_active && (
+                                <span className="rounded-full bg-canvas px-2 py-0.5 text-[10px] font-semibold text-ink-soft">
+                                  Hidden
+                                </span>
+                              )}
+                            </div>
+
+                            {canEdit && (
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => void handleToggleActive(cat)}
+                                aria-label={
+                                  cat.is_active
+                                    ? `Hide ${cat.name} category`
+                                    : `Restore ${cat.name} category`
+                                }
+                                title={
+                                  cat.is_active
+                                    ? 'Hide category (keeps existing entries intact)'
+                                    : 'Restore category'
+                                }
+                                className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition disabled:opacity-40 ${
+                                  cat.is_active
+                                    ? 'border-outline bg-white text-ink-soft hover:border-slate-300 hover:bg-canvas hover:text-ink'
+                                    : 'border-violet-200 bg-violet-50 text-violet-accent hover:bg-violet-100'
+                                }`}
+                              >
+                                {isBusy ? (
+                                  <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                                ) : cat.is_active ? (
+                                  <EyeOff className="h-3 w-3" aria-hidden="true" />
+                                ) : (
+                                  <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                                )}
+                                <span>{cat.is_active ? 'Hide' : 'Restore'}</span>
+                              </button>
                             )}
-                          </button>
-                        )}
-                      </div>
-                    )
-                  })}
+                          </li>
+                        )
+                      })}
+                    </ul>
+                  )}
                 </div>
-              </div>
-            ))}
+              )
+            })}
           </div>
         )}
       </div>
