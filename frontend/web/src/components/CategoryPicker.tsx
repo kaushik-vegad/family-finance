@@ -251,6 +251,7 @@ export function CategoryPicker({
   )
 
   const canAddTyped =
+    canCreate &&
     searching &&
     typed.length <= 80 &&
     !categories.some((c) => categoryKey(c.name) === categoryKey(typed))
@@ -264,10 +265,9 @@ export function CategoryPicker({
   }
 
   const handleAddTyped = async () => {
-    if (!canAddTyped || creating) return
+    if (!canAddTyped || !canCreate || creating) return
 
-    // If Supabase creation is unavailable (viewer or unseeded), still allow using the text label.
-    if (!canCreate || !supabase || !workspaceId || !userId) {
+    if (!supabase || !workspaceId || !userId) {
       handleSelect(typed)
       return
     }
@@ -394,9 +394,11 @@ export function CategoryPicker({
               if (createError) setCreateError(null)
             }}
             placeholder={
-              selectedGroup
-                ? `Search, or add new in ${selectedGroup}`
-                : 'Search, or type a new category'
+              !canCreate
+                ? 'Search categories'
+                : selectedGroup
+                  ? `Search, or add new in ${selectedGroup}`
+                  : 'Search, or type a new category'
             }
             className="w-full min-w-0 bg-transparent text-xs text-ink outline-none placeholder:text-[#8f8db4]"
           />
@@ -433,8 +435,7 @@ export function CategoryPicker({
                   <Plus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 )}
                 <span className="truncate">
-                  {canCreate ? 'Add' : 'Use'} “{typed}”
-                  {selectedGroup ? ` under ${selectedGroup}` : ''}
+                  Add “{typed}”{selectedGroup ? ` under ${selectedGroup}` : ''}
                 </span>
               </button>
             )}

@@ -161,6 +161,15 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         void queryClient.invalidateQueries({
           queryKey: workspaceQueryKeys.dashboard(activeWorkspaceId),
         })
+        void queryClient.invalidateQueries({
+          queryKey: workspaceQueryKeys.categories(activeWorkspaceId),
+        })
+        void queryClient.invalidateQueries({
+          queryKey: ['household-members', activeWorkspaceId],
+        })
+        void queryClient.invalidateQueries({
+          queryKey: ['pending-invites', activeWorkspaceId],
+        })
       }, REALTIME_DEBOUNCE_MS)
     }
 

@@ -508,6 +508,33 @@ export interface Database {
           },
         ]
       }
+      app_release: {
+        Row: {
+          only_row: boolean
+          version_code: number
+          version_name: string
+          download_url: string
+          notes: string | null
+          updated_at: string
+        }
+        Insert: {
+          only_row?: boolean
+          version_code: number
+          version_name: string
+          download_url: string
+          notes?: string | null
+          updated_at?: string
+        }
+        Update: {
+          only_row?: boolean
+          version_code?: number
+          version_name?: string
+          download_url?: string
+          notes?: string | null
+          updated_at?: string
+        }
+        Relationships: []
+      }
     }
     Views: {
       account_balances: {

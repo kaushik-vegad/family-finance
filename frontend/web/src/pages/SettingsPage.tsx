@@ -274,7 +274,11 @@ export function SettingsPage() {
 
     const { error } = await supabase
       .from('households')
-      .update({ name: trimmed, updated_at: new Date().toISOString() })
+      .update({
+        name: trimmed,
+        base_currency: activeWorkspace.base_currency,
+        updated_at: new Date().toISOString(),
+      })
       .eq('id', activeWorkspace.id)
 
     if (error) {

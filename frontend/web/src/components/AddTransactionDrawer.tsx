@@ -15,7 +15,6 @@ import { todayIstIso, yesterdayIstIso } from '../lib/dateUtils'
 import { currencySymbol, formatMoney } from '../lib/moneyFormat'
 import { supabase } from '../lib/supabase'
 import {
-  buildDefaultCategoryRows,
   categoriesOfKind,
   rankCategoryNamesByUsage,
   useWorkspaceAccounts,
@@ -106,11 +105,12 @@ export function AddTransactionDrawer({ open, onClose }: AddTransactionDrawerProp
 
   const categoryKind = entryType === 'income' ? 'income' : 'expense'
 
-  const kindCategories = useMemo(() => {
-    const active = categoriesOfKind(workspaceCategories, categoryKind)
-    if (active.length > 0) return active
-    return categoriesOfKind(buildDefaultCategoryRows(categoryKind), categoryKind)
-  }, [categoryKind, workspaceCategories])
+  // Matches Flutter TransactionDialog: fall back to free-text input when no DB categories exist.
+  const kindCategories = useMemo(
+    () => categoriesOfKind(workspaceCategories, categoryKind),
+    [categoryKind, workspaceCategories],
+  )
+  const hasCategories = kindCategories.length > 0
 
   const suggestedCategoryNames = useMemo(
     () =>
@@ -586,23 +586,42 @@ export function AddTransactionDrawer({ open, onClose }: AddTransactionDrawerProp
                 >
                   Category
                 </label>
-                <CategoryPicker
-                  id={categoryInputId}
-                  categories={kindCategories}
-                  kind={categoryKind}
-                  value={category}
-                  onChange={(nextName) => {
-                    setCategory(nextName)
-                    if (formError) setFormError(null)
-                  }}
-                  suggestedNames={suggestedCategoryNames}
-                  canCreate={canWrite}
-                  workspaceId={activeWorkspace?.id}
-                  userId={user?.id}
-                  placeholder={
-                    entryType === 'income' ? 'Choose an income category' : 'Choose an expense category'
-                  }
-                />
+                {hasCategories ? (
+                  <CategoryPicker
+                    id={categoryInputId}
+                    categories={kindCategories}
+                    kind={categoryKind}
+                    value={category}
+                    onChange={(nextName) => {
+                      setCategory(nextName)
+                      if (formError) setFormError(null)
+                    }}
+                    suggestedNames={suggestedCategoryNames}
+                    canCreate={canWrite}
+                    workspaceId={activeWorkspace?.id}
+                    userId={user?.id}
+                    placeholder={
+                      entryType === 'income' ? 'Choose an income category' : 'Choose an expense category'
+                    }
+                  />
+                ) : (
+                  <input
+                    id={categoryInputId}
+                    type="text"
+                    maxLength={80}
+                    value={category}
+                    onChange={(event) => {
+                      setCategory(event.target.value)
+                      if (formError) setFormError(null)
+                    }}
+                    placeholder={
+                      entryType === 'income'
+                        ? 'e.g. Salary, Freelance, Interest'
+                        : 'e.g. Groceries, Rent, Fuel'
+                    }
+                    className="input-surface"
+                  />
+                )}
               </div>
             )}
 

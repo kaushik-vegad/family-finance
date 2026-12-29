@@ -147,9 +147,18 @@ function formatExpiry(raw: string): string {
   return `Expires in ${days} ${days === 1 ? 'day' : 'days'}`
 }
 
-function buildInviteShareText(workspaceName: string, email: string): string {
+const SEND_INVITE_TIMEOUT_MS = 30_000
+
+function buildInviteShareText(
+  workspaceName: string,
+  email: string,
+  appLink?: string | null,
+): string {
   const origin = typeof window !== 'undefined' ? window.location.origin : ''
-  const linkLine = origin ? `Open Family Finance: ${origin}\n` : ''
+  const targetLink = appLink && appLink.startsWith('https://') ? appLink : origin
+  const linkLine = targetLink
+    ? `${appLink && appLink.startsWith('https://') ? 'Get the app' : 'Open Family Finance'}: ${targetLink}\n`
+    : ''
   return (
     `I have invited you to "${workspaceName}" on Family Finance.\n\n` +
     `${linkLine}` +
@@ -337,6 +346,25 @@ export function MembersPage() {
     },
   })
 
+  const releaseQuery = useQuery<string | null>({
+    queryKey: ['app-release-link'],
+    enabled: Boolean(supabase && isFamily),
+    staleTime: 30 * 60_000,
+    queryFn: async () => {
+      if (!supabase) return null
+      try {
+        const { data, error } = await supabase
+          .from('app_release')
+          .select('download_url')
+          .maybeSingle()
+        if (error || !data?.download_url) return null
+        return data.download_url
+      } catch {
+        return null
+      }
+    },
+  })
+
   const displayMembers = useMemo(() => {
     const raw = membersQuery.data ?? []
     return raw
@@ -383,7 +411,7 @@ export function MembersPage() {
   }
 
   const handleCopyInvite = async (email: string, key: string) => {
-    const text = buildInviteShareText(workspaceName, email)
+    const text = buildInviteShareText(workspaceName, email, releaseQuery.data)
     const ok = await copyText(text)
     if (ok) {
       markCopied(key)
@@ -429,10 +457,18 @@ export function MembersPage() {
 
     let emailed = false
     let emailNote: string | null = null
+    let timeoutId: number | null = null
     try {
-      const { data, error: fnError } = await supabase.functions.invoke('send-invite', {
+      const invokePromise = supabase.functions.invoke('send-invite', {
         body: { household_id: workspaceId, email },
       })
+      const timeoutPromise = new Promise<never>((_resolve, reject) => {
+        timeoutId = window.setTimeout(
+          () => reject(new Error('send-invite timeout')),
+          SEND_INVITE_TIMEOUT_MS,
+        )
+      })
+      const { data, error: fnError } = await Promise.race([invokePromise, timeoutPromise])
       if (!fnError && data && typeof data === 'object' && 'sent' in data && data.sent === true) {
         emailed = true
       } else if (data && typeof data === 'object' && 'reason' in data) {
@@ -448,6 +484,8 @@ export function MembersPage() {
       }
     } catch {
       emailNote = 'The email could not be sent right now.'
+    } finally {
+      if (timeoutId !== null) window.clearTimeout(timeoutId)
     }
 
     setReadyInvite({ email, emailed, emailNote })

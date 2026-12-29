@@ -24,7 +24,7 @@ import type {
   GoalStatus,
   PlanScope,
 } from '../lib/database.types'
-import { todayIstIso } from '../lib/dateUtils'
+import { shiftIsoDate, todayIstIso } from '../lib/dateUtils'
 import { currencySymbol, formatMoney } from '../lib/moneyFormat'
 import { supabase } from '../lib/supabase'
 import { useWorkspaceAccounts, type AccountBalanceRow } from '../lib/workspaceData'
@@ -582,6 +582,11 @@ function ContributionDrawer({
       setFormError('Note cannot exceed 500 characters.')
       return
     }
+    const maxContributionDate = shiftIsoDate(todayIstIso(), 1)
+    if (contributionDate && (contributionDate < '2000-01-01' || contributionDate > maxContributionDate)) {
+      setFormError('Choose a date between 1 Jan 2000 and tomorrow.')
+      return
+    }
     if (selectedSource && availableMinor !== null && amountMinor > availableMinor) {
       setFormError(
         `Not enough in ${selectedSource.name}: ${formatMoney(availableMinor, currency)} available.`,
@@ -868,6 +873,8 @@ function ContributionDrawer({
               <input
                 id={dateInputId}
                 type="date"
+                min="2000-01-01"
+                max={shiftIsoDate(todayIstIso(), 1)}
                 value={contributionDate}
                 onChange={(event) => {
                   setContributionDate(event.target.value)

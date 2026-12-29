@@ -158,6 +158,8 @@ export function AddAccountDrawer({ open, onClose, account = null }: AddAccountDr
   const parsedCreditLimit = parsePositiveLimitMinor(creditLimitText)
   const isCreditCard = accountType === 'credit_card'
   const isDebtType = accountType === 'credit_card' || accountType === 'loan'
+  const showInstitution = isEditing || accountType !== 'cash'
+  const showLastFour = isEditing || accountType === 'bank' || accountType === 'credit_card'
 
   const invalidateWorkspaceQueries = async (workspaceId: string) => {
     await Promise.all([
@@ -257,14 +259,14 @@ export function AddAccountDrawer({ open, onClose, account = null }: AddAccountDr
       return
     }
 
-    const trimmedInstitution = institutionName.trim()
-    if (trimmedInstitution.length > 100) {
+    const trimmedInstitution = showInstitution ? institutionName.trim() : ''
+    if (showInstitution && trimmedInstitution.length > 100) {
       setFormError('Institution name must be 100 characters or fewer.')
       return
     }
 
-    const trimmedLastFour = lastFour.trim()
-    if (trimmedLastFour && !/^[0-9]{4}$/.test(trimmedLastFour)) {
+    const trimmedLastFour = showLastFour ? lastFour.trim() : ''
+    if (showLastFour && trimmedLastFour && !/^[0-9]{4}$/.test(trimmedLastFour)) {
       setFormError('Last 4 digits must be exactly 4 numbers.')
       return
     }
@@ -373,8 +375,8 @@ export function AddAccountDrawer({ open, onClose, account = null }: AddAccountDr
         owner_user_id: effectiveVisibility === 'personal' ? user.id : null,
         currency_code: normalizedCurrency,
         opening_balance_minor: openingBalanceMinor,
-        institution_name: trimmedInstitution || null,
-        last_four: trimmedLastFour || null,
+        institution_name: showInstitution ? trimmedInstitution || null : null,
+        last_four: showLastFour ? trimmedLastFour || null : null,
       })
       .select('id')
       .single()
@@ -721,52 +723,70 @@ export function AddAccountDrawer({ open, onClose, account = null }: AddAccountDr
               </div>
             )}
 
-            {/* Optional Institution name & Last 4 digits */}
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-              <div className="sm:col-span-2">
-                <label
-                  htmlFor={institutionInputId}
-                  className="mb-1.5 block text-xs font-bold uppercase tracking-[0.06em] text-ink-soft"
-                >
-                  Institution (optional)
-                </label>
-                <input
-                  id={institutionInputId}
-                  type="text"
-                  maxLength={100}
-                  placeholder="e.g. HDFC Bank, ICICI"
-                  value={institutionName}
-                  onChange={(event) => {
-                    setInstitutionName(event.target.value)
-                    if (formError) setFormError(null)
-                  }}
-                  className="input-surface"
-                />
-              </div>
+            {/* Optional Institution name & Last 4 digits (hidden for cash; last 4 only for bank/credit card on create) */}
+            {(showInstitution || showLastFour) && (
+              <div
+                className={`grid grid-cols-1 gap-4 ${showInstitution && showLastFour ? 'sm:grid-cols-3' : ''}`}
+              >
+                {showInstitution && (
+                  <div className={showLastFour ? 'sm:col-span-2' : ''}>
+                    <label
+                      htmlFor={institutionInputId}
+                      className="mb-1.5 block text-xs font-bold uppercase tracking-[0.06em] text-ink-soft"
+                    >
+                      {accountType === 'wallet'
+                        ? 'Provider (optional)'
+                        : accountType === 'other' && !isEditing
+                          ? 'What is it (optional)'
+                          : 'Institution (optional)'}
+                    </label>
+                    <input
+                      id={institutionInputId}
+                      type="text"
+                      maxLength={100}
+                      placeholder={
+                        accountType === 'wallet'
+                          ? 'e.g. Paytm, PhonePe, Amazon Pay'
+                          : accountType === 'other' && !isEditing
+                            ? 'e.g. Gift card, prepaid card, deposit'
+                            : 'e.g. HDFC Bank, ICICI'
+                      }
+                      value={institutionName}
+                      onChange={(event) => {
+                        setInstitutionName(event.target.value)
+                        if (formError) setFormError(null)
+                      }}
+                      className="input-surface"
+                    />
+                  </div>
+                )}
 
-              <div>
-                <label
-                  htmlFor={lastFourInputId}
-                  className="mb-1.5 block text-xs font-bold uppercase tracking-[0.06em] text-ink-soft"
-                >
-                  Last 4 (optional)
-                </label>
-                <input
-                  id={lastFourInputId}
-                  type="text"
-                  inputMode="numeric"
-                  maxLength={4}
-                  placeholder="1234"
-                  value={lastFour}
-                  onChange={(event) => {
-                    const digitsOnly = event.target.value.replace(/\D/g, '').slice(0, 4)
-                    setLastFour(digitsOnly)
-                    if (formError) setFormError(null)
-                  }}
-                  className="input-surface tabular-nums"
-                />
+                {showLastFour && (
+                  <div>
+                    <label
+                      htmlFor={lastFourInputId}
+                      className="mb-1.5 block text-xs font-bold uppercase tracking-[0.06em] text-ink-soft"
+                    >
+                      Last 4 (optional)
+                    </label>
+                    <input
+                      id={lastFourInputId}
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={4}
+                      placeholder="1234"
+                      value={lastFour}
+                      onChange={(event) => {
+                        const digitsOnly = event.target.value.replace(/\D/g, '').slice(0, 4)
+                        setLastFour(digitsOnly)
+                        if (formError) setFormError(null)
+                      }}
+                      className="input-surface tabular-nums"
+                    />
+                  </div>
+                )}
               </div>
-            </div>
+            )}
 
             {isEditing && (
               <p className="text-xs text-ink-soft">
