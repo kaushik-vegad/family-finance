@@ -804,7 +804,10 @@ class _FirePlanningScreenState extends State<FirePlanningScreen> {
                   alignment: Alignment.centerLeft,
                   child: Text(value,
                       style: const TextStyle(
-                          fontWeight: FontWeight.w800, fontSize: 17)),
+                        fontWeight: FontWeight.w800,
+                        fontSize: 17,
+                        fontFeatures: [FontFeature.tabularFigures()],
+                      )),
                 ),
               ],
             ),
@@ -814,7 +817,9 @@ class _FirePlanningScreenState extends State<FirePlanningScreen> {
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
         gradient: AppGradients.heroSoft,
-        borderRadius: BorderRadius.circular(22),
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: AppColors.outline.withValues(alpha: 0.9)),
+        boxShadow: appCardShadow,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -823,9 +828,11 @@ class _FirePlanningScreenState extends State<FirePlanningScreen> {
               style: TextStyle(color: _mutedColor, fontSize: 13)),
           Text(_timeToFire(months),
               style: const TextStyle(
-                  fontSize: 30,
-                  fontWeight: FontWeight.w800,
-                  color: Color(0xFFC2410C))),
+                fontSize: 30,
+                fontWeight: FontWeight.w800,
+                color: Color(0xFFC2410C),
+                fontFeatures: [FontFeature.tabularFigures()],
+              )),
           Text(sub, style: const TextStyle(fontSize: 13.5)),
           const SizedBox(height: 12),
           Row(

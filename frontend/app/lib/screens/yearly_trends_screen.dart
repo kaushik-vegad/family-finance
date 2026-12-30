@@ -568,8 +568,11 @@ class _YearlyTrendsScreenState extends State<YearlyTrendsScreen> {
                             style:
                                 const TextStyle(fontWeight: FontWeight.w700)),
                         Text('${percentage.toStringAsFixed(1)}%',
-                            style: TextStyle(
-                                color: AppColors.inkSoft, fontSize: 11)),
+                            style: const TextStyle(
+                              color: AppColors.inkSoft,
+                              fontSize: 11,
+                              fontFeatures: [FontFeature.tabularFigures()],
+                            )),
                       ],
                     ),
                   ],
@@ -612,9 +615,11 @@ class _YearlyTrendsScreenState extends State<YearlyTrendsScreen> {
                         ? '${minor < 0 ? '−' : ''}${_money(minor.abs())}'
                         : _money(minor),
                     style: TextStyle(
-                        fontWeight: FontWeight.w800,
-                        fontSize: 18,
-                        color: color)),
+                      fontWeight: FontWeight.w800,
+                      fontSize: 18,
+                      color: color,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    )),
               ),
             ],
           ),
@@ -629,7 +634,9 @@ class _YearlyTrendsScreenState extends State<YearlyTrendsScreen> {
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
         gradient: AppGradients.heroSoft,
-        borderRadius: BorderRadius.circular(22),
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: AppColors.outline.withValues(alpha: 0.9)),
+        boxShadow: appCardShadow,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,

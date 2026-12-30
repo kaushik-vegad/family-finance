@@ -251,7 +251,10 @@ class _CategoriesScreenState extends State<CategoriesScreen> {
               padding: const EdgeInsets.only(left: 8),
               child: Text(
                 _moneyText(_month[category.name.trim().toLowerCase()]!.$1),
-                style: const TextStyle(fontWeight: FontWeight.w700),
+                style: const TextStyle(
+                  fontWeight: FontWeight.w700,
+                  fontFeatures: [FontFeature.tabularFigures()],
+                ),
               ),
             ),
           if (!on)
@@ -464,7 +467,9 @@ class _CategoriesScreenState extends State<CategoriesScreen> {
               padding: const EdgeInsets.all(14),
               decoration: BoxDecoration(
                 color: Colors.white.withValues(alpha: 0.6),
-                borderRadius: BorderRadius.circular(18),
+                borderRadius: BorderRadius.circular(20),
+                border:
+                    Border.all(color: AppColors.outline.withValues(alpha: 0.9)),
               ),
               child: const Row(
                 crossAxisAlignment: CrossAxisAlignment.start,

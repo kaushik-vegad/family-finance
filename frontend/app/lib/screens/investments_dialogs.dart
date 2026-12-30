@@ -950,11 +950,13 @@ class _DetailsDialog extends StatelessWidget {
         OutlinedButton(
           onPressed: onTap,
           style: OutlinedButton.styleFrom(
-            visualDensity: VisualDensity.compact,
+            minimumSize: const Size(0, 40),
+            tapTargetSize: MaterialTapTargetSize.padded,
+            padding: const EdgeInsets.symmetric(horizontal: 14),
             foregroundColor: color ?? AppColors.ink,
-            side: const BorderSide(color: AppColors.outline),
+            side: BorderSide(color: AppColors.outline.withValues(alpha: 0.9)),
             shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(10)),
+                borderRadius: BorderRadius.circular(12)),
           ),
           child: Text(label, style: const TextStyle(fontSize: 12.5)),
         );
@@ -1173,7 +1175,8 @@ class _DetailsDialog extends StatelessWidget {
                   if (canEdit && valueDate != null)
                     IconButton(
                       tooltip: 'Remove this value',
-                      visualDensity: VisualDensity.compact,
+                      constraints:
+                          const BoxConstraints(minWidth: 40, minHeight: 40),
                       icon: const Icon(Icons.delete_outline, size: 18),
                       onPressed: () => Navigator.of(context).pop(
                           _DetailsOutcome(
@@ -1302,7 +1305,11 @@ class _DetailsDialog extends StatelessWidget {
                   padding: const EdgeInsets.all(18),
                   decoration: BoxDecoration(
                     gradient: AppGradients.heroSoft,
-                    borderRadius: BorderRadius.circular(22),
+                    borderRadius: BorderRadius.circular(24),
+                    border: Border.all(
+                      color: AppColors.outline.withValues(alpha: 0.9),
+                    ),
+                    boxShadow: appCardShadow,
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -1320,7 +1327,10 @@ class _DetailsDialog extends StatelessWidget {
                         alignment: Alignment.centerLeft,
                         child: Text(_money(s.currentMinor, h.currency),
                             style: const TextStyle(
-                                fontSize: 30, fontWeight: FontWeight.w800)),
+                              fontSize: 30,
+                              fontWeight: FontWeight.w800,
+                              fontFeatures: [FontFeature.tabularFigures()],
+                            )),
                       ),
                       const SizedBox(height: 10),
                       Row(

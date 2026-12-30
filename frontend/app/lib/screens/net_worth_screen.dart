@@ -305,6 +305,7 @@ class _NetWorthScreenState extends State<NetWorthScreen> {
       decoration: BoxDecoration(
         gradient: AppGradients.heroSoft,
         borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: AppColors.outline.withValues(alpha: 0.9)),
         boxShadow: appCardShadow,
       ),
       child: Column(
@@ -322,6 +323,7 @@ class _NetWorthScreenState extends State<NetWorthScreen> {
                 fontSize: 34,
                 fontWeight: FontWeight.w700,
                 color: summary.currentMinor < 0 ? _badColor : AppColors.ink,
+                fontFeatures: const [FontFeature.tabularFigures()],
               ),
             ),
           ),

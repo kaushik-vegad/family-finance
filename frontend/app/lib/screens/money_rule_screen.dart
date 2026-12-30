@@ -121,7 +121,8 @@ class _MoneyRuleScreenState extends State<MoneyRuleScreen> {
         padding: const EdgeInsets.all(18),
         decoration: BoxDecoration(
           color: Colors.white,
-          borderRadius: BorderRadius.circular(22),
+          borderRadius: BorderRadius.circular(24),
+          border: Border.all(color: AppColors.outline.withValues(alpha: 0.9)),
           boxShadow: appCardShadow,
         ),
         child: Column(

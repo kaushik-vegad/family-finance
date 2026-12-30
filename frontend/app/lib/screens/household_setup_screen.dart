@@ -242,7 +242,7 @@ class _WorkspaceSetupViewState extends State<WorkspaceSetupView> {
               SoftCard(
                 padding: EdgeInsets.zero,
                 child: InkWell(
-                  borderRadius: BorderRadius.circular(22),
+                  borderRadius: BorderRadius.circular(24),
                   onTap: _busy ? null : widget.onStart,
                   child: Padding(
                     padding: const EdgeInsets.all(16),
