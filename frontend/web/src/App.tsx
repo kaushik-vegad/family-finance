@@ -12,6 +12,7 @@ import { InvestmentsPage } from './pages/InvestmentsPage'
 import { LoansPage } from './pages/LoansPage'
 import { MembersPage } from './pages/MembersPage'
 import { RecurringPage } from './pages/RecurringPage'
+import { RemindersPage } from './pages/RemindersPage'
 import { SettingsPage } from './pages/SettingsPage'
 import { SpendPage } from './pages/SpendPage'
 
@@ -24,6 +25,7 @@ export default function App() {
             <Routes>
               <Route path="/" element={<HomePage />} />
               <Route path="/analytics" element={<AnalyticsPage />} />
+              <Route path="/reminders" element={<RemindersPage />} />
               <Route path="/spend" element={<SpendPage />} />
               <Route path="/accounts" element={<AccountsPage />} />
               <Route path="/recurring" element={<RecurringPage />} />

@@ -44,6 +44,7 @@ export const workspaceQueryKeys = {
   recurring: (workspaceId: string) => ['recurring', workspaceId] as const,
   loans: (workspaceId: string) => ['loans', workspaceId] as const,
   investments: (workspaceId: string) => ['investments', workspaceId] as const,
+  reminders: (workspaceId: string) => ['reminders', workspaceId] as const,
 }
 
 const WorkspaceContext = createContext<WorkspaceContextValue | null>(null)
@@ -175,6 +176,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         })
         void queryClient.invalidateQueries({
           queryKey: workspaceQueryKeys.investments(activeWorkspaceId),
+        })
+        void queryClient.invalidateQueries({
+          queryKey: workspaceQueryKeys.reminders(activeWorkspaceId),
         })
         void queryClient.invalidateQueries({
           queryKey: ['household-members', activeWorkspaceId],
