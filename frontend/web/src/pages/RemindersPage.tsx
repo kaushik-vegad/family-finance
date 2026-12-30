@@ -87,7 +87,7 @@ export function RemindersPage() {
       const { data: recurring, error: recError } = await supabase
         .from('recurring_transactions')
         .select(
-          'id, household_id, transaction_type, account_id, transfer_account_id, amount_minor, currency_code, category_name, description, frequency, interval_count, due_day, next_due_date, end_date, auto_post, is_active, created_by, created_at, updated_at',
+          'id, household_id, transaction_type, account_id, transfer_account_id, amount_minor, currency_code, category_name, description, frequency, interval_count, start_date, end_date, next_due_date, anchor_day, auto_post, is_active, step_up_bps, step_up_minor, step_up_from, created_by, created_at, updated_at',
         )
         .eq('household_id', workspaceId)
         .order('next_due_date', { ascending: true })
@@ -115,7 +115,7 @@ export function RemindersPage() {
         const { data: loanData, error: loanErr } = await supabase
           .from('loan_details')
           .select(
-            'account_id, household_id, kind, principal_minor, sanctioned_minor, annual_rate_bps, tenure_months, emi_minor, start_date, next_due_date, pay_from_account_id, counterparty, notes, closed_on, daily_interest, interest_only, card_account_id, auto_bill, gst_bps, created_by, created_at, updated_at',
+            'id, account_id, household_id, kind, counterparty, principal_minor, annual_rate_bps, tenure_months, emi_minor, start_date, next_due_date, pay_from_account_id, status, notes, emi_gst_bps, emi_auto_bill, sanctioned_minor, daily_interest, interest_only, created_by, created_at, updated_at',
           )
           .eq('household_id', workspaceId)
         if (!loanErr && loanData) loanDetails = loanData
@@ -142,14 +142,14 @@ export function RemindersPage() {
         accountId: d.account_id,
         name: acc?.name ?? 'Loan',
         currencyCode: acc?.currency_code ?? 'INR',
-        isClosed: d.closed_on !== null,
+        isClosed: d.status === 'closed',
         isRepaid: balance >= 0,
         isLiability: d.kind === 'loan',
         hasInstalments: d.emi_minor !== null && d.emi_minor > 0,
         nextDueDateIso: d.next_due_date,
         emiMinor: d.emi_minor,
         interestOnly: Boolean(d.interest_only),
-        autoBill: d.auto_bill,
+        autoBill: d.emi_auto_bill,
         payFromAccountId: d.pay_from_account_id,
       }
     })

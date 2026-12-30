@@ -215,13 +215,13 @@ export function AnalyticsPage() {
         const [valRes, detRes] = await Promise.all([
           supabase
             .from('investment_valuations')
-            .select('account_id, household_id, valuation_date, value_minor, note, created_by, created_at')
+            .select('id, account_id, household_id, as_of_date, value_minor, created_by, created_at, updated_at')
             .eq('household_id', workspaceId)
-            .order('valuation_date', { ascending: true }),
+            .order('as_of_date', { ascending: true }),
           supabase
             .from('investment_details')
             .select(
-              'account_id, household_id, asset_type, institution, opening_date, annual_rate_bps, compounding, maturity_date, scheme_code, units, notes, closed_on, created_by, created_at, updated_at',
+              'id, account_id, household_id, asset_type, institution, opening_date, status, notes, interest_rate_bps, compounding, maturity_date, mf_scheme_code, mf_scheme_name, units, created_by, created_at, updated_at',
             )
             .eq('household_id', workspaceId),
         ])
@@ -243,7 +243,7 @@ export function AnalyticsPage() {
       const { data, error } = await supabase
         .from('recurring_transactions')
         .select(
-          'id, household_id, transaction_type, account_id, transfer_account_id, amount_minor, currency_code, category_name, description, frequency, interval_count, due_day, next_due_date, end_date, auto_post, is_active, created_by, created_at, updated_at',
+          'id, household_id, transaction_type, account_id, transfer_account_id, amount_minor, currency_code, category_name, description, frequency, interval_count, start_date, end_date, next_due_date, anchor_day, auto_post, is_active, step_up_bps, step_up_minor, step_up_from, created_by, created_at, updated_at',
         )
         .eq('household_id', workspaceId)
         .order('next_due_date', { ascending: true })
@@ -442,10 +442,10 @@ function NetWorthSection({
   const allValuations = useMemo(() => {
     const raw = valuations.map((v) => ({
       accountId: v.account_id,
-      date: v.valuation_date,
+      date: v.as_of_date,
       valueMinor: v.value_minor,
     }))
-    const autoDetails = investmentDetails.filter((d) => (d.annual_rate_bps ?? 0) > 0)
+    const autoDetails = investmentDetails.filter((d) => (d.interest_rate_bps ?? 0) > 0)
     if (autoDetails.length === 0) return raw
 
     const accountMap = new Map(accounts.map((a) => [a.id, a]))
@@ -470,7 +470,7 @@ function NetWorthSection({
         openingMinor: acc.opening_balance_minor,
         openingDateIso: det.opening_date,
         transfers,
-        rateBps: det.annual_rate_bps ?? 0,
+        rateBps: det.interest_rate_bps ?? 0,
         compounding: det.compounding,
         maturityDateIso: det.maturity_date,
       }

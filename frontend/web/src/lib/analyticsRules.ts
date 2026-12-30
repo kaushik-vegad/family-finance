@@ -167,7 +167,7 @@ export function accruedValuations(holding: AutoHoldingInput, todayIso: string): 
       rateBps: holding.rateBps,
       compounding: holding.compounding,
       maturityDate: holding.maturityDateIso,
-      asOf: asOfIso,
+      asOfIso,
     })
 
   if (!first) {
@@ -527,7 +527,7 @@ export function recurringForecastEvents(params: {
         })
       }
       first = false
-      due = nextOccurrenceIso(due, item.frequency, item.interval_count, item.due_day)
+      due = nextOccurrenceIso(due, item.frequency, item.interval_count, item.anchor_day)
     }
   }
 

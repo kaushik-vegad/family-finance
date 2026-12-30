@@ -119,7 +119,7 @@ export function FirePlanningPage() {
       const { data, error: recErr } = await supabase
         .from('recurring_transactions')
         .select(
-          'id, household_id, transaction_type, account_id, transfer_account_id, amount_minor, currency_code, category_name, description, frequency, interval_count, due_day, next_due_date, end_date, auto_post, is_active, created_by, created_at, updated_at',
+          'id, household_id, transaction_type, account_id, transfer_account_id, amount_minor, currency_code, category_name, description, frequency, interval_count, start_date, end_date, next_due_date, anchor_day, auto_post, is_active, step_up_bps, step_up_minor, step_up_from, created_by, created_at, updated_at',
         )
         .eq('household_id', workspaceId)
         .eq('is_active', true)
