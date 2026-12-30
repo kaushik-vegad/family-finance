@@ -5,6 +5,7 @@ import {
   ChevronDown,
   ChevronUp,
   History,
+  Link2,
   Loader2,
   Pause,
   Pencil,
@@ -985,6 +986,7 @@ export function GoalsPage() {
   const [milestoneDate, setMilestoneDate] = useState('')
   const [milestoneError, setMilestoneError] = useState<string | null>(null)
   const [savingMilestone, setSavingMilestone] = useState(false)
+  const [deletingMilestoneId, setDeletingMilestoneId] = useState<string | null>(null)
 
   const [actionFeedback, setActionFeedback] = useState<{
     tone: 'success' | 'error'
@@ -1010,6 +1012,7 @@ export function GoalsPage() {
     setMilestoneDate('')
     setMilestoneError(null)
     setSavingMilestone(false)
+    setDeletingMilestoneId(null)
     setActionFeedback(null)
   }, [workspaceId])
 
@@ -1294,6 +1297,37 @@ export function GoalsPage() {
       })
     } finally {
       setDeletingId(null)
+    }
+  }
+
+  const handleDeleteMilestone = async (goal: GoalRow, milestone: MilestoneRow) => {
+    if (!supabase || !workspaceId || !canDeleteGoal(goal) || deletingMilestoneId) return
+    setDeletingMilestoneId(milestone.id)
+    setActionFeedback(null)
+
+    try {
+      const { error } = await supabase
+        .from('goal_milestones')
+        .delete()
+        .eq('id', milestone.id)
+        .eq('household_id', workspaceId)
+
+      if (error) throw error
+
+      await queryClient.invalidateQueries({
+        queryKey: workspaceQueryKeys.dashboard(workspaceId),
+      })
+      setActionFeedback({
+        tone: 'success',
+        message: 'Milestone deleted.',
+      })
+    } catch (error) {
+      setActionFeedback({
+        tone: 'error',
+        message: extractErrorMessage(error, 'Could not delete milestone.'),
+      })
+    } finally {
+      setDeletingMilestoneId(null)
     }
   }
 
@@ -1659,6 +1693,24 @@ export function GoalsPage() {
                               {canEdit && (
                                 <button
                                   type="button"
+                                  onClick={() => {
+                                    setActionFeedback(null)
+                                    setLinkGoal(goal)
+                                  }}
+                                  aria-label={`Link investment to ${goal.name}`}
+                                  title={linkedAccount ? 'Change linked investment' : 'Link investment'}
+                                  className={`flex h-8 w-8 items-center justify-center rounded-full border transition ${
+                                    linkedAccount
+                                      ? 'border-violet-300 bg-violet-50 text-violet-accent'
+                                      : 'border-outline bg-white text-ink-soft hover:border-violet-300 hover:text-violet-accent'
+                                  }`}
+                                >
+                                  <Link2 className="h-3.5 w-3.5" />
+                                </button>
+                              )}
+                              {canEdit && (
+                                <button
+                                  type="button"
                                   onClick={() => openEditDrawer(view)}
                                   aria-label={`Edit ${goal.name}`}
                                   className="flex h-8 w-8 items-center justify-center rounded-full border border-outline bg-white text-ink-soft transition hover:border-violet-300 hover:text-violet-accent"
@@ -1702,6 +1754,84 @@ export function GoalsPage() {
                       style={{ width: `${barWidth}%` }}
                     />
                   </div>
+
+                  {/* Goal milestones */}
+                  {((milestonesByGoalId.get(goal.id)?.length ?? 0) > 0 || canEdit) && (
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-bold tracking-[0.04em] text-ink-soft uppercase">
+                          Milestones
+                        </span>
+                        {canEdit && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setActionFeedback(null)
+                              setMilestoneGoal(goal)
+                              setMilestoneTitle('')
+                              setMilestoneAmount('')
+                              setMilestoneDate('')
+                              setMilestoneError(null)
+                            }}
+                            className="inline-flex items-center gap-1 text-[11px] font-semibold text-violet-accent hover:underline"
+                          >
+                            <Plus className="h-3 w-3" />
+                            <span>Add milestone</span>
+                          </button>
+                        )}
+                      </div>
+                      {(milestonesByGoalId.get(goal.id) ?? []).length > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {(milestonesByGoalId.get(goal.id) ?? []).map((milestone) => {
+                            const reached = savedMinor >= Number(milestone.target_amount_minor)
+                            const allowDeleteMilestone = canDeleteGoal(goal)
+                            const isDeletingMilestone = deletingMilestoneId === milestone.id
+
+                            return (
+                              <span
+                                key={milestone.id}
+                                className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold ${
+                                  reached
+                                    ? 'bg-emerald-50 text-positive ring-1 ring-emerald-200'
+                                    : 'bg-canvas text-ink-soft ring-1 ring-outline'
+                                }`}
+                              >
+                                {reached && <CheckCircle2 className="h-3 w-3 shrink-0" />}
+                                <span>{milestone.title}</span>
+                                <span className="tabular-nums opacity-80">
+                                  (
+                                  {formatMoney(Number(milestone.target_amount_minor), baseCurrency, {
+                                    decimalDigits: 0,
+                                  })}
+                                  )
+                                </span>
+                                {milestone.target_date && (
+                                  <span className="text-[10px] opacity-70">
+                                    · {formatGoalDate(milestone.target_date)}
+                                  </span>
+                                )}
+                                {allowDeleteMilestone && (
+                                  <button
+                                    type="button"
+                                    disabled={isDeletingMilestone}
+                                    aria-label={`Delete milestone ${milestone.title}`}
+                                    onClick={() => void handleDeleteMilestone(goal, milestone)}
+                                    className="ml-0.5 rounded-full p-0.5 hover:bg-black/10 disabled:opacity-50"
+                                  >
+                                    {isDeletingMilestone ? (
+                                      <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                                    ) : (
+                                      <X className="h-2.5 w-2.5" />
+                                    )}
+                                  </button>
+                                )}
+                              </span>
+                            )
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )}
 
                   {contributions.length > 0 && (
                     <div>
