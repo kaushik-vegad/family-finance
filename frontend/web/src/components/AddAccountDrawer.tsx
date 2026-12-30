@@ -19,6 +19,9 @@ interface AddAccountDrawerProps {
 // Matches Flutter AccountDialog._types (loans, investments, and receivables require companion detail rows).
 const ACCOUNT_TYPES: AccountType[] = ['bank', 'credit_card', 'cash', 'wallet', 'other']
 
+// Matches Flutter AccountDialog._wallets.
+const WALLET_PRESETS = ['Paytm', 'Amazon Pay', 'PhonePe', 'Mobikwik', 'Other'] as const
+
 const DAY_OPTIONS = Array.from({ length: 31 }, (_, index) => index + 1)
 
 function formatOrdinalDay(day: number): string {
@@ -97,6 +100,7 @@ export function AddAccountDrawer({ open, onClose, account = null }: AddAccountDr
   const [creditLimitText, setCreditLimitText] = useState('')
   const [statementClosingDay, setStatementClosingDay] = useState(1)
   const [paymentDueDay, setPaymentDueDay] = useState(15)
+  const [walletPreset, setWalletPreset] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
 
@@ -117,6 +121,7 @@ export function AddAccountDrawer({ open, onClose, account = null }: AddAccountDr
       )
       setStatementClosingDay(Number(details?.statement_closing_day ?? 1))
       setPaymentDueDay(Number(details?.payment_due_day ?? 15))
+      setWalletPreset(null)
     } else {
       setName('')
       setAccountType('bank')
@@ -126,6 +131,7 @@ export function AddAccountDrawer({ open, onClose, account = null }: AddAccountDr
       setCreditLimitText('')
       setStatementClosingDay(1)
       setPaymentDueDay(15)
+      setWalletPreset(null)
     }
     setFormError(null)
     setSubmitting(false)
@@ -533,6 +539,44 @@ export function AddAccountDrawer({ open, onClose, account = null }: AddAccountDr
                   <div className="flex items-center gap-2 rounded-2xl border border-outline bg-canvas/70 px-3.5 py-2.5 text-sm font-semibold text-ink">
                     <span>{currencyLabel(currencyCode)}</span>
                   </div>
+                </div>
+              </div>
+            )}
+
+            {/* Wallet preset chips (matches Flutter AccountDialog._wallets) */}
+            {!isEditing && accountType === 'wallet' && (
+              <div>
+                <span className="mb-1.5 block text-xs font-bold uppercase tracking-[0.06em] text-ink-soft">
+                  Which wallet
+                </span>
+                <div className="flex flex-wrap gap-2">
+                  {WALLET_PRESETS.map((preset) => {
+                    const selected = walletPreset === preset
+                    return (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => {
+                          setWalletPreset(preset)
+                          const trimmed = name.trim()
+                          const isAutoName =
+                            !trimmed || WALLET_PRESETS.some((x) => trimmed === `${x} wallet`)
+                          if (isAutoName) {
+                            setName(preset === 'Other' ? '' : `${preset} wallet`)
+                          }
+                          setInstitutionName(preset === 'Other' ? '' : preset)
+                          if (formError) setFormError(null)
+                        }}
+                        className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
+                          selected
+                            ? 'bg-violet-accent text-white shadow-sm'
+                            : 'border border-outline bg-white text-ink hover:border-violet-300 hover:bg-violet-50'
+                        }`}
+                      >
+                        {preset}
+                      </button>
+                    )
+                  })}
                 </div>
               </div>
             )}

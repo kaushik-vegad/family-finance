@@ -2,6 +2,7 @@ import {
   AlertCircle,
   Banknote,
   Building2,
+  ChevronRight,
   CreditCard,
   HandCoins,
   Landmark,
@@ -15,10 +16,17 @@ import {
   Wallet,
 } from 'lucide-react'
 import { useMemo, useState } from 'react'
+import { AccountDetailDrawer } from '../components/AccountDetailDrawer'
 import { AddAccountDrawer } from '../components/AddAccountDrawer'
 import { useAuth } from '../contexts/AuthContext'
 import { useWorkspace } from '../contexts/WorkspaceContext'
 import { formatAccountType } from '../lib/accountRules'
+import { todayIstIso } from '../lib/dateUtils'
+import {
+  accruedValueMinor,
+  latestValuations,
+  useWorkspaceInvestments,
+} from '../lib/investmentRules'
 import { formatMoney } from '../lib/moneyFormat'
 import {
   resolveMemberLabel,
@@ -88,6 +96,8 @@ export function AccountsPage() {
 
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [editingAccount, setEditingAccount] = useState<AccountBalanceRow | null>(null)
+  const [selectedAccountId, setSelectedAccountId] = useState<string | null>(null)
+  const [useMarketValue, setUseMarketValue] = useState(true)
 
   const canCreateAccount =
     Boolean(activeWorkspace) &&
@@ -125,12 +135,63 @@ export function AccountsPage() {
   } = useWorkspaceAccounts(workspaceId)
   const { data: memberNames = {} } = useWorkspaceMemberNames(workspaceId)
 
+  const investmentAccountIds = useMemo(
+    () => accounts.filter((a) => a.account_type === 'investment').map((a) => a.id),
+    [accounts],
+  )
+  const { data: investmentsData } = useWorkspaceInvestments(workspaceId, investmentAccountIds)
+
+  const marketValueByAccountId = useMemo(() => {
+    const map = new Map<string, number>()
+    if (!investmentsData || investmentAccountIds.length === 0) return map
+    const latest = latestValuations(investmentsData.valuations)
+    for (const [accountId, val] of latest.entries()) {
+      map.set(accountId, val.valueMinor)
+    }
+    const todayIso = todayIstIso()
+    for (const detail of investmentsData.details) {
+      if (detail.interest_rate_bps === null || detail.interest_rate_bps <= 0) continue
+      const acc = accounts.find((a) => a.id === detail.account_id)
+      const accrued = accruedValueMinor({
+        openingMinor: Number(acc?.opening_balance_minor ?? 0),
+        openingDate: detail.opening_date,
+        transfers: investmentsData.transfers[detail.account_id] ?? [],
+        rateBps: Number(detail.interest_rate_bps),
+        compounding: detail.compounding,
+        maturityDate: detail.maturity_date,
+        asOfIso: todayIso,
+      })
+      map.set(detail.account_id, accrued)
+    }
+    return map
+  }, [investmentsData, investmentAccountIds.length, accounts])
+
+  const hasMarketOverrides = marketValueByAccountId.size > 0
+
+  const getEffectiveBalance = (account: AccountBalanceRow): number => {
+    const book = Number(account.current_balance_minor ?? 0)
+    if (useMarketValue && account.account_type === 'investment') {
+      const market = marketValueByAccountId.get(account.id)
+      if (market !== undefined) return market
+    }
+    return book
+  }
+
+  const selectedAccount = useMemo(
+    () => accounts.find((a) => a.id === selectedAccountId) ?? null,
+    [accounts, selectedAccountId],
+  )
+
   const totals = useMemo(() => {
     const inBase = accounts.filter((a) => a.currency_code === baseCurrency)
     let assetsMinor = 0
     let liabilitiesMinor = 0
     for (const account of inBase) {
-      const bal = Number(account.current_balance_minor ?? 0)
+      const book = Number(account.current_balance_minor ?? 0)
+      const bal =
+        useMarketValue && account.account_type === 'investment'
+          ? (marketValueByAccountId.get(account.id) ?? book)
+          : book
       if (bal >= 0) assetsMinor += bal
       else liabilitiesMinor += Math.abs(bal)
     }
@@ -140,7 +201,7 @@ export function AccountsPage() {
       netMinor: assetsMinor - liabilitiesMinor,
       otherCurrencyCount: accounts.length - inBase.length,
     }
-  }, [accounts, baseCurrency])
+  }, [accounts, baseCurrency, useMarketValue, marketValueByAccountId])
 
   return (
     <section className="space-y-6">
@@ -152,7 +213,22 @@ export function AccountsPage() {
             Personal and shared balances in {activeWorkspace?.name ?? 'your workspace'}.
           </p>
         </div>
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
+          {hasMarketOverrides && (
+            <button
+              type="button"
+              onClick={() => setUseMarketValue((v) => !v)}
+              aria-pressed={useMarketValue}
+              className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition ${
+                useMarketValue
+                  ? 'border-violet-300 bg-violet-50 text-violet-accent'
+                  : 'border-outline bg-white text-ink-soft hover:bg-canvas'
+              }`}
+            >
+              <TrendingUp className="h-3.5 w-3.5" />
+              <span>{useMarketValue ? 'Investments: Market value' : 'Investments: Book value'}</span>
+            </button>
+          )}
           <span className="rounded-full border border-outline bg-white px-3 py-1 text-xs font-semibold text-ink-soft tabular-nums">
             {accounts.length} {accounts.length === 1 ? 'account' : 'accounts'}
           </span>
@@ -250,7 +326,13 @@ export function AccountsPage() {
         <div className="card-surface overflow-hidden">
           <ul className="divide-y divide-outline">
             {accounts.map((account) => {
-              const balance = Number(account.current_balance_minor ?? 0)
+              const bookBalance = Number(account.current_balance_minor ?? 0)
+              const marketValue =
+                account.account_type === 'investment'
+                  ? marketValueByAccountId.get(account.id)
+                  : undefined
+              const marketActive = useMarketValue && marketValue !== undefined
+              const balance = marketActive ? marketValue : bookBalance
               const ownerLabel =
                 account.visibility === 'shared'
                   ? 'Shared with household'
@@ -262,7 +344,16 @@ export function AccountsPage() {
               return (
                 <li
                   key={account.id}
-                  className="flex flex-col gap-3 p-4 transition hover:bg-canvas/60 sm:flex-row sm:items-center sm:justify-between sm:px-6"
+                  onClick={() => setSelectedAccountId(account.id)}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault()
+                      setSelectedAccountId(account.id)
+                    }
+                  }}
+                  className="flex cursor-pointer flex-col gap-3 p-4 transition hover:bg-canvas/70 focus-visible:bg-canvas/70 focus-visible:outline-none sm:flex-row sm:items-center sm:justify-between sm:px-6"
                 >
                   <div className="flex min-w-0 items-start gap-3.5 sm:items-center">
                     <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-violet-50">
@@ -272,6 +363,11 @@ export function AccountsPage() {
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="text-sm font-semibold text-ink">{account.name}</span>
                         <VisibilityBadge visibility={account.visibility} />
+                        {marketActive && (
+                          <span className="rounded-full bg-violet-100 px-2 py-0.5 text-[10px] font-semibold text-violet-900">
+                            Market value
+                          </span>
+                        )}
                       </div>
                       <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-ink-soft">
                         <span>{formatAccountType(account.account_type)}</span>
@@ -313,7 +409,7 @@ export function AccountsPage() {
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-between gap-3 pl-13.5 sm:justify-end sm:gap-4 sm:pl-0">
+                  <div className="flex items-center justify-between gap-3 pl-13.5 sm:justify-end sm:gap-3 sm:pl-0">
                     <div className="flex items-baseline gap-2 sm:flex-col sm:items-end sm:gap-0.5">
                       <span
                         className={`text-base font-semibold tabular-nums ${
@@ -322,15 +418,20 @@ export function AccountsPage() {
                       >
                         {formatMoney(balance, account.currency_code)}
                       </span>
-                      <span className="text-[11px] font-medium text-ink-soft">
-                        {account.currency_code}
+                      <span className="text-[11px] font-medium text-ink-soft tabular-nums">
+                        {marketActive
+                          ? `Book ${formatMoney(bookBalance, account.currency_code, { decimalDigits: 0 })}`
+                          : account.currency_code}
                       </span>
                     </div>
 
                     {editable && (
                       <button
                         type="button"
-                        onClick={() => openEditDrawer(account)}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          openEditDrawer(account)
+                        }}
                         aria-label={`Edit ${account.name}`}
                         className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-outline bg-white px-3 py-1.5 text-xs font-semibold text-ink-soft transition hover:border-violet-300 hover:bg-violet-50 hover:text-violet-accent"
                       >
@@ -338,6 +439,7 @@ export function AccountsPage() {
                         <span>Edit</span>
                       </button>
                     )}
+                    <ChevronRight className="hidden h-4 w-4 shrink-0 text-ink-soft/60 sm:block" />
                   </div>
                 </li>
               )
@@ -345,6 +447,20 @@ export function AccountsPage() {
           </ul>
         </div>
       )}
+
+      <AccountDetailDrawer
+        open={Boolean(selectedAccount)}
+        account={selectedAccount}
+        displayBalanceMinor={selectedAccount ? getEffectiveBalance(selectedAccount) : undefined}
+        marketValueActive={Boolean(
+          selectedAccount &&
+            useMarketValue &&
+            selectedAccount.account_type === 'investment' &&
+            marketValueByAccountId.has(selectedAccount.id),
+        )}
+        onClose={() => setSelectedAccountId(null)}
+        onEdit={(acc) => openEditDrawer(acc)}
+      />
 
       <AddAccountDrawer
         open={drawerOpen}

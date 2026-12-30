@@ -1229,6 +1229,102 @@ export interface Database {
           },
         ]
       }
+      account_change_history: {
+        Row: {
+          id: number
+          household_id: string
+          account_id: string
+          actor_user_id: string | null
+          changed_at: string
+          old_name: string | null
+          new_name: string | null
+          old_institution_name: string | null
+          new_institution_name: string | null
+          old_last_four: string | null
+          new_last_four: string | null
+          old_opening_balance_minor: number | null
+          new_opening_balance_minor: number | null
+        }
+        Insert: {
+          id?: never
+          household_id: string
+          account_id: string
+          actor_user_id?: string | null
+          changed_at?: string
+          old_name?: string | null
+          new_name?: string | null
+          old_institution_name?: string | null
+          new_institution_name?: string | null
+          old_last_four?: string | null
+          new_last_four?: string | null
+          old_opening_balance_minor?: number | null
+          new_opening_balance_minor?: number | null
+        }
+        Update: {
+          id?: never
+          household_id?: string
+          account_id?: string
+          actor_user_id?: string | null
+          changed_at?: string
+          old_name?: string | null
+          new_name?: string | null
+          old_institution_name?: string | null
+          new_institution_name?: string | null
+          old_last_four?: string | null
+          new_last_four?: string | null
+          old_opening_balance_minor?: number | null
+          new_opening_balance_minor?: number | null
+        }
+        Relationships: []
+      }
+      credit_card_statement_payments: {
+        Row: {
+          id: string
+          statement_id: string
+          transaction_id: string
+          account_id: string
+          household_id: string
+          allocated_amount_minor: number
+          created_by: string
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          statement_id: string
+          transaction_id: string
+          account_id: string
+          household_id: string
+          allocated_amount_minor: number
+          created_by: string
+          created_at?: string
+        }
+        Update: {
+          id?: string
+          statement_id?: string
+          transaction_id?: string
+          account_id?: string
+          household_id?: string
+          allocated_amount_minor?: number
+          created_by?: string
+          created_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'credit_card_statement_payments_statement_id_fkey'
+            columns: ['statement_id']
+            isOneToOne: false
+            referencedRelation: 'credit_card_statements'
+            referencedColumns: ['id']
+          },
+          {
+            foreignKeyName: 'credit_card_statement_payments_transaction_id_fkey'
+            columns: ['transaction_id']
+            isOneToOne: false
+            referencedRelation: 'transactions'
+            referencedColumns: ['id']
+          },
+        ]
+      }
     }
     Views: {
       account_balances: {
@@ -1269,6 +1365,20 @@ export interface Database {
           minimum_paid: boolean
           last_payment_date: string | null
           status: 'paid' | 'overdue' | 'partially_paid' | 'unpaid'
+        }
+        Relationships: []
+      }
+      credit_card_unallocated_payments: {
+        Row: {
+          transaction_id: string
+          household_id: string
+          card_account_id: string
+          source_account_id: string
+          amount_minor: number
+          currency_code: string
+          transaction_date: string
+          description: string | null
+          unallocated_minor: number
         }
         Relationships: []
       }
@@ -1520,6 +1630,20 @@ export interface Database {
           p_today: string
         }
         Returns: Json
+      }
+      allocate_statement_payment: {
+        Args: {
+          p_statement_id: string
+          p_transaction_id: string
+          p_amount_minor: number
+        }
+        Returns: undefined
+      }
+      remove_statement_payment: {
+        Args: {
+          p_payment_id: string
+        }
+        Returns: undefined
       }
     }
     Enums: Record<string, never>
