@@ -331,10 +331,8 @@ export function AddTransactionDrawer({ open, onClose }: AddTransactionDrawerProp
         frequency: 'monthly',
         interval_count: 1,
         start_date: nextDate,
-        next_due_date: nextDate,
         anchor_day: anchorDay,
         auto_post: false,
-        is_active: true,
         created_by: user.id,
       })
       if (recErr) recurringError = recErr.message

@@ -465,7 +465,7 @@ export function AccountDetailDrawer({
 
   const handleCreateStatement = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
-    if (!supabase || !workspaceId || busyStatementAction) return
+    if (!supabase || !workspaceId || !user || busyStatementAction) return
     const totalMinor = parseMinorUnits(stmtTotalText)
     if (totalMinor === null || totalMinor <= 0) {
       setActionError('Enter a valid statement total greater than zero.')
@@ -487,6 +487,9 @@ export function AccountDetailDrawer({
       return
     }
 
+    const entityScope: 'personal' | 'family' =
+      account.visibility === 'personal' ? 'personal' : 'family'
+
     setBusyStatementAction(true)
     setActionError(null)
     setActionSuccess(null)
@@ -500,7 +503,12 @@ export function AccountDetailDrawer({
         payment_due_date: stmtDueDate,
         total_amount_minor: totalMinor,
         minimum_due_minor: minDueMinor,
+        currency_code: account.currency_code,
         notes: stmtNotes.trim() || null,
+        entity_scope: entityScope,
+        entity_owner_user_id:
+          entityScope === 'personal' ? (account.owner_user_id ?? user.id) : null,
+        created_by: user.id,
       })
       if (error) {
         setActionError(describeStatementError(error))
