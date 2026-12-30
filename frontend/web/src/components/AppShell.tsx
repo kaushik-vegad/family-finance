@@ -1,5 +1,6 @@
 import {
   ArrowLeftRight,
+  BarChart3,
   Flag,
   Home,
   LogOut,
@@ -47,7 +48,10 @@ const NAV_GROUPS: NavGroup[] = [
   },
   {
     title: 'SEE',
-    items: [{ label: 'Home', to: '/', icon: Home }],
+    items: [
+      { label: 'Home', to: '/', icon: Home },
+      { label: 'Analytics', to: '/analytics', icon: BarChart3 },
+    ],
   },
   {
     title: 'PLAN',

@@ -1032,6 +1032,98 @@ export interface Database {
         }
         Relationships: []
       }
+      fx_rates: {
+        Row: {
+          rate_date: string
+          base_currency: string
+          quote_currency: string
+          rate: number
+          provider: string
+          fetched_at: string
+        }
+        Insert: {
+          rate_date: string
+          base_currency: string
+          quote_currency: string
+          rate: number
+          provider?: string
+          fetched_at?: string
+        }
+        Update: {
+          rate_date?: string
+          base_currency?: string
+          quote_currency?: string
+          rate?: number
+          provider?: string
+          fetched_at?: string
+        }
+        Relationships: []
+      }
+      credit_card_statements: {
+        Row: {
+          id: string
+          account_id: string
+          household_id: string
+          statement_period_start: string
+          statement_period_end: string
+          statement_date: string
+          payment_due_date: string
+          total_amount_minor: number
+          minimum_due_minor: number
+          currency_code: string
+          notes: string | null
+          entity_scope: 'personal' | 'family'
+          entity_owner_user_id: string | null
+          created_by: string
+          created_at: string
+          updated_at: string
+        }
+        Insert: {
+          id?: string
+          account_id: string
+          household_id: string
+          statement_period_start: string
+          statement_period_end: string
+          statement_date: string
+          payment_due_date: string
+          total_amount_minor: number
+          minimum_due_minor: number
+          currency_code: string
+          notes?: string | null
+          entity_scope: 'personal' | 'family'
+          entity_owner_user_id?: string | null
+          created_by: string
+          created_at?: string
+          updated_at?: string
+        }
+        Update: {
+          id?: string
+          account_id?: string
+          household_id?: string
+          statement_period_start?: string
+          statement_period_end?: string
+          statement_date?: string
+          payment_due_date?: string
+          total_amount_minor?: number
+          minimum_due_minor?: number
+          currency_code?: string
+          notes?: string | null
+          entity_scope?: 'personal' | 'family'
+          entity_owner_user_id?: string | null
+          created_by?: string
+          created_at?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'credit_card_statements_account_id_fkey'
+            columns: ['account_id']
+            isOneToOne: false
+            referencedRelation: 'accounts'
+            referencedColumns: ['id']
+          },
+        ]
+      }
     }
     Views: {
       account_balances: {
@@ -1049,6 +1141,29 @@ export interface Database {
           last_four: string | null
           created_at: string
           updated_at: string
+        }
+        Relationships: []
+      }
+      credit_card_statement_summary: {
+        Row: {
+          id: string
+          account_id: string
+          household_id: string
+          statement_period_start: string
+          statement_period_end: string
+          statement_date: string
+          payment_due_date: string
+          total_amount_minor: number
+          minimum_due_minor: number
+          currency_code: string
+          notes: string | null
+          created_at: string
+          updated_at: string
+          paid_minor: number
+          remaining_minor: number
+          minimum_paid: boolean
+          last_payment_date: string | null
+          status: 'paid' | 'overdue' | 'partially_paid' | 'unpaid'
         }
         Relationships: []
       }
@@ -1293,6 +1408,13 @@ export interface Database {
           p_account_id: string | null
         }
         Returns: undefined
+      }
+      monthly_balance_changes: {
+        Args: {
+          p_household_id: string
+          p_today: string
+        }
+        Returns: Json
       }
     }
     Enums: Record<string, never>
