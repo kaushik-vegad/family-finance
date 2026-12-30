@@ -7,6 +7,7 @@ import { AccountsPage } from './pages/AccountsPage'
 import { BudgetPage } from './pages/BudgetPage'
 import { GoalsPage } from './pages/GoalsPage'
 import { HomePage } from './pages/HomePage'
+import { InvestmentsPage } from './pages/InvestmentsPage'
 import { LoansPage } from './pages/LoansPage'
 import { MembersPage } from './pages/MembersPage'
 import { RecurringPage } from './pages/RecurringPage'
@@ -25,6 +26,7 @@ export default function App() {
               <Route path="/accounts" element={<AccountsPage />} />
               <Route path="/recurring" element={<RecurringPage />} />
               <Route path="/loans" element={<LoansPage />} />
+              <Route path="/investments" element={<InvestmentsPage />} />
               <Route path="/budget" element={<BudgetPage />} />
               <Route path="/goals" element={<GoalsPage />} />
               <Route path="/members" element={<MembersPage />} />

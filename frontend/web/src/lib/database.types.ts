@@ -29,6 +29,24 @@ export type RecurringRunStatus = 'posted' | 'skipped'
 export type LoanKind = 'bank_loan' | 'card_emi' | 'borrowed' | 'lent'
 export type LoanStatus = 'active' | 'closed'
 export type LoanRateChangeKept = 'emi' | 'tenure'
+export type InvestmentAssetType =
+  | 'stocks'
+  | 'mutual_funds'
+  | 'fixed_deposit'
+  | 'recurring_deposit'
+  | 'ppf_epf_nps'
+  | 'gold'
+  | 'bonds'
+  | 'real_estate'
+  | 'crypto'
+  | 'other'
+export type InvestmentCompounding =
+  | 'simple'
+  | 'monthly'
+  | 'quarterly'
+  | 'half_yearly'
+  | 'yearly'
+export type InvestmentStatus = 'active' | 'closed'
 
 export interface Workspace {
   id: string
@@ -629,6 +647,104 @@ export interface Database {
           },
         ]
       }
+      investment_details: {
+        Row: {
+          id: string
+          account_id: string
+          household_id: string
+          asset_type: InvestmentAssetType
+          institution: string | null
+          opening_date: string | null
+          status: InvestmentStatus
+          notes: string | null
+          interest_rate_bps: number | null
+          compounding: InvestmentCompounding | null
+          maturity_date: string | null
+          mf_scheme_code: string | null
+          mf_scheme_name: string | null
+          units: number | null
+          created_by: string
+          created_at: string
+          updated_at: string
+        }
+        Insert: {
+          id?: string
+          account_id: string
+          household_id: string
+          asset_type?: InvestmentAssetType
+          institution?: string | null
+          opening_date?: string | null
+          notes?: string | null
+          interest_rate_bps?: number | null
+          compounding?: InvestmentCompounding | null
+          maturity_date?: string | null
+          mf_scheme_code?: string | null
+          mf_scheme_name?: string | null
+          units?: number | null
+          created_by: string
+        }
+        Update: {
+          asset_type?: InvestmentAssetType
+          institution?: string | null
+          opening_date?: string | null
+          status?: InvestmentStatus
+          notes?: string | null
+          interest_rate_bps?: number | null
+          compounding?: InvestmentCompounding | null
+          maturity_date?: string | null
+          mf_scheme_code?: string | null
+          mf_scheme_name?: string | null
+          units?: number | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'investment_details_account_id_fkey'
+            columns: ['account_id']
+            isOneToOne: true
+            referencedRelation: 'accounts'
+            referencedColumns: ['id']
+          },
+          {
+            foreignKeyName: 'investment_details_household_id_fkey'
+            columns: ['household_id']
+            isOneToOne: false
+            referencedRelation: 'households'
+            referencedColumns: ['id']
+          },
+        ]
+      }
+      investment_valuations: {
+        Row: {
+          id: string
+          account_id: string
+          household_id: string
+          as_of_date: string
+          value_minor: number
+          created_by: string
+          created_at: string
+          updated_at: string
+        }
+        Insert: {
+          id?: string
+          account_id: string
+          household_id: string
+          as_of_date: string
+          value_minor: number
+          created_by: string
+        }
+        Update: {
+          value_minor?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'investment_valuations_account_id_fkey'
+            columns: ['account_id']
+            isOneToOne: false
+            referencedRelation: 'accounts'
+            referencedColumns: ['id']
+          },
+        ]
+      }
       budgets: {
         Row: {
           id: string
@@ -1085,6 +1201,28 @@ export interface Database {
         Args: {
           p_account_id: string
           p_gst_bps: number
+        }
+        Returns: undefined
+      }
+      create_investment: {
+        Args: {
+          p_household_id: string
+          p_name: string
+          p_asset_type: InvestmentAssetType
+          p_currency: string
+          p_invested_minor: number
+          p_opening_date: string | null
+          p_institution: string | null
+          p_notes: string | null
+          p_value_minor: number | null
+          p_value_date: string | null
+        }
+        Returns: string
+      }
+      set_goal_investment: {
+        Args: {
+          p_goal_id: string
+          p_account_id: string | null
         }
         Returns: undefined
       }

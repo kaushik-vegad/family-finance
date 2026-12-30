@@ -5,6 +5,7 @@ import {
   ChevronDown,
   ChevronUp,
   History,
+  Link2,
   Loader2,
   Pause,
   Pencil,
@@ -25,6 +26,7 @@ import type {
   PlanScope,
 } from '../lib/database.types'
 import { shiftIsoDate, todayIstIso } from '../lib/dateUtils'
+import { setGoalInvestment } from '../lib/investmentRules'
 import { currencySymbol, formatMoney } from '../lib/moneyFormat'
 import { supabase } from '../lib/supabase'
 import { useWorkspaceAccounts, type AccountBalanceRow } from '../lib/workspaceData'
@@ -975,6 +977,8 @@ export function GoalsPage() {
   const [togglingPauseId, setTogglingPauseId] = useState<string | null>(null)
   const [confirmUndoId, setConfirmUndoId] = useState<string | null>(null)
   const [undoingId, setUndoingId] = useState<string | null>(null)
+  const [linkGoal, setLinkGoal] = useState<GoalRow | null>(null)
+  const [savingLink, setSavingLink] = useState(false)
 
   const [actionFeedback, setActionFeedback] = useState<{
     tone: 'success' | 'error'
@@ -992,6 +996,8 @@ export function GoalsPage() {
     setTogglingPauseId(null)
     setConfirmUndoId(null)
     setUndoingId(null)
+    setLinkGoal(null)
+    setSavingLink(false)
     setActionFeedback(null)
   }, [workspaceId])
 
@@ -1775,6 +1781,137 @@ export function GoalsPage() {
         onClose={() => setContributionGoalId(null)}
         onSaved={(message) => setActionFeedback({ tone: 'success', message })}
       />
+
+      {linkGoal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <button
+            type="button"
+            aria-label="Close link investment dialog"
+            onClick={() => !savingLink && setLinkGoal(null)}
+            className="fixed inset-0 bg-ink/30 backdrop-blur-[2px]"
+          />
+          <div className="relative z-10 w-full max-w-sm rounded-3xl border border-outline bg-white p-6 shadow-2xl">
+            <h3 className="text-lg font-bold text-ink">Link investment</h3>
+            <p className="mt-1 text-xs text-ink-soft">
+              Choose an investment in {linkGoal.currency_code} whose value counts towards “{linkGoal.name}”.
+            </p>
+            <div className="mt-4 space-y-2">
+              {accounts
+                .filter(
+                  (a) =>
+                    a.account_type === 'investment' &&
+                    a.currency_code === linkGoal.currency_code,
+                )
+                .map((inv) => {
+                  const selected = linkGoal.investment_account_id === inv.id
+                  return (
+                    <button
+                      key={inv.id}
+                      type="button"
+                      disabled={savingLink}
+                      onClick={() => {
+                        setSavingLink(true)
+                        void setGoalInvestment(linkGoal.id, selected ? null : inv.id)
+                          .then(async () => {
+                            if (workspaceId) {
+                              await Promise.all([
+                                queryClient.invalidateQueries({
+                                  queryKey: workspaceQueryKeys.dashboard(workspaceId),
+                                }),
+                                queryClient.invalidateQueries({
+                                  queryKey: workspaceQueryKeys.investments(workspaceId),
+                                }),
+                              ])
+                            }
+                            setActionFeedback({
+                              tone: 'success',
+                              message: selected
+                                ? `Unlinked ${inv.name} from "${linkGoal.name}".`
+                                : `Linked ${inv.name} to "${linkGoal.name}".`,
+                            })
+                            setLinkGoal(null)
+                          })
+                          .catch((err) => {
+                            setActionFeedback({
+                              tone: 'error',
+                              message: extractErrorMessage(err, 'Could not update goal investment link.'),
+                            })
+                          })
+                          .finally(() => setSavingLink(false))
+                      }}
+                      className={`flex w-full items-center justify-between rounded-2xl border px-3.5 py-2.5 text-left text-xs font-semibold transition ${
+                        selected
+                          ? 'border-violet-accent bg-violet-50 text-violet-accent'
+                          : 'border-outline bg-white text-ink hover:bg-canvas'
+                      }`}
+                    >
+                      <span className="truncate">{inv.name}</span>
+                      <span className="shrink-0 text-[11px] font-bold">
+                        {selected ? 'Unlink' : 'Link'}
+                      </span>
+                    </button>
+                  )
+                })}
+              {accounts.filter(
+                (a) =>
+                  a.account_type === 'investment' &&
+                  a.currency_code === linkGoal.currency_code,
+              ).length === 0 && (
+                <p className="py-3 text-center text-xs text-ink-soft">
+                  No investment accounts in {linkGoal.currency_code} yet.
+                </p>
+              )}
+            </div>
+            <div className="mt-4 flex justify-end gap-2">
+              {linkGoal.investment_account_id && (
+                <button
+                  type="button"
+                  disabled={savingLink}
+                  onClick={() => {
+                    setSavingLink(true)
+                    void setGoalInvestment(linkGoal.id, null)
+                      .then(async () => {
+                        if (workspaceId) {
+                          await Promise.all([
+                            queryClient.invalidateQueries({
+                              queryKey: workspaceQueryKeys.dashboard(workspaceId),
+                            }),
+                            queryClient.invalidateQueries({
+                              queryKey: workspaceQueryKeys.investments(workspaceId),
+                            }),
+                          ])
+                        }
+                        setActionFeedback({
+                          tone: 'success',
+                          message: `Unlinked investment from "${linkGoal.name}".`,
+                        })
+                        setLinkGoal(null)
+                      })
+                      .catch((err) => {
+                        setActionFeedback({
+                          tone: 'error',
+                          message: extractErrorMessage(err, 'Could not unlink investment.'),
+                        })
+                      })
+                      .finally(() => setSavingLink(false))
+                  }}
+                  className="rounded-full border border-red-200 px-3.5 py-1.5 text-xs font-semibold text-negative hover:bg-red-50"
+                >
+                  Unlink
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={savingLink}
+                onClick={() => setLinkGoal(null)}
+                className="rounded-full border border-outline px-4 py-1.5 text-xs font-semibold text-ink-soft hover:bg-canvas"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   )
 }

@@ -9,6 +9,7 @@ import {
   ReceiptText,
   Repeat,
   Settings,
+  TrendingUp,
   Users,
   Wallet,
   X,
@@ -41,6 +42,7 @@ const NAV_GROUPS: NavGroup[] = [
       { label: 'Accounts', to: '/accounts', icon: Wallet },
       { label: 'Recurring', to: '/recurring', icon: Repeat },
       { label: 'Loans & EMIs', to: '/loans', icon: ReceiptText },
+      { label: 'Investments', to: '/investments', icon: TrendingUp },
     ],
   },
   {

@@ -43,6 +43,7 @@ export const workspaceQueryKeys = {
   categories: (workspaceId: string) => ['categories', workspaceId] as const,
   recurring: (workspaceId: string) => ['recurring', workspaceId] as const,
   loans: (workspaceId: string) => ['loans', workspaceId] as const,
+  investments: (workspaceId: string) => ['investments', workspaceId] as const,
 }
 
 const WorkspaceContext = createContext<WorkspaceContextValue | null>(null)
@@ -173,6 +174,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
           queryKey: workspaceQueryKeys.loans(activeWorkspaceId),
         })
         void queryClient.invalidateQueries({
+          queryKey: workspaceQueryKeys.investments(activeWorkspaceId),
+        })
+        void queryClient.invalidateQueries({
           queryKey: ['household-members', activeWorkspaceId],
         })
         void queryClient.invalidateQueries({
@@ -214,6 +218,20 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'loan_details', filter },
+        () => {
+          scheduleInvalidation()
+        },
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'investment_details', filter },
+        () => {
+          scheduleInvalidation()
+        },
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'investment_valuations', filter },
         () => {
           scheduleInvalidation()
         },
