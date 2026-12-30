@@ -131,6 +131,7 @@ interface BudgetFormDrawerProps {
   userId: string | undefined
   existingBudgets: BudgetCoreRow[]
   spendingByCategory: Map<string, CategorySpendSummary>
+  threeMonthAverages: Map<string, number>
   expenseCategories: CategoryRow[]
   suggestedCategoryNames: string[]
   canCreateCategory: boolean
@@ -152,6 +153,7 @@ function BudgetFormDrawer({
   userId,
   existingBudgets,
   spendingByCategory,
+  threeMonthAverages,
   expenseCategories,
   suggestedCategoryNames,
   canCreateCategory,
@@ -166,6 +168,10 @@ function BudgetFormDrawer({
 
   const [categoryText, setCategoryText] = useState('')
   const [amountText, setAmountText] = useState('')
+  const [budgetGroup, setBudgetGroup] = useState<BudgetGroup>('flexible')
+  const [rolloverEnabled, setRolloverEnabled] = useState(false)
+  const [targetText, setTargetText] = useState('')
+  const [targetDate, setTargetDate] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
 
@@ -173,9 +179,23 @@ function BudgetFormDrawer({
     if (!open) return
     setCategoryText(initialCategory)
     setAmountText(initialLimitMinor !== null ? formatPlainAmount(initialLimitMinor) : '')
+    if (editingBudget) {
+      setBudgetGroup(budgetGroupOf(editingBudget.budget_group))
+      setRolloverEnabled(Boolean(editingBudget.rollover_enabled))
+      setTargetText(
+        editingBudget.target_minor != null ? formatPlainAmount(Number(editingBudget.target_minor)) : '',
+      )
+      setTargetDate(editingBudget.target_date ?? '')
+    } else {
+      const guessed = initialCategory ? guessBudgetGroup(initialCategory) : 'flexible'
+      setBudgetGroup(guessed)
+      setRolloverEnabled(guessed === 'occasional')
+      setTargetText('')
+      setTargetDate('')
+    }
     setSubmitting(false)
     setFormError(null)
-  }, [open, initialCategory, initialLimitMinor, editingBudget?.id])
+  }, [open, initialCategory, initialLimitMinor, editingBudget])
 
   useEffect(() => {
     if (!open) return
@@ -207,6 +227,10 @@ function BudgetFormDrawer({
   const matchedSpend = trimmedCategory
     ? spendingByCategory.get(normalizeCategory(trimmedCategory))
     : undefined
+  const matchedAvgMinor = trimmedCategory
+    ? threeMonthAverages.get(normalizeCategory(trimmedCategory)) ?? null
+    : null
+  const suggestedLimitMinor = matchedAvgMinor ? suggestedBudgetMinor(matchedAvgMinor) : 0
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -229,11 +253,16 @@ function BudgetFormDrawer({
       return
     }
 
-    const categoryKey = normalizeCategory(trimmedCategory)
+    const parsedTargetMinor =
+      budgetGroup === 'occasional' && targetText.trim() ? parseAmountMinor(targetText) : null
+    if (budgetGroup === 'occasional' && targetText.trim() && (parsedTargetMinor === null || parsedTargetMinor <= 0)) {
+      setFormError('Enter a target amount greater than zero, or leave it blank.')
+      return
+    }
+
+    const key = normalizeCategory(trimmedCategory)
     const duplicate = existingBudgets.some(
-      (row) =>
-        row.id !== editingBudget?.id &&
-        normalizeCategory(row.category_name) === categoryKey,
+      (row) => row.id !== editingBudget?.id && normalizeCategory(row.category_name) === key,
     )
     if (duplicate) {
       setFormError(`A budget for "${trimmedCategory}" already exists for ${monthLabel}.`)
@@ -244,12 +273,20 @@ function BudgetFormDrawer({
     setFormError(null)
 
     try {
+      const extraFields = {
+        rollover_enabled: rolloverEnabled,
+        budget_group: budgetGroup,
+        target_minor: budgetGroup === 'occasional' ? parsedTargetMinor : null,
+        target_date: budgetGroup === 'occasional' && targetDate.trim() ? targetDate.trim() : null,
+      }
+
       if (mode === 'edit' && editingBudget) {
         const { error } = await supabase
           .from('budgets')
           .update({
             category_name: trimmedCategory,
             limit_minor: limitMinor,
+            ...extraFields,
           })
           .eq('id', editingBudget.id)
         if (error) throw error
@@ -263,6 +300,7 @@ function BudgetFormDrawer({
           plan_scope: planScope,
           owner_user_id: planScope === 'personal' ? userId : null,
           created_by: userId,
+          ...extraFields,
         })
         if (error) throw error
       }
@@ -399,6 +437,25 @@ function BudgetFormDrawer({
               {amountTooLarge && (
                 <p className="mt-1.5 text-xs font-medium text-negative">That amount is too large.</p>
               )}
+              {matchedAvgMinor !== null && matchedAvgMinor > 0 && (
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-ink-soft">
+                  <span>
+                    3-month avg:{' '}
+                    <span className="font-semibold text-ink tabular-nums">
+                      {formatMoney(matchedAvgMinor, baseCurrency)}
+                    </span>
+                  </span>
+                  {suggestedLimitMinor > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setAmountText(formatPlainAmount(suggestedLimitMinor))}
+                      className="font-semibold text-violet-accent hover:underline"
+                    >
+                      Use suggested ({formatMoney(suggestedLimitMinor, baseCurrency)})
+                    </button>
+                  )}
+                </div>
+              )}
               {matchedSpend && limitMinor !== null && !amountTooLarge && (
                 <p
                   className={`mt-1.5 text-xs font-medium tabular-nums ${
@@ -411,6 +468,78 @@ function BudgetFormDrawer({
                 </p>
               )}
             </div>
+
+            <div>
+              <p className="mb-1.5 block text-xs font-bold tracking-[0.06em] text-ink-soft uppercase">
+                Group
+              </p>
+              <div className="grid grid-cols-3 gap-2">
+                {BUDGET_GROUPS.map((group) => (
+                  <button
+                    key={group}
+                    type="button"
+                    onClick={() => {
+                      setBudgetGroup(group)
+                      if (group === 'occasional' && !rolloverEnabled) {
+                        setRolloverEnabled(true)
+                      }
+                    }}
+                    className={`rounded-2xl border px-2.5 py-2 text-left transition ${
+                      budgetGroup === group
+                        ? 'border-violet-accent bg-violet-50/80'
+                        : 'border-outline bg-white hover:bg-canvas/60'
+                    }`}
+                  >
+                    <p className="text-xs font-bold text-ink">{budgetGroupLabel(group)}</p>
+                    <p className="text-[10px] text-ink-soft">{budgetGroupNote(group)}</p>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {budgetGroup === 'occasional' && (
+              <div className="grid grid-cols-2 gap-3 rounded-2xl border border-outline bg-canvas/50 p-3.5">
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-ink-soft">
+                    Target amount (optional)
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={targetText}
+                    onChange={(e) => setTargetText(e.target.value)}
+                    placeholder="e.g. 50000"
+                    className="input-surface text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-ink-soft">
+                    Target date (optional)
+                  </label>
+                  <input
+                    type="date"
+                    value={targetDate}
+                    onChange={(e) => setTargetDate(e.target.value)}
+                    className="input-surface text-xs"
+                  />
+                </div>
+              </div>
+            )}
+
+            <label className="flex cursor-pointer items-start justify-between gap-3 rounded-2xl border border-outline bg-white p-3.5">
+              <div>
+                <p className="text-xs font-bold text-ink">Roll over unused balance</p>
+                <p className="mt-0.5 text-[11px] text-ink-soft">
+                  Carries what is left (or overspent) into next month.
+                </p>
+              </div>
+              <input
+                type="checkbox"
+                checked={rolloverEnabled}
+                onChange={(e) => setRolloverEnabled(e.target.checked)}
+                className="mt-0.5 h-4 w-4 accent-violet-accent"
+              />
+            </label>
 
             {formError && (
               <div className="flex items-start gap-2 rounded-2xl border border-rose-200 bg-rose-50 px-3.5 py-3 text-xs font-medium text-negative">
@@ -478,6 +607,10 @@ export function BudgetPage() {
 
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
   const [deletingId, setDeletingId] = useState<string | null>(null)
+  const [copying, setCopying] = useState(false)
+  const [incomeModalOpen, setIncomeModalOpen] = useState(false)
+  const [incomeText, setIncomeText] = useState('')
+  const [savingIncome, setSavingIncome] = useState(false)
   const [actionFeedback, setActionFeedback] = useState<{
     tone: 'success' | 'error'
     message: string
@@ -488,12 +621,15 @@ export function BudgetPage() {
     setEditingBudget(null)
     setConfirmDeleteId(null)
     setDeletingId(null)
+    setIncomeModalOpen(false)
     setActionFeedback(null)
   }, [workspaceId])
 
   useEffect(() => {
     setConfirmDeleteId(null)
   }, [monthStart])
+
+  const historyStartIso = toMonthStartIso(shiftMonth(selectedMonth, -12))
 
   const budgetsQuery = useQuery<BudgetCoreRow[]>({
     queryKey: [...workspaceQueryKeys.dashboard(workspaceId ?? ''), 'budgets', monthStart],
@@ -503,13 +639,52 @@ export function BudgetPage() {
       const { data, error } = await supabase
         .from('budgets')
         .select(
-          'id, household_id, category_name, currency_code, limit_minor, month_start, plan_scope, owner_user_id, created_by, created_at',
+          'id, household_id, category_name, currency_code, limit_minor, month_start, plan_scope, owner_user_id, rollover_enabled, budget_group, target_minor, target_date, created_by, created_at',
         )
         .eq('household_id', workspaceId)
         .eq('month_start', monthStart)
         .order('category_name', { ascending: true })
       if (error) throw error
       return data ?? []
+    },
+  })
+
+  const budgetHistoryQuery = useQuery<
+    Pick<BudgetCoreRow, 'category_name' | 'currency_code' | 'month_start' | 'plan_scope' | 'owner_user_id' | 'limit_minor' | 'rollover_enabled'>[]
+  >({
+    queryKey: [...workspaceQueryKeys.dashboard(workspaceId ?? ''), 'budgets-history', monthStart],
+    enabled: Boolean(supabase && workspaceId),
+    queryFn: async () => {
+      if (!supabase || !workspaceId) return []
+      const { data, error } = await supabase
+        .from('budgets')
+        .select('category_name, currency_code, month_start, plan_scope, owner_user_id, limit_minor, rollover_enabled')
+        .eq('household_id', workspaceId)
+        .gte('month_start', historyStartIso)
+        .lt('month_start', monthStart)
+      if (error) throw error
+      return data ?? []
+    },
+  })
+
+  const incomePlanQuery = useQuery<IncomePlanRow | null>({
+    queryKey: [...workspaceQueryKeys.dashboard(workspaceId ?? ''), 'income_plans', monthStart, baseCurrency, planScope],
+    enabled: Boolean(supabase && workspaceId),
+    queryFn: async () => {
+      if (!supabase || !workspaceId) return null
+      let query = supabase
+        .from('income_plans')
+        .select('*')
+        .eq('household_id', workspaceId)
+        .eq('month_start', monthStart)
+        .eq('currency_code', baseCurrency)
+        .eq('plan_scope', planScope)
+      if (planScope === 'personal' && user?.id) {
+        query = query.eq('owner_user_id', user.id)
+      }
+      const { data, error } = await query.maybeSingle()
+      if (error) return null
+      return data
     },
   })
 
@@ -554,6 +729,69 @@ export function BudgetPage() {
     }
     return totals
   }, [transactions, baseCurrency, monthPrefix, reversedIds])
+
+  // Previous 3 calendar months spend for averageMonthlySpend & suggestions
+  const threeMonthAverages = useMemo(() => {
+    const prevPrefixes = new Set([
+      toMonthPrefix(shiftMonth(selectedMonth, -1)),
+      toMonthPrefix(shiftMonth(selectedMonth, -2)),
+      toMonthPrefix(shiftMonth(selectedMonth, -3)),
+    ])
+    const rows: BudgetSpendRow[] = []
+    for (const tx of transactions) {
+      if (tx.transaction_type !== 'expense') continue
+      if (tx.currency_code !== baseCurrency) continue
+      if (reversedIds.has(tx.id) || tx.reversal_of_id !== null) continue
+      const mk = tx.transaction_date.slice(0, 7)
+      if (!prevPrefixes.has(mk)) continue
+      rows.push({
+        category: tx.category_name?.trim() || 'Uncategorised',
+        amountMinor: Math.abs(Number(tx.amount_minor ?? 0)),
+        monthKey: mk,
+      })
+    }
+    return averageMonthlySpend(rows)
+  }, [transactions, baseCurrency, selectedMonth, reversedIds])
+
+  // Historical spend by normalised category -> monthKey for rolloverCarry
+  const spendByCatMonth = useMemo(() => {
+    const map = new Map<string, Map<string, number>>()
+    for (const tx of transactions) {
+      if (tx.transaction_type !== 'expense') continue
+      if (tx.currency_code !== baseCurrency) continue
+      if (reversedIds.has(tx.id) || tx.reversal_of_id !== null) continue
+      const mk = tx.transaction_date.slice(0, 7)
+      const key = normalizeCategory(tx.category_name || 'Uncategorised')
+      let byMonth = map.get(key)
+      if (!byMonth) {
+        byMonth = new Map()
+        map.set(key, byMonth)
+      }
+      byMonth.set(mk, (byMonth.get(mk) ?? 0) + Math.abs(Number(tx.amount_minor ?? 0)))
+    }
+    return map
+  }, [transactions, baseCurrency, reversedIds])
+
+  const historyRecordsByCat = useMemo(() => {
+    const map = new Map<string, Map<string, BudgetMonthRecord>>()
+    for (const row of budgetHistoryQuery.data ?? []) {
+      if (row.currency_code !== baseCurrency) continue
+      if ((row.plan_scope ?? 'family') !== planScope) continue
+      if (planScope === 'personal' && row.owner_user_id !== user?.id) continue
+      const key = normalizeCategory(row.category_name)
+      const mk = row.month_start.slice(0, 7)
+      let byMonth = map.get(key)
+      if (!byMonth) {
+        byMonth = new Map()
+        map.set(key, byMonth)
+      }
+      byMonth.set(mk, {
+        limit: Number(row.limit_minor ?? 0),
+        rollover: Boolean(row.rollover_enabled),
+      })
+    }
+    return map
+  }, [budgetHistoryQuery.data, baseCurrency, planScope, user?.id])
 
   const categoriesQuery = useWorkspaceCategories(workspaceId, { autoSeed: canEdit })
   const workspaceCategories = categoriesQuery.data ?? []
@@ -610,35 +848,53 @@ export function BudgetPage() {
     const progress = totalDays > 0 ? todayDay / totalDays : 0
 
     return scopedBudgets.map((budget) => {
+      const group = budgetGroupOf(budget.budget_group)
+      const normKey = normalizeCategory(budget.category_name)
       const limitMinor = Math.max(0, Number(budget.limit_minor ?? 0))
-      const spend = spendingByCategory.get(normalizeCategory(budget.category_name))
+      const carryMinor = rolloverCarry({
+        monthStartIso: monthStart,
+        records: historyRecordsByCat.get(normKey) ?? new Map(),
+        spent: spendByCatMonth.get(normKey) ?? new Map(),
+      })
+      const availableMinor = limitMinor + carryMinor
+      const spend = spendingByCategory.get(normKey)
       const spentMinor = spend?.amountMinor ?? 0
       const txCount = spend?.count ?? 0
-      const remainingMinor = limitMinor - spentMinor
-      const ratio = limitMinor > 0 ? spentMinor / limitMinor : 0
-      const isOver = spentMinor > limitMinor
-      // Matches Flutter paceState() in frontend/app/lib/models/budget_view.dart.
-      const evenPace = limitMinor * progress
+      const remainingMinor = availableMinor - spentMinor
+      const ratio = availableMinor > 0 ? spentMinor / availableMinor : spentMinor > 0 ? 1 : 0
+      const isOver = spentMinor > availableMinor
+      const evenPace = availableMinor * progress
       const projected = progress > 0 ? spentMinor * (totalDays / todayDay) : 0
       const isHeadingOver =
         !isOver &&
         isCurrentMonth &&
         todayDay >= 3 &&
-        limitMinor > 0 &&
+        availableMinor > 0 &&
         spentMinor > evenPace * 1.1 &&
-        projected > limitMinor
+        projected > availableMinor
       return {
         budget,
+        group,
         limitMinor,
+        carryMinor,
+        availableMinor,
         spentMinor,
         remainingMinor,
+        avgMinor: threeMonthAverages.get(normKey) ?? null,
         txCount,
         ratio,
         isOver,
         isHeadingOver,
       }
     })
-  }, [scopedBudgets, spendingByCategory, isCurrentMonth, selectedMonth])
+  }, [scopedBudgets, spendingByCategory, isCurrentMonth, selectedMonth, monthStart, historyRecordsByCat, spendByCatMonth, threeMonthAverages])
+
+  const groupedBudgetRows = useMemo(() => {
+    return BUDGET_GROUPS.map((group) => ({
+      group,
+      rows: budgetRows.filter((r) => r.group === group),
+    })).filter((section) => section.rows.length > 0)
+  }, [budgetRows])
 
   const unbudgetedCategories = useMemo(() => {
     const budgetedKeys = new Set(scopedBudgets.map((b) => normalizeCategory(b.category_name)))
@@ -653,10 +909,14 @@ export function BudgetPage() {
 
   const totals = useMemo(() => {
     let budgetedMinor = 0
+    let carryTotalMinor = 0
+    let availableMinor = 0
     let spentMinor = 0
     let overBudgetCount = 0
     for (const row of budgetRows) {
       budgetedMinor += row.limitMinor
+      carryTotalMinor += row.carryMinor
+      availableMinor += row.availableMinor
       spentMinor += row.spentMinor
       if (row.isOver) overBudgetCount += 1
     }
@@ -666,13 +926,19 @@ export function BudgetPage() {
     }
     return {
       budgetedMinor,
+      carryTotalMinor,
+      availableMinor,
       spentMinor,
-      remainingMinor: budgetedMinor - spentMinor,
+      remainingMinor: availableMinor - spentMinor,
       overBudgetCount,
       unbudgetedMinor,
-      overallRatio: budgetedMinor > 0 ? spentMinor / budgetedMinor : 0,
+      overallRatio: availableMinor > 0 ? spentMinor / availableMinor : 0,
     }
   }, [budgetRows, unbudgetedCategories])
+
+  const plannedIncomeMinor = incomePlanQuery.data ? Number(incomePlanQuery.data.planned_minor) : null
+  const unplannedIncomeMinor =
+    plannedIncomeMinor !== null ? plannedIncomeMinor - totals.budgetedMinor : null
 
   const openCreateDrawer = (prefillCategory = '') => {
     setDrawerMode('create')
@@ -690,6 +956,112 @@ export function BudgetPage() {
     setInitialLimitMinor(Number(row.limit_minor ?? 0))
     setActionFeedback(null)
     setDrawerOpen(true)
+  }
+
+  const handleCopyLastMonth = async () => {
+    if (!supabase || !workspaceId || !user?.id || !canEdit || copying) return
+    setCopying(true)
+    setActionFeedback(null)
+    try {
+      const prevStart = toMonthStartIso(shiftMonth(selectedMonth, -1))
+      const { data: rows, error } = await supabase
+        .from('budgets')
+        .select('category_name, currency_code, limit_minor, plan_scope, owner_user_id, rollover_enabled, budget_group, target_minor, target_date')
+        .eq('household_id', workspaceId)
+        .eq('month_start', prevStart)
+      if (error) throw error
+
+      const existing = new Set(scopedBudgets.map((b) => normalizeCategory(b.category_name)))
+      const toInsert: Database['public']['Tables']['budgets']['Insert'][] = []
+      for (const row of rows ?? []) {
+        const scope = row.plan_scope ?? 'family'
+        if (row.currency_code !== baseCurrency || scope !== planScope) continue
+        if (scope === 'personal' && row.owner_user_id !== user.id) continue
+        if (existing.has(normalizeCategory(row.category_name))) continue
+        toInsert.push({
+          household_id: workspaceId,
+          category_name: row.category_name,
+          currency_code: baseCurrency,
+          limit_minor: row.limit_minor,
+          rollover_enabled: Boolean(row.rollover_enabled),
+          budget_group: budgetGroupOf(row.budget_group),
+          target_minor: row.target_minor,
+          target_date: row.target_date,
+          month_start: monthStart,
+          created_by: user.id,
+          plan_scope: scope,
+          owner_user_id: scope === 'personal' ? user.id : null,
+        })
+      }
+
+      if (toInsert.length === 0) {
+        setActionFeedback({
+          tone: 'success',
+          message:
+            (rows ?? []).length === 0
+              ? 'Last month has no budgets to copy.'
+              : "Nothing new to copy. All of last month's categories already have budgets.",
+        })
+      } else {
+        const { error: insertErr } = await supabase.from('budgets').insert(toInsert)
+        if (insertErr) throw insertErr
+        await queryClient.invalidateQueries({ queryKey: workspaceQueryKeys.dashboard(workspaceId) })
+        setActionFeedback({
+          tone: 'success',
+          message: `Copied ${toInsert.length} ${toInsert.length === 1 ? 'budget' : 'budgets'} from last month.`,
+        })
+      }
+    } catch (error) {
+      setActionFeedback({
+        tone: 'error',
+        message: `Could not copy budgets: ${extractErrorMessage(error, 'Unknown error.')}`,
+      })
+    } finally {
+      setCopying(false)
+    }
+  }
+
+  const handleSaveIncomePlan = async () => {
+    if (!supabase || !workspaceId || !user?.id || !canEdit || savingIncome) return
+    const cleaned = incomeText.replace(/,/g, '').trim()
+    const num = cleaned ? Number(cleaned) : 0
+    if (!Number.isFinite(num) || num < 0 || num > 1e13) {
+      setActionFeedback({ tone: 'error', message: 'Enter a valid expected income (0 or more).' })
+      return
+    }
+    const plannedMinor = Math.round(num * 100)
+    setSavingIncome(true)
+    try {
+      const existingPlan = incomePlanQuery.data
+      if (existingPlan) {
+        const { error } = await supabase
+          .from('income_plans')
+          .update({ planned_minor: plannedMinor })
+          .eq('id', existingPlan.id)
+        if (error) throw error
+      } else {
+        const { error } = await supabase.from('income_plans').insert({
+          household_id: workspaceId,
+          month_start: monthStart,
+          currency_code: baseCurrency,
+          planned_minor: plannedMinor,
+          plan_scope: planScope,
+          owner_user_id: planScope === 'personal' ? user.id : null,
+          created_by: user.id,
+        })
+        if (error) throw error
+      }
+      await queryClient.invalidateQueries({ queryKey: workspaceQueryKeys.dashboard(workspaceId) })
+      setIncomeModalOpen(false)
+      setActionFeedback({ tone: 'success', message: 'Income plan saved.' })
+    } catch (error) {
+      setActionFeedback({
+        tone: 'error',
+        message: `Could not save income plan: ${extractErrorMessage(error, 'Unknown error.')}`,
+      })
+    } finally {
+      setSavingIncome(false)
+    }
   }
 
   const handleDelete = async (row: BudgetCoreRow) => {
@@ -774,14 +1146,25 @@ export function BudgetPage() {
           )}
 
           {canEdit ? (
-            <button
-              type="button"
-              onClick={() => openCreateDrawer()}
-              className="btn-gradient inline-flex shrink-0 items-center gap-1.5 rounded-full px-4 py-2 text-sm font-semibold whitespace-nowrap"
-            >
-              <Plus className="h-4 w-4" />
-              <span>Add budget</span>
-            </button>
+            <>
+              <button
+                type="button"
+                disabled={copying}
+                onClick={() => void handleCopyLastMonth()}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-outline bg-white px-3.5 py-2 text-xs font-semibold text-ink transition hover:border-violet-300 hover:bg-violet-50 disabled:opacity-50 whitespace-nowrap"
+              >
+                {copying ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Copy className="h-3.5 w-3.5" />}
+                <span>Copy last month</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => openCreateDrawer()}
+                className="btn-gradient inline-flex shrink-0 items-center gap-1.5 rounded-full px-4 py-2 text-sm font-semibold whitespace-nowrap"
+              >
+                <Plus className="h-4 w-4" />
+                <span>Add budget</span>
+              </button>
+            </>
           ) : (
             memberRole === 'viewer' && (
               <span className="rounded-full border border-outline bg-white px-3 py-1 text-xs font-semibold text-ink-soft">
@@ -832,6 +1215,8 @@ export function BudgetPage() {
             </p>
             <p className="mt-1 text-xs text-ink-soft tabular-nums">
               {budgetRows.length} {budgetRows.length === 1 ? 'category' : 'categories'} in {monthLabel}
+              {totals.carryTotalMinor !== 0 &&
+                ` · ${formatMoney(totals.carryTotalMinor, baseCurrency, { showSign: true })} carried`}
             </p>
           </div>
         </div>
@@ -848,8 +1233,8 @@ export function BudgetPage() {
             {formatMoney(totals.spentMinor, baseCurrency)}
           </p>
           <p className="mt-1 text-xs text-ink-soft tabular-nums">
-            {totals.budgetedMinor > 0
-              ? `${totalPct}% of budgeted total`
+            {totals.availableMinor > 0
+              ? `${totalPct}% of available total`
               : 'No monthly limits set yet'}
             {totals.unbudgetedMinor > 0
               ? ` · ${formatMoney(totals.unbudgetedMinor, baseCurrency)} unbudgeted`
@@ -881,6 +1266,52 @@ export function BudgetPage() {
                 : 'Add a budget to track remaining spend'}
           </p>
         </div>
+      </div>
+
+      {/* Income plan strip */}
+      <div className="card-surface flex flex-wrap items-center justify-between gap-3 px-5 py-4">
+        <div className="flex items-center gap-3">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-100 text-positive">
+            <Wallet className="h-4.5 w-4.5" />
+          </div>
+          <div>
+            <p className="text-xs font-bold tracking-[0.06em] text-ink-soft uppercase">
+              Planned income · {monthLabel}
+            </p>
+            <p className="mt-0.5 text-sm font-semibold text-ink tabular-nums">
+              {plannedIncomeMinor !== null && plannedIncomeMinor > 0 ? (
+                <>
+                  {formatMoney(plannedIncomeMinor, baseCurrency)}
+                  {unplannedIncomeMinor !== null && (
+                    <span
+                      className={`ml-2 text-xs font-medium ${
+                        unplannedIncomeMinor < 0 ? 'text-negative' : 'text-positive'
+                      }`}
+                    >
+                      {unplannedIncomeMinor < 0
+                        ? `· ${formatMoney(Math.abs(unplannedIncomeMinor), baseCurrency)} over-planned`
+                        : `· ${formatMoney(unplannedIncomeMinor, baseCurrency)} left to plan`}
+                    </span>
+                  )}
+                </>
+              ) : (
+                <span className="font-normal text-ink-soft">Not set for this month</span>
+              )}
+            </p>
+          </div>
+        </div>
+        {canEdit && (
+          <button
+            type="button"
+            onClick={() => {
+              setIncomeText(plannedIncomeMinor ? formatPlainAmount(plannedIncomeMinor) : '')
+              setIncomeModalOpen(true)
+            }}
+            className="rounded-full border border-outline bg-white px-3.5 py-1.5 text-xs font-semibold text-violet-accent transition hover:border-violet-300 hover:bg-violet-50"
+          >
+            {plannedIncomeMinor ? 'Edit income plan' : 'Set income plan'}
+          </button>
+        )}
       </div>
 
       {/* Category budgets list */}
@@ -934,158 +1365,191 @@ export function BudgetPage() {
           )}
         </div>
       ) : (
-        <div className="card-surface overflow-hidden">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-outline px-4 py-4 sm:px-6">
-            <div>
-              <h2 className="text-sm font-semibold text-ink">Category budgets</h2>
-              <p className="text-xs text-ink-soft">
-                Calculated from expense transactions in {monthLabel}
-              </p>
-            </div>
-            <span className="rounded-full border border-outline bg-canvas/60 px-3 py-1 text-xs font-semibold text-ink-soft tabular-nums">
-              {totalPct}% used overall
-            </span>
-          </div>
+        <div className="space-y-4">
+          {groupedBudgetRows.map(({ group, rows }) => (
+            <div key={group} className="card-surface overflow-hidden">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-outline px-4 py-3.5 sm:px-6">
+                <div>
+                  <h2 className="text-sm font-semibold text-ink">{budgetGroupLabel(group)}</h2>
+                  <p className="text-xs text-ink-soft">{budgetGroupNote(group)}</p>
+                </div>
+                <span className="rounded-full border border-outline bg-canvas/60 px-3 py-1 text-xs font-semibold text-ink-soft tabular-nums">
+                  {rows.length} {rows.length === 1 ? 'category' : 'categories'}
+                </span>
+              </div>
 
-          <ul className="divide-y divide-outline">
-            {budgetRows.map((row) => {
-              const {
-                budget,
-                limitMinor,
-                spentMinor,
-                remainingMinor,
-                txCount,
-                ratio,
-                isOver,
-                isHeadingOver,
-              } = row
-              const pct = Math.round(ratio * 100)
-              const barWidth = Math.min(100, Math.max(0, ratio * 100))
-              const allowDelete = canDeleteBudget(budget)
-              const isConfirming = confirmDeleteId === budget.id
-              const isDeleting = deletingId === budget.id
+              <ul className="divide-y divide-outline">
+                {rows.map((row) => {
+                  const {
+                    budget,
+                    limitMinor,
+                    carryMinor,
+                    availableMinor,
+                    spentMinor,
+                    remainingMinor,
+                    avgMinor,
+                    txCount,
+                    ratio,
+                    isOver,
+                    isHeadingOver,
+                  } = row
+                  const pct = Math.round(ratio * 100)
+                  const barWidth = Math.min(100, Math.max(0, ratio * 100))
+                  const allowDelete = canDeleteBudget(budget)
+                  const isConfirming = confirmDeleteId === budget.id
+                  const isDeleting = deletingId === budget.id
 
-              return (
-                <li
-                  key={budget.id}
-                  className="space-y-3 p-4 transition hover:bg-canvas/40 sm:px-6 sm:py-5"
-                >
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm font-semibold text-ink">
-                          {budget.category_name}
-                        </span>
-                        {isOver ? (
-                          <span className="inline-flex shrink-0 items-center rounded-full bg-rose-50 px-2.5 py-0.5 text-[11px] font-semibold text-negative ring-1 ring-rose-200 whitespace-nowrap">
-                            Over budget
-                          </span>
-                        ) : isHeadingOver ? (
-                          <span className="inline-flex shrink-0 items-center rounded-full bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800 ring-1 ring-amber-200 whitespace-nowrap">
-                            Heading over
-                          </span>
-                        ) : null}
-                      </div>
-                      <p className="mt-0.5 text-xs text-ink-soft tabular-nums">
-                        {txCount} {txCount === 1 ? 'expense' : 'expenses'} · {pct}% used
-                      </p>
-                    </div>
+                  return (
+                    <li
+                      key={budget.id}
+                      className="space-y-3 p-4 transition hover:bg-canvas/40 sm:px-6 sm:py-5"
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-sm font-semibold text-ink">
+                              {budget.category_name}
+                            </span>
+                            {budget.rollover_enabled && (
+                              <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-violet-50 px-2 py-0.5 text-[10px] font-semibold text-violet-accent ring-1 ring-violet-200 whitespace-nowrap">
+                                <Repeat className="h-2.5 w-2.5" />
+                                Rollover
+                              </span>
+                            )}
+                            {isOver ? (
+                              <span className="inline-flex shrink-0 items-center rounded-full bg-rose-50 px-2.5 py-0.5 text-[11px] font-semibold text-negative ring-1 ring-rose-200 whitespace-nowrap">
+                                Over budget
+                              </span>
+                            ) : isHeadingOver ? (
+                              <span className="inline-flex shrink-0 items-center rounded-full bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800 ring-1 ring-amber-200 whitespace-nowrap">
+                                Heading over
+                              </span>
+                            ) : null}
+                          </div>
+                          <p className="mt-0.5 text-xs text-ink-soft tabular-nums">
+                            {txCount} {txCount === 1 ? 'expense' : 'expenses'} · {pct}% used
+                            {carryMinor !== 0 && (
+                              <span className={carryMinor > 0 ? ' text-positive font-medium' : ' text-negative font-medium'}>
+                                {' · '}
+                                {carryMinor > 0
+                                  ? `+${formatMoney(carryMinor, baseCurrency)} carried in`
+                                  : `${formatMoney(carryMinor, baseCurrency)} overspent last month`}
+                              </span>
+                            )}
+                            {avgMinor !== null && avgMinor > 0 && (
+                              <span>{` · 3m avg ${formatMoney(avgMinor, baseCurrency)}`}</span>
+                            )}
+                            {group === 'occasional' && budget.target_minor != null && (
+                              <span>
+                                {` · Target ${formatMoney(Number(budget.target_minor), baseCurrency)}`}
+                                {budget.target_date ? ` by ${formatIsoDate(budget.target_date)}` : ''}
+                              </span>
+                            )}
+                          </p>
+                        </div>
 
-                    <div className="flex flex-wrap items-center gap-3">
-                      <div className="text-right tabular-nums">
-                        <p className="text-sm font-semibold text-ink">
-                          <span className={isOver ? 'text-negative' : 'text-ink'}>
-                            {formatMoney(spentMinor, baseCurrency)}
-                          </span>{' '}
-                          <span className="font-normal text-ink-soft">
-                            of {formatMoney(limitMinor, baseCurrency)}
-                          </span>
-                        </p>
-                        <p
-                          className={`text-xs font-medium ${
-                            isOver ? 'text-negative' : 'text-positive'
-                          }`}
-                        >
-                          {isOver
-                            ? `Over by ${formatMoney(Math.abs(remainingMinor), baseCurrency)}`
-                            : `${formatMoney(remainingMinor, baseCurrency)} left`}
-                        </p>
-                      </div>
-
-                      {(canEdit || allowDelete) && (
-                        <div className="flex items-center gap-1.5">
-                          {isConfirming ? (
-                            <>
-                              <button
-                                type="button"
-                                onClick={() => setConfirmDeleteId(null)}
-                                disabled={isDeleting}
-                                className="rounded-full border border-outline bg-white px-2.5 py-1 text-xs font-semibold text-ink-soft transition hover:text-ink disabled:opacity-50"
-                              >
-                                Cancel
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => void handleDelete(budget)}
-                                disabled={isDeleting}
-                                className="inline-flex items-center gap-1 rounded-full bg-red-600 px-3 py-1 text-xs font-semibold text-white transition hover:bg-red-700 disabled:opacity-60"
-                              >
-                                {isDeleting && <Loader2 className="h-3 w-3 animate-spin" />}
-                                <span>Delete</span>
-                              </button>
-                            </>
-                          ) : (
-                            <>
-                              {canEdit && (
-                                <button
-                                  type="button"
-                                  onClick={() => openEditDrawer(budget)}
-                                  aria-label={`Edit ${budget.category_name} budget`}
-                                  className="flex h-8 w-8 items-center justify-center rounded-full border border-outline bg-white text-ink-soft transition hover:border-violet-300 hover:text-violet-accent"
-                                >
-                                  <Pencil className="h-3.5 w-3.5" />
-                                </button>
+                        <div className="flex flex-wrap items-center gap-3">
+                          <div className="text-right tabular-nums">
+                            <p className="text-sm font-semibold text-ink">
+                              <span className={isOver ? 'text-negative' : 'text-ink'}>
+                                {formatMoney(spentMinor, baseCurrency)}
+                              </span>{' '}
+                              <span className="font-normal text-ink-soft">
+                                of {formatMoney(availableMinor, baseCurrency)}
+                              </span>
+                            </p>
+                            <p
+                              className={`text-xs font-medium ${
+                                isOver ? 'text-negative' : 'text-positive'
+                              }`}
+                            >
+                              {isOver
+                                ? `Over by ${formatMoney(Math.abs(remainingMinor), baseCurrency)}`
+                                : `${formatMoney(remainingMinor, baseCurrency)} left`}
+                              {carryMinor !== 0 && (
+                                <span className="ml-1 font-normal text-ink-soft">
+                                  (limit {formatMoney(limitMinor, baseCurrency)})
+                                </span>
                               )}
-                              {allowDelete && (
-                                <button
-                                  type="button"
-                                  onClick={() => setConfirmDeleteId(budget.id)}
-                                  aria-label={`Delete ${budget.category_name} budget`}
-                                  className="flex h-8 w-8 items-center justify-center rounded-full border border-outline bg-white text-ink-soft transition hover:border-rose-300 hover:text-negative"
-                                >
-                                  <Trash2 className="h-3.5 w-3.5" />
-                                </button>
+                            </p>
+                          </div>
+
+                          {(canEdit || allowDelete) && (
+                            <div className="flex items-center gap-1.5">
+                              {isConfirming ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteId(null)}
+                                    disabled={isDeleting}
+                                    className="rounded-full border border-outline bg-white px-2.5 py-1 text-xs font-semibold text-ink-soft transition hover:text-ink disabled:opacity-50"
+                                  >
+                                    Cancel
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleDelete(budget)}
+                                    disabled={isDeleting}
+                                    className="inline-flex items-center gap-1 rounded-full bg-red-600 px-3 py-1 text-xs font-semibold text-white transition hover:bg-red-700 disabled:opacity-60"
+                                  >
+                                    {isDeleting && <Loader2 className="h-3 w-3 animate-spin" />}
+                                    <span>Delete</span>
+                                  </button>
+                                </>
+                              ) : (
+                                <>
+                                  {canEdit && (
+                                    <button
+                                      type="button"
+                                      onClick={() => openEditDrawer(budget)}
+                                      aria-label={`Edit ${budget.category_name} budget`}
+                                      className="flex h-8 w-8 items-center justify-center rounded-full border border-outline bg-white text-ink-soft transition hover:border-violet-300 hover:text-violet-accent"
+                                    >
+                                      <Pencil className="h-3.5 w-3.5" />
+                                    </button>
+                                  )}
+                                  {allowDelete && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmDeleteId(budget.id)}
+                                      aria-label={`Delete ${budget.category_name} budget`}
+                                      className="flex h-8 w-8 items-center justify-center rounded-full border border-outline bg-white text-ink-soft transition hover:border-rose-300 hover:text-negative"
+                                    >
+                                      <Trash2 className="h-3.5 w-3.5" />
+                                    </button>
+                                  )}
+                                </>
                               )}
-                            </>
+                            </div>
                           )}
                         </div>
-                      )}
-                    </div>
-                  </div>
+                      </div>
 
-                  <div
-                    role="progressbar"
-                    aria-label={`${budget.category_name} budget usage`}
-                    aria-valuenow={Math.min(pct, 100)}
-                    aria-valuemin={0}
-                    aria-valuemax={100}
-                    className="h-2.5 w-full overflow-hidden rounded-full bg-canvas"
-                  >
-                    <div
-                      className={`h-full rounded-full transition-all duration-300 ${
-                        isOver
-                          ? 'bg-red-600'
-                          : isHeadingOver
-                            ? 'bg-amber-500'
-                            : 'gradient-primary'
-                      }`}
-                      style={{ width: `${barWidth}%` }}
-                    />
-                  </div>
-                </li>
-              )
-            })}
-          </ul>
+                      <div
+                        role="progressbar"
+                        aria-label={`${budget.category_name} budget usage`}
+                        aria-valuenow={Math.min(pct, 100)}
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                        className="h-2.5 w-full overflow-hidden rounded-full bg-canvas"
+                      >
+                        <div
+                          className={`h-full rounded-full transition-all duration-300 ${
+                            isOver
+                              ? 'bg-red-600'
+                              : isHeadingOver
+                                ? 'bg-amber-500'
+                                : 'gradient-primary'
+                          }`}
+                          style={{ width: `${barWidth}%` }}
+                        />
+                      </div>
+                    </li>
+                  )
+                })}
+              </ul>
+            </div>
+          ))}
         </div>
       )}
 
@@ -1105,33 +1569,37 @@ export function BudgetPage() {
           </div>
 
           <ul className="divide-y divide-outline">
-            {unbudgetedCategories.map((item) => (
-              <li
-                key={normalizeCategory(item.label)}
-                className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-6"
-              >
-                <div className="min-w-0">
-                  <p className="text-sm font-medium text-ink">{item.label}</p>
-                  <p className="text-xs text-ink-soft tabular-nums">
-                    {item.count} {item.count === 1 ? 'expense' : 'expenses'}
-                  </p>
-                </div>
-                <div className="flex items-center gap-3">
-                  <span className="text-sm font-semibold text-ink tabular-nums">
-                    {formatMoney(item.amountMinor, baseCurrency)}
-                  </span>
-                  {canEdit && (
-                    <button
-                      type="button"
-                      onClick={() => openCreateDrawer(item.label)}
-                      className="rounded-full border border-outline bg-white px-3 py-1 text-xs font-semibold text-violet-accent transition hover:border-violet-300 hover:bg-violet-50"
-                    >
-                      Set budget
-                    </button>
-                  )}
-                </div>
-              </li>
-            ))}
+            {unbudgetedCategories.map((item) => {
+              const avg = threeMonthAverages.get(normalizeCategory(item.label)) ?? null
+              return (
+                <li
+                  key={normalizeCategory(item.label)}
+                  className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-6"
+                >
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium text-ink">{item.label}</p>
+                    <p className="text-xs text-ink-soft tabular-nums">
+                      {item.count} {item.count === 1 ? 'expense' : 'expenses'}
+                      {avg !== null && avg > 0 && ` · 3m avg ${formatMoney(avg, baseCurrency)}`}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <span className="text-sm font-semibold text-ink tabular-nums">
+                      {formatMoney(item.amountMinor, baseCurrency)}
+                    </span>
+                    {canEdit && (
+                      <button
+                        type="button"
+                        onClick={() => openCreateDrawer(item.label)}
+                        className="rounded-full border border-outline bg-white px-3 py-1 text-xs font-semibold text-violet-accent transition hover:border-violet-300 hover:bg-violet-50"
+                      >
+                        Set budget
+                      </button>
+                    )}
+                  </div>
+                </li>
+              )
+            })}
           </ul>
         </div>
       )}
@@ -1150,12 +1618,64 @@ export function BudgetPage() {
         userId={user?.id}
         existingBudgets={scopedBudgets}
         spendingByCategory={spendingByCategory}
+        threeMonthAverages={threeMonthAverages}
         expenseCategories={expenseCategories}
         suggestedCategoryNames={suggestedCategoryNames}
         canCreateCategory={canEdit}
         onClose={() => setDrawerOpen(false)}
         onSaved={(message) => setActionFeedback({ tone: 'success', message })}
       />
+
+      {incomeModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <button
+            type="button"
+            aria-label="Close income plan dialog"
+            onClick={() => !savingIncome && setIncomeModalOpen(false)}
+            className="fixed inset-0 bg-ink/30 backdrop-blur-[2px]"
+          />
+          <div className="relative z-10 w-full max-w-sm rounded-3xl border border-outline bg-white p-6 shadow-2xl">
+            <h3 className="text-lg font-bold text-ink">Planned income</h3>
+            <p className="mt-1 text-xs text-ink-soft">
+              How much income do you expect in {monthLabel}? Set to 0 to clear.
+            </p>
+            <div className="mt-4">
+              <div className="input-surface flex items-center gap-2">
+                <span className="text-sm font-semibold text-ink-soft">
+                  {currencySymbol(baseCurrency)}
+                </span>
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  value={incomeText}
+                  onChange={(e) => setIncomeText(e.target.value)}
+                  placeholder="0"
+                  className="w-full min-w-0 bg-transparent text-sm font-bold text-ink outline-none"
+                />
+              </div>
+            </div>
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={savingIncome}
+                onClick={() => setIncomeModalOpen(false)}
+                className="rounded-full border border-outline px-4 py-2 text-xs font-semibold text-ink-soft hover:bg-canvas"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={savingIncome}
+                onClick={() => void handleSaveIncomePlan()}
+                className="btn-gradient inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold"
+              >
+                {savingIncome && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                Save
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   )
 }

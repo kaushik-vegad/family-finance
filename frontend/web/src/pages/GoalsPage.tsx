@@ -33,6 +33,7 @@ import { useWorkspaceAccounts, type AccountBalanceRow } from '../lib/workspaceDa
 
 type GoalRow = Database['public']['Tables']['savings_goals']['Row']
 type ContributionRow = Database['public']['Tables']['goal_contributions']['Row']
+type MilestoneRow = Database['public']['Tables']['goal_milestones']['Row']
 
 interface GoalView {
   goal: GoalRow
@@ -1038,6 +1039,32 @@ export function GoalsPage() {
     },
   })
 
+  const milestonesQuery = useQuery<MilestoneRow[]>({
+    queryKey: [...workspaceQueryKeys.dashboard(workspaceId ?? ''), 'goal_milestones'],
+    enabled: Boolean(supabase && workspaceId),
+    queryFn: async () => {
+      if (!supabase || !workspaceId) return []
+      const { data, error } = await supabase
+        .from('goal_milestones')
+        .select('id, goal_id, household_id, title, target_amount_minor, target_date, sort_order, created_by, created_at')
+        .eq('household_id', workspaceId)
+        .order('sort_order', { ascending: true })
+        .order('created_at', { ascending: true })
+      if (error) throw error
+      return data ?? []
+    },
+  })
+
+  const milestonesByGoalId = useMemo(() => {
+    const map = new Map<string, MilestoneRow[]>()
+    for (const m of milestonesQuery.data ?? []) {
+      const list = map.get(m.goal_id) ?? []
+      list.push(m)
+      map.set(m.goal_id, list)
+    }
+    return map
+  }, [milestonesQuery.data])
+
   const accountsQuery = useWorkspaceAccounts(workspaceId)
   const accounts = accountsQuery.data ?? []
 
@@ -1907,6 +1934,120 @@ export function GoalsPage() {
                 className="rounded-full border border-outline px-4 py-1.5 text-xs font-semibold text-ink-soft hover:bg-canvas"
               >
                 Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {milestoneGoal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <button
+            type="button"
+            aria-label="Close milestone dialog"
+            onClick={() => !savingMilestone && setMilestoneGoal(null)}
+            className="fixed inset-0 bg-ink/30 backdrop-blur-[2px]"
+          />
+          <div className="relative z-10 w-full max-w-sm rounded-3xl border border-outline bg-white p-6 shadow-2xl">
+            <h3 className="text-lg font-bold text-ink">Add milestone</h3>
+            <p className="mt-1 text-xs text-ink-soft">
+              Break “{milestoneGoal.name}” into a smaller checkpoint.
+            </p>
+            <div className="mt-4 space-y-3 text-xs">
+              <div>
+                <label className="mb-1 block font-semibold text-ink-soft">Title</label>
+                <input
+                  type="text"
+                  maxLength={100}
+                  value={milestoneTitle}
+                  onChange={(e) => setMilestoneTitle(e.target.value)}
+                  placeholder="e.g. First ₹50,000"
+                  className="input-surface text-xs"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block font-semibold text-ink-soft">
+                  Target amount ({milestoneGoal.currency_code})
+                </label>
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  value={milestoneAmount}
+                  onChange={(e) => setMilestoneAmount(e.target.value)}
+                  placeholder="0"
+                  className="input-surface text-xs"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block font-semibold text-ink-soft">
+                  Target date (optional)
+                </label>
+                <input
+                  type="date"
+                  value={milestoneDate}
+                  onChange={(e) => setMilestoneDate(e.target.value)}
+                  className="input-surface text-xs"
+                />
+              </div>
+              {milestoneError && (
+                <p className="font-medium text-negative">{milestoneError}</p>
+              )}
+            </div>
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={savingMilestone}
+                onClick={() => setMilestoneGoal(null)}
+                className="rounded-full border border-outline px-4 py-2 text-xs font-semibold text-ink-soft hover:bg-canvas"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={savingMilestone}
+                onClick={() => {
+                  const title = milestoneTitle.trim()
+                  const amountMinor = parseAmountMinor(milestoneAmount)
+                  if (title.length < 2 || title.length > 100) {
+                    setMilestoneError('Enter a title between 2 and 100 characters.')
+                    return
+                  }
+                  if (amountMinor === null || amountMinor <= 0) {
+                    setMilestoneError('Enter a target amount greater than zero.')
+                    return
+                  }
+                  if (!supabase || !workspaceId || !user?.id) return
+                  setSavingMilestone(true)
+                  setMilestoneError(null)
+                  const existingCount = milestonesByGoalId.get(milestoneGoal.id)?.length ?? 0
+                  void supabase
+                    .from('goal_milestones')
+                    .insert({
+                      goal_id: milestoneGoal.id,
+                      household_id: workspaceId,
+                      title,
+                      target_amount_minor: amountMinor,
+                      target_date: milestoneDate.trim() || null,
+                      sort_order: existingCount,
+                      created_by: user.id,
+                    })
+                    .then(async ({ error }) => {
+                      if (error) throw error
+                      await queryClient.invalidateQueries({
+                        queryKey: workspaceQueryKeys.dashboard(workspaceId),
+                      })
+                      setActionFeedback({ tone: 'success', message: 'Milestone added.' })
+                      setMilestoneGoal(null)
+                    })
+                    .catch((err) => {
+                      setMilestoneError(extractErrorMessage(err, 'Could not add milestone.'))
+                    })
+                    .finally(() => setSavingMilestone(false))
+                }}
+                className="btn-gradient inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold"
+              >
+                {savingMilestone && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                Save
               </button>
             </div>
           </div>

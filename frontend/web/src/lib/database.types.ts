@@ -804,6 +804,41 @@ export interface Database {
           },
         ]
       }
+      income_plans: {
+        Row: {
+          id: string
+          household_id: string
+          month_start: string
+          currency_code: string
+          planned_minor: number
+          plan_scope: PlanScope
+          owner_user_id: string | null
+          created_by: string
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          household_id: string
+          month_start: string
+          currency_code: string
+          planned_minor: number
+          plan_scope?: PlanScope
+          owner_user_id?: string | null
+          created_by: string
+        }
+        Update: {
+          planned_minor?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'income_plans_household_id_fkey'
+            columns: ['household_id']
+            isOneToOne: false
+            referencedRelation: 'households'
+            referencedColumns: ['id']
+          },
+        ]
+      }
       savings_goals: {
         Row: {
           id: string
@@ -934,6 +969,39 @@ export interface Database {
             isOneToOne: false
             referencedRelation: 'transactions'
             referencedColumns: ['id']
+          },
+        ]
+      }
+      goal_milestones: {
+        Row: {
+          id: string
+          goal_id: string
+          household_id: string
+          title: string
+          target_amount_minor: number
+          target_date: string | null
+          sort_order: number
+          created_by: string
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          goal_id: string
+          household_id: string
+          title: string
+          target_amount_minor: number
+          target_date?: string | null
+          sort_order?: number
+          created_by: string
+        }
+        Update: never
+        Relationships: [
+          {
+            foreignKeyName: 'goal_milestones_goal_household_fk'
+            columns: ['goal_id', 'household_id']
+            isOneToOne: false
+            referencedRelation: 'savings_goals'
+            referencedColumns: ['id', 'household_id']
           },
         ]
       }
