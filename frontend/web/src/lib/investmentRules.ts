@@ -5,7 +5,7 @@ import type {
   InvestmentAssetType,
   InvestmentCompounding,
 } from './database.types'
-import { addMonthsClampedIso, daysBetweenIso, parseIsoDateParts, todayIstIso } from './dateUtils'
+import { addMonthsClampedIso, daysBetweenIso, parseIsoDateParts, shiftIsoDate, todayIstIso } from './dateUtils'
 import type { RecurringRow } from './recurringRules'
 import { supabase } from './supabase'
 import { fetchAllPages } from './transactionQueries'

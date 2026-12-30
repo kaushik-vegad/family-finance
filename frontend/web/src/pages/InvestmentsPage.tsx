@@ -65,9 +65,9 @@ export function InvestmentsPage() {
     const latestMap = latestValuations(allValuations)
     const valsById = new Map<string, Valuation[]>()
     for (const v of allValuations) {
-      const list = valsById.get(v.account_id) ?? []
+      const list = valsById.get(v.accountId) ?? []
       list.push(v)
-      valsById.set(v.account_id, list)
+      valsById.set(v.accountId, list)
     }
     const transfersMap = invQuery.data?.transfers ?? {}
     const sips = invQuery.data?.sips ?? []

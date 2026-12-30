@@ -38,7 +38,7 @@ import {
   searchMutualFunds,
   setGoalInvestment,
   setInvestmentClosed,
-  setSipAmount,
+  setSipAmount as updateSipAmount,
   type FundScheme,
   type HoldingStats,
   type InvestmentDetailsRow,
@@ -607,7 +607,7 @@ export function InvestmentDetailDrawer({
     setBusy(true)
     setMsg(null)
     try {
-      await setSipAmount(sipId, amt)
+      await updateSipAmount(sipId, amt)
       setEditingSipId(null)
       await onChanged('SIP amount updated.')
     } catch (err) {

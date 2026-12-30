@@ -4,19 +4,34 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Copy,
   Loader2,
   Pencil,
   PiggyBank,
   Plus,
+  Repeat,
   Trash2,
+  Wallet,
   X,
 } from 'lucide-react'
 import { useEffect, useId, useMemo, useState, type FormEvent } from 'react'
 import { CategoryPicker } from '../components/CategoryPicker'
 import { useAuth } from '../contexts/AuthContext'
 import { useWorkspace, workspaceQueryKeys } from '../contexts/WorkspaceContext'
-import type { Database, PlanScope } from '../lib/database.types'
-import { currentMonthStartIst, daysInMonth, istDayOfMonth } from '../lib/dateUtils'
+import {
+  BUDGET_GROUPS,
+  averageMonthlySpend,
+  budgetGroupLabel,
+  budgetGroupNote,
+  budgetGroupOf,
+  guessBudgetGroup,
+  rolloverCarry,
+  suggestedBudgetMinor,
+  type BudgetMonthRecord,
+  type BudgetSpendRow,
+} from '../lib/budgetInsights'
+import type { BudgetGroup, Database, PlanScope } from '../lib/database.types'
+import { currentMonthStartIst, daysInMonth, formatIsoDate, istDayOfMonth } from '../lib/dateUtils'
 import { currencySymbol, formatMoney } from '../lib/moneyFormat'
 import { supabase } from '../lib/supabase'
 import {
@@ -39,9 +54,15 @@ type BudgetCoreRow = Pick<
   | 'month_start'
   | 'plan_scope'
   | 'owner_user_id'
+  | 'rollover_enabled'
+  | 'budget_group'
+  | 'target_minor'
+  | 'target_date'
   | 'created_by'
   | 'created_at'
 >
+
+type IncomePlanRow = Database['public']['Tables']['income_plans']['Row']
 
 interface CategorySpendSummary {
   label: string
@@ -51,9 +72,13 @@ interface CategorySpendSummary {
 
 interface BudgetRowView {
   budget: BudgetCoreRow
+  group: BudgetGroup
   limitMinor: number
+  carryMinor: number
+  availableMinor: number
   spentMinor: number
   remainingMinor: number
+  avgMinor: number | null
   txCount: number
   ratio: number
   isOver: boolean

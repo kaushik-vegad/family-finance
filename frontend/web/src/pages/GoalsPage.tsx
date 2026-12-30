@@ -5,7 +5,6 @@ import {
   ChevronDown,
   ChevronUp,
   History,
-  Link2,
   Loader2,
   Pause,
   Pencil,
@@ -980,6 +979,12 @@ export function GoalsPage() {
   const [undoingId, setUndoingId] = useState<string | null>(null)
   const [linkGoal, setLinkGoal] = useState<GoalRow | null>(null)
   const [savingLink, setSavingLink] = useState(false)
+  const [milestoneGoal, setMilestoneGoal] = useState<GoalRow | null>(null)
+  const [milestoneTitle, setMilestoneTitle] = useState('')
+  const [milestoneAmount, setMilestoneAmount] = useState('')
+  const [milestoneDate, setMilestoneDate] = useState('')
+  const [milestoneError, setMilestoneError] = useState<string | null>(null)
+  const [savingMilestone, setSavingMilestone] = useState(false)
 
   const [actionFeedback, setActionFeedback] = useState<{
     tone: 'success' | 'error'
@@ -999,6 +1004,12 @@ export function GoalsPage() {
     setUndoingId(null)
     setLinkGoal(null)
     setSavingLink(false)
+    setMilestoneGoal(null)
+    setMilestoneTitle('')
+    setMilestoneAmount('')
+    setMilestoneDate('')
+    setMilestoneError(null)
+    setSavingMilestone(false)
     setActionFeedback(null)
   }, [workspaceId])
 
@@ -2017,32 +2028,35 @@ export function GoalsPage() {
                     return
                   }
                   if (!supabase || !workspaceId || !user?.id) return
+                  const client = supabase
+                  const goalId = milestoneGoal.id
+                  const userId = user.id
                   setSavingMilestone(true)
                   setMilestoneError(null)
-                  const existingCount = milestonesByGoalId.get(milestoneGoal.id)?.length ?? 0
-                  void supabase
-                    .from('goal_milestones')
-                    .insert({
-                      goal_id: milestoneGoal.id,
-                      household_id: workspaceId,
-                      title,
-                      target_amount_minor: amountMinor,
-                      target_date: milestoneDate.trim() || null,
-                      sort_order: existingCount,
-                      created_by: user.id,
-                    })
-                    .then(async ({ error }) => {
+                  const existingCount = milestonesByGoalId.get(goalId)?.length ?? 0
+                  void (async () => {
+                    try {
+                      const { error } = await client.from('goal_milestones').insert({
+                        goal_id: goalId,
+                        household_id: workspaceId,
+                        title,
+                        target_amount_minor: amountMinor,
+                        target_date: milestoneDate.trim() || null,
+                        sort_order: existingCount,
+                        created_by: userId,
+                      })
                       if (error) throw error
                       await queryClient.invalidateQueries({
                         queryKey: workspaceQueryKeys.dashboard(workspaceId),
                       })
                       setActionFeedback({ tone: 'success', message: 'Milestone added.' })
                       setMilestoneGoal(null)
-                    })
-                    .catch((err) => {
+                    } catch (err) {
                       setMilestoneError(extractErrorMessage(err, 'Could not add milestone.'))
-                    })
-                    .finally(() => setSavingMilestone(false))
+                    } finally {
+                      setSavingMilestone(false)
+                    }
+                  })()
                 }}
                 className="btn-gradient inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold"
               >
