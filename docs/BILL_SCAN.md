@@ -24,6 +24,11 @@ Nothing is saved until you tap **Save transaction**.
 A scanned PDF is only a picture, so it has no text to read. The app says so and
 asks for a photo instead.
 
+A photo the phone saved sideways or upside down is put right: the rows are
+rebuilt from the way the text runs, and when no total is found the photo is
+read again turned (`lib/models/bill_turns.dart`). If there is still no total,
+the form says so under the amount.
+
 ## Privacy
 
 - Photos are read **on the phone** with Google ML Kit. The picture is not sent

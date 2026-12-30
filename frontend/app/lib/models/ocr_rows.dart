@@ -10,7 +10,8 @@ import 'dart:math' as math;
 
 /// A piece of text found in a photo, and the box it occupies.
 class OcrPiece {
-  const OcrPiece(this.text, this.left, this.top, this.right, this.bottom);
+  const OcrPiece(this.text, this.left, this.top, this.right, this.bottom,
+      {this.turn = 0});
 
   final String text;
   final double left;
@@ -18,15 +19,50 @@ class OcrPiece {
   final double right;
   final double bottom;
 
+  /// Which way the text runs on the photo, in clockwise quarter turns from
+  /// upright. See [quarterTurn].
+  final int turn;
+
   double get centreY => (top + bottom) / 2;
   double get height => bottom - top;
+}
+
+/// How far text is turned on a photo when reading along it moves [dx] to the
+/// right and [dy] down: 0 upright, 1 on its right side, 2 upside down, 3 on
+/// its left side.
+int quarterTurn(num dx, num dy) => dx.abs() >= dy.abs()
+    ? (dx >= 0 ? 0 : 2)
+    : (dy > 0 ? 1 : 3);
+
+/// The pieces as they would sit had the photo been taken upright. The phone
+/// sometimes saves a photo sideways when it is held flat over a bill; the
+/// words are still read, but every row then runs down the photo. The way most
+/// of the text runs decides. An upright photo is returned as it is.
+List<OcrPiece> uprightPieces(List<OcrPiece> pieces) {
+  final votes = [0, 0, 0, 0];
+  for (final piece in pieces) {
+    votes[piece.turn % 4] += piece.text.trim().length;
+  }
+  var turn = 0;
+  for (var i = 1; i < 4; i++) {
+    if (votes[i] > votes[turn]) turn = i;
+  }
+  if (turn == 0) return pieces;
+  return [
+    for (final p in pieces)
+      switch (turn) {
+        1 => OcrPiece(p.text, p.top, -p.right, p.bottom, -p.left),
+        2 => OcrPiece(p.text, -p.right, -p.bottom, -p.left, -p.top),
+        _ => OcrPiece(p.text, -p.bottom, p.left, -p.top, p.right),
+      },
+  ];
 }
 
 /// The pieces joined into lines of text, top to bottom, each line read left
 /// to right. Pieces in the same row are separated by a wide gap, which is how
 /// the bill reader tells columns apart.
 String rowsFromPieces(List<OcrPiece> pieces) {
-  final usable = pieces
+  final usable = uprightPieces(pieces)
       .where((piece) => piece.text.trim().isNotEmpty && piece.height > 0)
       .toList()
     ..sort((a, b) => a.centreY.compareTo(b.centreY));

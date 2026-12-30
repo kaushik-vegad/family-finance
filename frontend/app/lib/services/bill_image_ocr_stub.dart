@@ -6,7 +6,7 @@ import 'dart:typed_data';
 
 bool get photoScanSupported => false;
 
-Future<String> recognizeImageFile(String path) {
+Future<String> recognizeImageFile(String path, {int quarterTurns = 0}) {
   throw UnsupportedError(
       'Scanning a photo works in the Android app. On the web, upload a PDF or a spreadsheet instead.');
 }

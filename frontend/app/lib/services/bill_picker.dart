@@ -4,9 +4,11 @@ import 'package:file_picker/file_picker.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../models/bill_parser.dart';
+import '../models/bill_turns.dart';
 import 'bill_text_reader.dart';
 import 'spreadsheet_reader.dart';
 import 'app_lock_service.dart';
+import 'perf_log.dart';
 
 /// How a new transaction is started. [uploadPdf] chooses any file: a
 /// photo, a PDF, or a CSV or Excel sheet.
@@ -124,7 +126,20 @@ class BillPicker {
         text = sheet;
         emptyHint = 'That sheet has no rows to read.';
       } else if (photoPath != null) {
-        text = await _reader.readPhoto(photoPath);
+        final seen = await _reader.readPhoto(photoPath);
+        final bill = await readOtherWaysUp(
+          seen.trim().isEmpty ? null : parseBillText(seen),
+          (turns) => _reader.readPhoto(photoPath, quarterTurns: turns),
+          onProblem: (error) => noteProblem('bill scan: turned photo', error),
+        );
+        if (bill != null) {
+          if (bill.totalMinor == null) {
+            // How much was read, never what.
+            noteProblem('bill scan', 'no total in ${bill.text.length} letters');
+          }
+          return bill;
+        }
+        text = '';
         emptyHint =
             'No text could be found in that photo. Try again in good light with the whole bill in view.';
       } else {

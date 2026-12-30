@@ -8,6 +8,7 @@ import 'dart:typed_data';
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
 
 import '../models/ocr_rows.dart';
+import 'turn_image.dart';
 
 /// ML Kit only exists on Android and iOS.
 bool get photoScanSupported => Platform.isAndroid || Platform.isIOS;
@@ -18,7 +19,13 @@ bool get photoScanSupported => Platform.isAndroid || Platform.isIOS;
 /// a column, so its own order puts every product name first and every price
 /// after. Each line is placed back into its row by where it sits on the
 /// photo, so a product and its price end up on the same line again.
-Future<String> recognizeImageFile(String path) async {
+///
+/// [quarterTurns] turns the photo clockwise first.
+Future<String> recognizeImageFile(String path, {int quarterTurns = 0}) async {
+  if (quarterTurns != 0) {
+    return recognizeImageBytes(
+        await turnedPng(await File(path).readAsBytes(), quarterTurns));
+  }
   final recognizer = TextRecognizer(script: TextRecognitionScript.latin);
   try {
     final result = await recognizer.processImage(InputImage.fromFilePath(path));
@@ -31,12 +38,22 @@ Future<String> recognizeImageFile(String path) async {
             line.boundingBox.top,
             line.boundingBox.right,
             line.boundingBox.bottom,
+            turn: _turnOf(line),
           ),
     ];
     return rowsFromPieces(pieces);
   } finally {
     await recognizer.close();
   }
+}
+
+/// The corners start at the beginning of the text and go round it clockwise,
+/// so the first two say which way it runs.
+int _turnOf(TextLine line) {
+  final corners = line.cornerPoints;
+  if (corners.length < 2) return 0;
+  return quarterTurn(
+      corners[1].x - corners[0].x, corners[1].y - corners[0].y);
 }
 
 /// Returns the text in a PNG held in memory, such as a page of a scanned PDF.

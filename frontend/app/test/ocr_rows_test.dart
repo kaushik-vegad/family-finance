@@ -95,6 +95,37 @@ void main() {
           today: DateTime(2026, 12, 16),
         );
 
+    // The same receipt on a photo the phone saved turned clockwise.
+    OcrPiece turned(OcrPiece p, int turn) => switch (turn) {
+          1 => OcrPiece(p.text, 900 - p.bottom, p.left, 900 - p.top, p.right,
+              turn: 1),
+          2 => OcrPiece(p.text, 600 - p.right, 900 - p.bottom, 600 - p.left,
+              900 - p.top, turn: 2),
+          _ => OcrPiece(p.text, p.top, 600 - p.right, p.bottom, 600 - p.left,
+              turn: 3),
+        };
+
+    for (final turn in [1, 2, 3]) {
+      test('reads the same when the photo is turned $turn times', () {
+        final upright = asTheReaderGivesThem();
+        expect(rowsFromPieces([for (final p in upright) turned(p, turn)]),
+            rowsFromPieces(upright));
+      });
+    }
+
+    test('a few turned words do not turn an upright bill', () {
+      final upright = asTheReaderGivesThem();
+      expect(uprightPieces([...upright, const OcrPiece('MRP', 0, 0, 9, 40, turn: 1)]).first,
+          same(upright.first));
+    });
+
+    test('which way the text runs', () {
+      expect(quarterTurn(100, 8), 0);
+      expect(quarterTurn(-6, 90), 1);
+      expect(quarterTurn(-100, 5), 2);
+      expect(quarterTurn(4, -90), 3);
+    });
+
     test('finds what was paid, not a sub-total from the tax table', () {
       expect(read().totalMinor, 66550);
     });

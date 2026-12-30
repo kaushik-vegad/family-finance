@@ -44,10 +44,14 @@ class TransactionPrefill {
     required this.category,
     required this.notice,
     this.otherAmountsMinor = const [],
+    this.amountMissing = false,
   });
   final String amountText, description, category, notice;
   final DateTime date;
   final List<int> otherAmountsMinor;
+
+  /// A bill was read but its total was not found, so it has to be typed.
+  final bool amountMissing;
 }
 
 class TransactionDialog extends StatefulWidget {
@@ -545,7 +549,7 @@ class _TransactionDialogState extends State<TransactionDialog> {
                 color: AppColors.inkSoft)),
         TextField(
           controller: _amount,
-          autofocus: widget.prefill == null,
+          autofocus: widget.prefill?.amountMissing ?? true,
           textAlign: TextAlign.center,
           keyboardType: const TextInputType.numberWithOptions(decimal: true),
           style: const TextStyle(
@@ -561,9 +565,24 @@ class _TransactionDialogState extends State<TransactionDialog> {
             filled: false,
           ),
           onChanged: (_) {
-            if (_error != null) setState(() => _error = null);
+            if (_error != null || (widget.prefill?.amountMissing ?? false)) {
+              setState(() => _error = null);
+            }
           },
         ),
+        if ((widget.prefill?.amountMissing ?? false) &&
+            _amount.text.trim().isEmpty)
+          const Padding(
+            padding: EdgeInsets.only(bottom: 6),
+            child: Text(
+              'The total could not be read from this bill. Type it here.',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                  color: Color(0xFFB45309),
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700),
+            ),
+          ),
         if ((widget.prefill?.otherAmountsMinor.length ?? 0) > 1) ...[
           Text('Other amounts on the bill:',
               textAlign: TextAlign.center,

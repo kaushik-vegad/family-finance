@@ -1587,12 +1587,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
               ? ''
               : minorToInputText(bill.totalMinor!),
       otherAmountsMinor: bill.candidatesMinor,
+      amountMissing: review == null && bill.totalMinor == null,
       date: billDate == null || billDate.isAfter(today) ? today : billDate,
       description: bill.suggestedDescription,
       category: review?.mainCategory ?? billCategory,
       notice: [
         'Filled in from the bill. Please check everything before saving.',
-        if (bill.totalMinor == null) 'No amount was found: type the total.',
+        if (review == null && bill.totalMinor == null)
+          'The total could not be read: type it, or scan again with the bill '
+              'straight and in good light.',
         if (bill.totalMinor != null && bill.totalIsGuess)
           'The bill has no "total" label, so the biggest amount was used.',
         if (billDate == null) 'No date was found, so today is used.',
