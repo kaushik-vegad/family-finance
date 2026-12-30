@@ -1,12 +1,16 @@
 import { useQueryClient } from '@tanstack/react-query'
 import {
   AlertCircle,
+  ArrowDown,
+  ArrowUp,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
   Eye,
   EyeOff,
   Loader2,
+  Pencil,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -17,6 +21,7 @@ import {
 import { useEffect, useId, useMemo, useState, type FormEvent } from 'react'
 import { useAuth } from '../contexts/AuthContext'
 import { useWorkspace, workspaceQueryKeys } from '../contexts/WorkspaceContext'
+import { CATEGORY_ICON_CHOICES, CategoryIcon } from '../lib/categoryIcons'
 import type { CategoryKind } from '../lib/database.types'
 import { supabase } from '../lib/supabase'
 import {
@@ -64,6 +69,9 @@ export function CategoriesSection() {
   const [saving, setSaving] = useState(false)
   const [seeding, setSeeding] = useState(false)
   const [busyId, setBusyId] = useState<string | null>(null)
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [editGroup, setEditGroup] = useState('')
+  const [editIcon, setEditIcon] = useState('tag')
   const [formError, setFormError] = useState<string | null>(null)
   const [notice, setNotice] = useState<{ tone: 'success' | 'error'; text: string } | null>(null)
 
@@ -309,6 +317,83 @@ export function CategoriesSection() {
         : `Hidden "${category.name}". Existing entries keep using it.`,
     })
     setBusyId(null)
+  }
+
+  const startEditRow = (cat: CategoryRow) => {
+    setEditingId(cat.id)
+    setEditGroup((cat.group_name ?? '').trim() || 'Other')
+    setEditIcon(cat.icon ?? 'tag')
+    setNotice(null)
+  }
+
+  const handleSaveEdit = async (cat: CategoryRow) => {
+    if (!supabase || !workspaceId || !canEdit || busyId) return
+    const targetGroup = editGroup.trim() || 'Other'
+    if (targetGroup.length > 60) {
+      setNotice({ tone: 'error', text: 'Main category name must be 60 characters or fewer.' })
+      return
+    }
+    setBusyId(cat.id)
+    setNotice(null)
+    try {
+      const { error } = await supabase
+        .from('categories')
+        .update({ group_name: targetGroup, icon: editIcon })
+        .eq('id', cat.id)
+      if (error) {
+        setNotice({ tone: 'error', text: describeCategoryError(error.message) })
+        return
+      }
+      await invalidateCategories()
+      setExpandedGroups((prev) => new Set(prev).add(targetGroup))
+      setEditingId(null)
+      setNotice({ tone: 'success', text: `Updated "${cat.name}".` })
+    } catch (err) {
+      setNotice({
+        tone: 'error',
+        text: err instanceof Error ? describeCategoryError(err.message) : 'Could not update category.',
+      })
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  const handleMove = async (items: CategoryRow[], index: number, direction: -1 | 1) => {
+    const targetIndex = index + direction
+    if (!supabase || !workspaceId || !canEdit || busyId) return
+    if (targetIndex < 0 || targetIndex >= items.length) return
+    const current = items[index]
+    const neighbor = items[targetIndex]
+
+    setBusyId(current.id)
+    setNotice(null)
+    try {
+      const nextCurrentOrder =
+        current.sort_order === neighbor.sort_order
+          ? neighbor.sort_order + direction
+          : neighbor.sort_order
+      const nextNeighborOrder = current.sort_order
+
+      const [resA, resB] = await Promise.all([
+        supabase.from('categories').update({ sort_order: nextCurrentOrder }).eq('id', current.id),
+        supabase.from('categories').update({ sort_order: nextNeighborOrder }).eq('id', neighbor.id),
+      ])
+      if (resA.error || resB.error) {
+        setNotice({
+          tone: 'error',
+          text: describeCategoryError(resA.error?.message ?? resB.error?.message ?? 'Could not reorder.'),
+        })
+        return
+      }
+      await invalidateCategories()
+    } catch (err) {
+      setNotice({
+        tone: 'error',
+        text: err instanceof Error ? describeCategoryError(err.message) : 'Could not reorder categories.',
+      })
+    } finally {
+      setBusyId(null)
+    }
   }
 
   return (
@@ -659,66 +744,171 @@ export function CategoriesSection() {
                   </div>
 
                   {isExpanded && (
-                    <ul className="divide-y divide-outline/80 border-t border-outline/80 pl-6 sm:pl-9">
-                      {group.items.map((cat) => {
+                    <ul className="divide-y divide-outline/80 border-t border-outline/80 pl-4 sm:pl-6">
+                      {group.items.map((cat, idx) => {
                         const isBusy = busyId === cat.id
+                        const isEditing = editingId === cat.id
                         return (
-                          <li
-                            key={cat.id}
-                            className="flex items-center justify-between gap-3 py-2.5 pr-4 pl-2"
-                          >
-                            <div className="flex min-w-0 flex-wrap items-center gap-2">
-                              <span
-                                className={`truncate text-sm ${
-                                  cat.is_active
-                                    ? 'font-medium text-ink'
-                                    : 'text-ink-soft line-through'
-                                }`}
-                              >
-                                {cat.name}
-                              </span>
-                              {!cat.is_default && (
-                                <span className="rounded-full bg-violet-50 px-2 py-0.5 text-[10px] font-semibold text-violet-accent">
-                                  Custom
+                          <li key={cat.id} className="py-2.5 pr-4 pl-2">
+                            <div className="flex items-center justify-between gap-3">
+                              <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+                                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-violet-50 text-violet-accent">
+                                  <CategoryIcon name={cat.icon} className="h-3.5 w-3.5" />
                                 </span>
-                              )}
-                              {!cat.is_active && (
-                                <span className="rounded-full bg-canvas px-2 py-0.5 text-[10px] font-semibold text-ink-soft">
-                                  Hidden
+                                <span
+                                  className={`truncate text-sm ${
+                                    cat.is_active
+                                      ? 'font-medium text-ink'
+                                      : 'text-ink-soft line-through'
+                                  }`}
+                                >
+                                  {cat.name}
                                 </span>
+                                {!cat.is_default && (
+                                  <span className="rounded-full bg-violet-50 px-2 py-0.5 text-[10px] font-semibold text-violet-accent">
+                                    Custom
+                                  </span>
+                                )}
+                                {!cat.is_active && (
+                                  <span className="rounded-full bg-canvas px-2 py-0.5 text-[10px] font-semibold text-ink-soft">
+                                    Hidden
+                                  </span>
+                                )}
+                              </div>
+
+                              {canEdit && (
+                                <div className="flex shrink-0 items-center gap-1">
+                                  <button
+                                    type="button"
+                                    disabled={isBusy || idx === 0}
+                                    onClick={() => void handleMove(group.items, idx, -1)}
+                                    title="Move up"
+                                    aria-label={`Move ${cat.name} up`}
+                                    className="rounded-lg border border-outline bg-white p-1 text-ink-soft transition hover:border-violet-300 hover:text-ink disabled:opacity-30"
+                                  >
+                                    <ArrowUp className="h-3 w-3" aria-hidden="true" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isBusy || idx === group.items.length - 1}
+                                    onClick={() => void handleMove(group.items, idx, 1)}
+                                    title="Move down"
+                                    aria-label={`Move ${cat.name} down`}
+                                    className="rounded-lg border border-outline bg-white p-1 text-ink-soft transition hover:border-violet-300 hover:text-ink disabled:opacity-30"
+                                  >
+                                    <ArrowDown className="h-3 w-3" aria-hidden="true" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() =>
+                                      isEditing ? setEditingId(null) : startEditRow(cat)
+                                    }
+                                    title="Edit group and icon"
+                                    aria-label={`Edit ${cat.name}`}
+                                    className={`rounded-lg border p-1 transition disabled:opacity-40 ${
+                                      isEditing
+                                        ? 'border-violet-300 bg-violet-50 text-violet-accent'
+                                        : 'border-outline bg-white text-ink-soft hover:border-violet-300 hover:text-ink'
+                                    }`}
+                                  >
+                                    <Pencil className="h-3 w-3" aria-hidden="true" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() => void handleToggleActive(cat)}
+                                    aria-label={
+                                      cat.is_active
+                                        ? `Hide ${cat.name} category`
+                                        : `Restore ${cat.name} category`
+                                    }
+                                    title={
+                                      cat.is_active
+                                        ? 'Hide category (keeps existing entries intact)'
+                                        : 'Restore category'
+                                    }
+                                    className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition disabled:opacity-40 ${
+                                      cat.is_active
+                                        ? 'border-outline bg-white text-ink-soft hover:border-slate-300 hover:bg-canvas hover:text-ink'
+                                        : 'border-violet-200 bg-violet-50 text-violet-accent hover:bg-violet-100'
+                                    }`}
+                                  >
+                                    {isBusy ? (
+                                      <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                                    ) : cat.is_active ? (
+                                      <EyeOff className="h-3 w-3" aria-hidden="true" />
+                                    ) : (
+                                      <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                                    )}
+                                    <span>{cat.is_active ? 'Hide' : 'Restore'}</span>
+                                  </button>
+                                </div>
                               )}
                             </div>
 
-                            {canEdit && (
-                              <button
-                                type="button"
-                                disabled={isBusy}
-                                onClick={() => void handleToggleActive(cat)}
-                                aria-label={
-                                  cat.is_active
-                                    ? `Hide ${cat.name} category`
-                                    : `Restore ${cat.name} category`
-                                }
-                                title={
-                                  cat.is_active
-                                    ? 'Hide category (keeps existing entries intact)'
-                                    : 'Restore category'
-                                }
-                                className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition disabled:opacity-40 ${
-                                  cat.is_active
-                                    ? 'border-outline bg-white text-ink-soft hover:border-slate-300 hover:bg-canvas hover:text-ink'
-                                    : 'border-violet-200 bg-violet-50 text-violet-accent hover:bg-violet-100'
-                                }`}
-                              >
-                                {isBusy ? (
-                                  <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
-                                ) : cat.is_active ? (
-                                  <EyeOff className="h-3 w-3" aria-hidden="true" />
-                                ) : (
-                                  <RotateCcw className="h-3 w-3" aria-hidden="true" />
-                                )}
-                                <span>{cat.is_active ? 'Hide' : 'Restore'}</span>
-                              </button>
+                            {isEditing && canEdit && (
+                              <div className="mt-2.5 space-y-2.5 rounded-xl border border-violet-200 bg-violet-50/40 p-3">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <input
+                                    type="text"
+                                    list={groupListId}
+                                    maxLength={60}
+                                    value={editGroup}
+                                    onChange={(e) => setEditGroup(e.target.value)}
+                                    placeholder="Main category group"
+                                    aria-label="Edit main category group"
+                                    className="input-surface min-w-[180px] flex-1 py-1.5 text-xs"
+                                    disabled={isBusy}
+                                  />
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() => void handleSaveEdit(cat)}
+                                    className="btn-gradient inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-semibold disabled:opacity-60"
+                                  >
+                                    {isBusy ? (
+                                      <Loader2 className="h-3 w-3 animate-spin" />
+                                    ) : (
+                                      <Check className="h-3 w-3" />
+                                    )}
+                                    <span>Save</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() => setEditingId(null)}
+                                    className="rounded-full border border-outline bg-white px-2.5 py-1.5 text-xs font-semibold text-ink-soft"
+                                  >
+                                    Cancel
+                                  </button>
+                                </div>
+                                <div>
+                                  <p className="mb-1.5 text-[10px] font-bold uppercase tracking-[0.06em] text-ink-soft">
+                                    Icon
+                                  </p>
+                                  <div className="flex flex-wrap gap-1.5">
+                                    {CATEGORY_ICON_CHOICES.map((choice) => {
+                                      const selected = editIcon === choice.key
+                                      return (
+                                        <button
+                                          key={choice.key}
+                                          type="button"
+                                          title={choice.label}
+                                          onClick={() => setEditIcon(choice.key)}
+                                          className={`flex h-7 w-7 items-center justify-center rounded-lg border transition ${
+                                            selected
+                                              ? 'border-violet-accent bg-violet-accent text-white'
+                                              : 'border-outline bg-white text-ink-soft hover:border-violet-300 hover:text-ink'
+                                          }`}
+                                        >
+                                          <CategoryIcon name={choice.key} className="h-3.5 w-3.5" />
+                                        </button>
+                                      )
+                                    })}
+                                  </div>
+                                </div>
+                              </div>
                             )}
                           </li>
                         )

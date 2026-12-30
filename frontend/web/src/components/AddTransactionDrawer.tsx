@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { AlertCircle, ArrowUpDown, CheckCircle2, Info, Loader2, X } from 'lucide-react'
+import { AlertCircle, ArrowUpDown, CheckCircle2, Info, Loader2, Repeat, X } from 'lucide-react'
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react'
 import { useAuth } from '../contexts/AuthContext'
 import { useWorkspace, workspaceQueryKeys } from '../contexts/WorkspaceContext'
@@ -11,7 +11,13 @@ import {
   transferLabel,
 } from '../lib/accountRules'
 import type { TransactionType } from '../lib/database.types'
-import { todayIstIso, yesterdayIstIso } from '../lib/dateUtils'
+import {
+  addMonthsClampedIso,
+  formatIsoDate,
+  parseIsoDateParts,
+  todayIstIso,
+  yesterdayIstIso,
+} from '../lib/dateUtils'
 import { currencySymbol, formatMoney } from '../lib/moneyFormat'
 import { supabase } from '../lib/supabase'
 import {
@@ -101,6 +107,7 @@ export function AddTransactionDrawer({ open, onClose }: AddTransactionDrawerProp
   const [targetAccountId, setTargetAccountId] = useState('')
   const [transactionDate, setTransactionDate] = useState(() => todayIstIso())
   const [description, setDescription] = useState('')
+  const [repeatMonthly, setRepeatMonthly] = useState(false)
   const [savingMode, setSavingMode] = useState<'close' | 'another' | null>(null)
   const [formError, setFormError] = useState<string | null>(null)
   const [savedNotice, setSavedNotice] = useState<string | null>(null)
@@ -158,6 +165,7 @@ export function AddTransactionDrawer({ open, onClose }: AddTransactionDrawerProp
     setCategory('')
     setTransactionDate(todayIstIso())
     setDescription('')
+    setRepeatMonthly(false)
     setFormError(null)
     setSavedNotice(null)
     setSavingMode(null)
@@ -284,6 +292,10 @@ export function AddTransactionDrawer({ open, onClose }: AddTransactionDrawerProp
     setFormError(null)
     setSavedNotice(null)
 
+    const effectiveDate = transactionDate || todayIso
+    const effectiveCategory = isTransfer ? 'Transfer' : category.trim()
+    const effectiveDesc = description.trim() || null
+
     const { error } = await supabase.from('transactions').insert({
       household_id: activeWorkspace.id,
       transaction_type: entryType,
@@ -291,9 +303,9 @@ export function AddTransactionDrawer({ open, onClose }: AddTransactionDrawerProp
       transfer_account_id: isTransfer && selectedTarget ? selectedTarget.id : null,
       amount_minor: amountMinor,
       currency_code: selectedSource.currency_code,
-      category_name: isTransfer ? 'Transfer' : category.trim(),
-      description: description.trim() || null,
-      transaction_date: transactionDate || todayIso,
+      category_name: effectiveCategory,
+      description: effectiveDesc,
+      transaction_date: effectiveDate,
       created_by: user.id,
     })
 
@@ -301,6 +313,31 @@ export function AddTransactionDrawer({ open, onClose }: AddTransactionDrawerProp
       setFormError(error.message)
       setSavingMode(null)
       return
+    }
+
+    let recurringError: string | null = null
+    if (repeatMonthly) {
+      const nextDate = addMonthsClampedIso(effectiveDate, 1)
+      const anchorDay = parseIsoDateParts(effectiveDate).day
+      const { error: recErr } = await supabase.from('recurring_transactions').insert({
+        household_id: activeWorkspace.id,
+        transaction_type: entryType,
+        account_id: selectedSource.id,
+        transfer_account_id: isTransfer && selectedTarget ? selectedTarget.id : null,
+        amount_minor: amountMinor,
+        currency_code: selectedSource.currency_code,
+        category_name: effectiveCategory,
+        description: effectiveDesc,
+        frequency: 'monthly',
+        interval_count: 1,
+        start_date: nextDate,
+        next_due_date: nextDate,
+        anchor_day: anchorDay,
+        auto_post: false,
+        is_active: true,
+        created_by: user.id,
+      })
+      if (recErr) recurringError = recErr.message
     }
 
     await Promise.all([
@@ -313,15 +350,30 @@ export function AddTransactionDrawer({ open, onClose }: AddTransactionDrawerProp
       queryClient.invalidateQueries({
         queryKey: workspaceQueryKeys.dashboard(activeWorkspace.id),
       }),
+      repeatMonthly
+        ? queryClient.invalidateQueries({
+            queryKey: workspaceQueryKeys.recurring(activeWorkspace.id),
+          })
+        : Promise.resolve(),
     ])
 
     setSavingMode(null)
 
+    if (recurringError) {
+      setFormError(`Entry saved, but monthly repeat could not be set up: ${recurringError}`)
+      return
+    }
+
     if (addAnother) {
       setAmountText('')
       setDescription('')
+      setRepeatMonthly(false)
       setFormError(null)
-      setSavedNotice('Saved. Add the next entry.')
+      setSavedNotice(
+        repeatMonthly
+          ? 'Saved with monthly repeat. Add the next entry.'
+          : 'Saved. Add the next entry.',
+      )
       window.requestAnimationFrame(() => amountInputRef.current?.focus())
       return
     }
@@ -720,6 +772,31 @@ export function AddTransactionDrawer({ open, onClose }: AddTransactionDrawerProp
                 className="input-surface resize-none"
               />
             </div>
+
+            {/* Repeat monthly toggle (matches Flutter TransactionDialog.repeatMonthly) */}
+            <label className="flex cursor-pointer items-start gap-3 rounded-2xl border border-outline bg-canvas/55 px-3.5 py-3 transition hover:border-violet-200">
+              <input
+                type="checkbox"
+                checked={repeatMonthly}
+                onChange={(event) => {
+                  setRepeatMonthly(event.target.checked)
+                  if (savedNotice) setSavedNotice(null)
+                }}
+                disabled={submitting}
+                className="mt-0.5 h-4 w-4 accent-violet-accent"
+              />
+              <div className="min-w-0">
+                <span className="flex items-center gap-1.5 text-sm font-semibold text-ink">
+                  <Repeat className="h-3.5 w-3.5 text-violet-accent" aria-hidden="true" />
+                  <span>Repeat monthly</span>
+                </span>
+                <p className="mt-0.5 text-xs text-ink-soft">
+                  {repeatMonthly
+                    ? `Also creates a monthly recurring rule starting ${formatIsoDate(addMonthsClampedIso(transactionDate || todayIso, 1))}. You confirm each future entry under Recurring.`
+                    : 'Optionally create a monthly recurring reminder starting next month.'}
+                </p>
+              </div>
+            </label>
 
             {formError && (
               <div
