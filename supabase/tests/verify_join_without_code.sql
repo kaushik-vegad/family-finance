@@ -40,7 +40,7 @@ BEGIN
   SELECT id INTO pa FROM public.households WHERE personal_owner_user_id = a;
   SET LOCAL ROLE authenticated;
   PERFORM ff_test.login(a);
-  fam := public.create_household('Vegad Family');
+  fam := public.create_household('Our Family');
   PERFORM ff_test.refused(format('SELECT public.invite_household_member(%L,%L)', pa, 'jb@example.test'), 'Family Workspace', 'nobody can be invited to a Personal Workspace');
   PERFORM public.invite_household_member(fam, ' jb@Example.test ', 'viewer');
   PERFORM public.invite_household_member(fam, 'jb@example.test', 'member');
@@ -52,7 +52,7 @@ BEGIN
   PERFORM ff_test.login(b);
   SELECT * INTO r FROM public.my_household_invites();
   inv := r.id;
-  PERFORM ff_test.check_(r.household_name = 'Vegad Family' AND r.invited_by_name = 'Asha' AND r.invited_role = 'member', 'the invited person sees who, where and as what');
+  PERFORM ff_test.check_(r.household_name = 'Our Family' AND r.invited_by_name = 'Asha' AND r.invited_role = 'member', 'the invited person sees who, where and as what');
   PERFORM ff_test.refused(format('SELECT public.invite_household_member(%L,%L)', fam, 'jc@example.test'), 'Only household owners', 'but cannot invite others');
 
   PERFORM ff_test.login(c);

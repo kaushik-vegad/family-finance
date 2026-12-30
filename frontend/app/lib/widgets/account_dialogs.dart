@@ -354,7 +354,7 @@ class _AccountDialogState extends State<AccountDialog> {
             _field('Bank', _institution,
                 hint: 'e.g. HDFC Bank', words: true, maxLength: 100),
             _field('Last 4 digits', _lastFour,
-                hint: '0804',
+                hint: '1234',
                 helper: 'Never the full number.',
                 number: true,
                 maxLength: 4),

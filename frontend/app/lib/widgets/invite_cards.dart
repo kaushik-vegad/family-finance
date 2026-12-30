@@ -20,7 +20,7 @@ Future<void> shareInvite(
   }
 }
 
-/// "Kaushik invited you to Vegad Family", with Join and Decline.
+/// "Alex invited you to Our Family", with Join and Decline.
 class InviteCard extends StatefulWidget {
   const InviteCard({
     super.key,

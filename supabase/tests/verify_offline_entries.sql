@@ -35,7 +35,7 @@ BEGIN
     (a, 'oa@example.test', '{"full_name":"Asha"}'), (b, 'ob@example.test', '{"full_name":"Bharat"}');
   SET LOCAL ROLE authenticated;
   PERFORM ff_test.login(a);
-  fam := public.create_household('Vegad Family');
+  fam := public.create_household('Our Family');
   PERFORM public.invite_household_member(fam, 'ob@example.test', 'member');
   INSERT INTO public.accounts (household_id, name, account_type, visibility, currency_code, opening_balance_minor)
     VALUES (fam, 'Bank', 'bank', 'shared', 'INR', 100000) RETURNING id INTO acc;

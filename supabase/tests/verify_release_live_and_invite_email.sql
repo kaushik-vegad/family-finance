@@ -55,11 +55,11 @@ BEGIN
   -- Invite emails
   SET LOCAL ROLE authenticated;
   PERFORM ff_test.login(a);
-  fam := public.create_household('Vegad Family');
+  fam := public.create_household('Our Family');
   PERFORM ff_test.refused(format('SELECT public.prepare_invite_email(%L,%L)', fam, 'rx@example.test'), 'no open invite', 'no email without an invite');
   PERFORM public.invite_household_member(fam, 'rx@example.test', 'member');
   SELECT * INTO r FROM public.prepare_invite_email(fam, ' RX@example.test ');
-  PERFORM ff_test.check_(r.household_name = 'Vegad Family' AND r.invited_by_name = 'Asha' AND r.app_link = 'https://example.test/app', 'the email gets who, where and the app link');
+  PERFORM ff_test.check_(r.household_name = 'Our Family' AND r.invited_by_name = 'Asha' AND r.app_link = 'https://example.test/app', 'the email gets who, where and the app link');
   PERFORM ff_test.refused('SELECT * FROM private.invite_email_log', 'permission denied', 'the list of emails is private');
   PERFORM ff_test.login(b);
   PERFORM ff_test.refused(format('SELECT public.prepare_invite_email(%L,%L)', fam, 'rx@example.test'), 'no open invite', 'someone outside cannot send for it');
