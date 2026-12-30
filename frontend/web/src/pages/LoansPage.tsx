@@ -179,9 +179,8 @@ export function LoansPage() {
     return a.nextDueDate.localeCompare(b.nextDueDate)
   }
 
-  const bankAndCard = activeLoans
-    .filter((l) => l.kind === 'bank_loan' || l.kind === 'card_emi')
-    .sort(sortByDue)
+  const bankLoans = activeLoans.filter((l) => l.kind === 'bank_loan').sort(sortByDue)
+  const cardEmis = activeLoans.filter((l) => l.kind === 'card_emi').sort(sortByDue)
   const borrowed = activeLoans.filter((l) => l.kind === 'borrowed').sort(sortByDue)
   const lent = activeLoans.filter((l) => l.kind === 'lent').sort(sortByDue)
 
@@ -654,11 +653,11 @@ export function LoansPage() {
     : []
 
   return (
-    <div className="mx-auto max-w-4xl space-y-5">
-      <div className="flex flex-wrap items-start justify-between gap-3">
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-ink">Loans & EMIs</h1>
-          <p className="mt-0.5 text-sm text-ink-soft">What you owe and what is owed to you.</p>
+          <p className="mt-1 text-sm text-ink-soft">What you owe and what is owed to you.</p>
         </div>
         {canEdit && (
           <div className="flex flex-wrap gap-2">
@@ -750,22 +749,22 @@ export function LoansPage() {
         </div>
       ) : (
         <>
-          <div className="card-surface grid grid-cols-1 gap-4 bg-gradient-to-br from-violet-50 via-white to-sky-50 p-5 sm:grid-cols-3">
-            <div>
-              <p className="text-xs font-medium text-ink-soft">You owe</p>
-              <p className="mt-1 text-xl font-extrabold tabular-nums text-pink-text">
+          <div className="grid gap-4 sm:grid-cols-3">
+            <div className="card-surface p-5">
+              <p className="text-xs font-semibold text-ink-soft">You owe</p>
+              <p className="mt-1.5 text-2xl font-bold tabular-nums text-pink-text">
                 {money0(totals.owedMinor, activeCurrency)}
               </p>
             </div>
-            <div>
-              <p className="text-xs font-medium text-ink-soft">Owed to you</p>
-              <p className="mt-1 text-xl font-extrabold tabular-nums text-positive">
+            <div className="card-surface p-5">
+              <p className="text-xs font-semibold text-ink-soft">Owed to you</p>
+              <p className="mt-1.5 text-2xl font-bold tabular-nums text-positive">
                 {money0(totals.lentMinor, activeCurrency)}
               </p>
             </div>
-            <div>
-              <p className="text-xs font-medium text-ink-soft">Monthly EMIs</p>
-              <p className="mt-1 text-xl font-extrabold tabular-nums text-ink">
+            <div className="card-surface p-5">
+              <p className="text-xs font-semibold text-ink-soft">Monthly EMIs</p>
+              <p className="mt-1.5 text-2xl font-bold tabular-nums text-ink">
                 {money0(totals.monthlyEmiMinor, activeCurrency)}
               </p>
             </div>
@@ -778,29 +777,45 @@ export function LoansPage() {
                 : 'No loans or receivables yet.'}
             </div>
           ) : (
-            <div className="space-y-5">
-              {bankAndCard.length > 0 && (
+            <div className="space-y-6">
+              {bankLoans.length > 0 && (
                 <section className="space-y-3">
                   <h2 className="px-1 text-xs font-extrabold tracking-[0.08em] text-ink-soft uppercase">
-                    Loans & card EMIs
+                    Bank &amp; Finance Loans ({bankLoans.length})
                   </h2>
-                  <div className="grid gap-3 md:grid-cols-2">{bankAndCard.map(renderLoanCard)}</div>
+                  <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+                    {bankLoans.map(renderLoanCard)}
+                  </div>
+                </section>
+              )}
+              {cardEmis.length > 0 && (
+                <section className="space-y-3">
+                  <h2 className="px-1 text-xs font-extrabold tracking-[0.08em] text-ink-soft uppercase">
+                    Credit Card EMIs ({cardEmis.length})
+                  </h2>
+                  <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+                    {cardEmis.map(renderLoanCard)}
+                  </div>
                 </section>
               )}
               {borrowed.length > 0 && (
                 <section className="space-y-3">
                   <h2 className="px-1 text-xs font-extrabold tracking-[0.08em] text-ink-soft uppercase">
-                    Borrowed from people
+                    Borrowed from people ({borrowed.length})
                   </h2>
-                  <div className="grid gap-3 md:grid-cols-2">{borrowed.map(renderLoanCard)}</div>
+                  <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+                    {borrowed.map(renderLoanCard)}
+                  </div>
                 </section>
               )}
               {lent.length > 0 && (
                 <section className="space-y-3">
                   <h2 className="px-1 text-xs font-extrabold tracking-[0.08em] text-ink-soft uppercase">
-                    Lent to people (receivables)
+                    Lent / Receivables ({lent.length})
                   </h2>
-                  <div className="grid gap-3 md:grid-cols-2">{lent.map(renderLoanCard)}</div>
+                  <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+                    {lent.map(renderLoanCard)}
+                  </div>
                 </section>
               )}
 
@@ -814,7 +829,9 @@ export function LoansPage() {
                     {showClosed ? 'Hide' : 'Show'} closed or repaid ({closedLoans.length})
                   </button>
                   {showClosed && (
-                    <div className="grid gap-3 md:grid-cols-2">{closedLoans.map(renderLoanCard)}</div>
+                    <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+                      {closedLoans.map(renderLoanCard)}
+                    </div>
                   )}
                 </section>
               )}

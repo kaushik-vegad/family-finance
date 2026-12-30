@@ -359,19 +359,13 @@ export function StatementImportPage() {
   ).length
 
   return (
-    <div className="mx-auto max-w-6xl space-y-6">
+    <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-bold tracking-tight text-ink">Statement Import</h1>
         <p className="mt-1 text-sm text-ink-soft">
           Import bank or credit card CSV, TSV, and HTML-table statement exports with duplicate
           detection and auto-categorisation rules.
         </p>
-      </div>
-
-      <div className="rounded-2xl border border-outline bg-white/80 px-4 py-3 text-xs text-ink-soft">
-        <strong className="text-ink">Web support note:</strong> CSV, TSV, semicolon/pipe text, and
-        HTML-table <code className="rounded bg-canvas px-1">.xls</code> exports are supported.
-        Binary XLSX, PDF text extraction, and camera/ML Kit OCR bill scanning remain mobile-only.
       </div>
 
       {statusMessage && (
@@ -388,37 +382,72 @@ export function StatementImportPage() {
         </div>
       )}
 
-      {/* Upload & Target Account */}
-      <div className="card-surface flex flex-wrap items-end justify-between gap-4 p-6">
-        <label className="block min-w-[240px] flex-1 space-y-1.5">
-          <span className="text-xs font-semibold text-ink-soft">Target account</span>
-          <select
-            value={activeAccount?.id ?? ''}
-            onChange={(e) => setSelectedAccountId(e.target.value)}
-            className="input-surface py-2 text-sm"
-          >
-            {accounts.map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.name} ({a.account_type.replace('_', ' ')}, {a.currency_code})
-              </option>
-            ))}
-          </select>
-        </label>
+      {/* Upload & Target Account beside Recent Imports */}
+      <div className="grid gap-6 lg:grid-cols-12">
+        <div className="card-surface flex flex-col justify-between gap-4 p-6 lg:col-span-7">
+          <div className="flex flex-wrap items-end justify-between gap-4">
+            <label className="block min-w-[220px] flex-1 space-y-1.5">
+              <span className="text-xs font-semibold text-ink-soft">Target account</span>
+              <select
+                value={activeAccount?.id ?? ''}
+                onChange={(e) => setSelectedAccountId(e.target.value)}
+                className="input-surface py-2 text-sm"
+              >
+                {accounts.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name} ({a.account_type.replace('_', ' ')}, {a.currency_code})
+                  </option>
+                ))}
+              </select>
+            </label>
 
-        <label
-          className={`btn-gradient inline-flex cursor-pointer items-center gap-2 rounded-full px-5 py-2.5 text-sm font-semibold ${
-            !activeAccount || !canWrite ? 'pointer-events-none opacity-50' : ''
-          }`}
-        >
-          <Upload className="h-4 w-4" />
-          <span>{fileName ? `Replace ${fileName}` : 'Choose CSV / HTML file'}</span>
-          <input
-            type="file"
-            accept=".csv,.tsv,.txt,.html,.htm,.xls,text/csv,text/html,text/plain"
-            onChange={(e) => void handleFileChange(e)}
-            className="hidden"
-          />
-        </label>
+            <label
+              className={`btn-gradient inline-flex shrink-0 cursor-pointer items-center gap-2 rounded-full px-5 py-2.5 text-sm font-semibold whitespace-nowrap ${
+                !activeAccount || !canWrite ? 'pointer-events-none opacity-50' : ''
+              }`}
+            >
+              <Upload className="h-4 w-4" />
+              <span>{fileName ? `Replace ${fileName}` : 'Choose CSV / HTML file'}</span>
+              <input
+                type="file"
+                accept=".csv,.tsv,.txt,.html,.htm,.xls,text/csv,text/html,text/plain"
+                onChange={(e) => void handleFileChange(e)}
+                className="hidden"
+              />
+            </label>
+          </div>
+
+          <p className="text-xs text-ink-soft">
+            Supports CSV, TSV, delimited text, and HTML-table <code className="rounded bg-canvas px-1">.xls</code> exports (XLSX, PDF, and OCR remain mobile-only).
+          </p>
+        </div>
+
+        <div className="card-surface space-y-3 p-6 lg:col-span-5">
+          <div className="flex items-center gap-2">
+            <History className="h-4 w-4 text-ink-soft" />
+            <h2 className="text-base font-bold text-ink">Recent imports</h2>
+          </div>
+          <div className="max-h-44 divide-y divide-outline overflow-y-auto">
+            {(importsQuery.data ?? []).length === 0 ? (
+              <p className="py-3 text-xs text-ink-soft">No statements imported yet.</p>
+            ) : (
+              (importsQuery.data ?? []).map((imp) => (
+                <div key={imp.id} className="flex items-center justify-between gap-2 py-2.5 text-xs">
+                  <div className="min-w-0">
+                    <p className="truncate font-semibold text-ink">{imp.file_name || 'Statement file'}</p>
+                    <p className="text-ink-soft">
+                      {formatIsoDate(imp.created_at.slice(0, 10))} · {imp.imported_count} imported ·{' '}
+                      {imp.duplicate_count} dup · {imp.skipped_count} skipped
+                    </p>
+                  </div>
+                  <span className="shrink-0 font-semibold text-ink">
+                    {imp.rows_in_file} rows
+                  </span>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
       </div>
 
       {/* Column Mapping + Review */}
@@ -601,17 +630,17 @@ export function StatementImportPage() {
         </div>
       )}
 
-      {/* Rules & Import History */}
-      <div className="grid gap-6 lg:grid-cols-2">
-        <div className="card-surface space-y-4 p-6">
+      {/* Category Rules (full width below) */}
+      <div className="card-surface space-y-4 p-6">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="text-base font-bold text-ink">Category rules</h2>
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <input
               type="text"
               placeholder="Keyword (e.g. Swiggy)"
               value={newRulePattern}
               onChange={(e) => setNewRulePattern(e.target.value)}
-              className="input-surface min-w-[140px] flex-1 py-1.5 text-xs"
+              className="input-surface min-w-[160px] flex-1 py-1.5 text-xs sm:w-48 sm:flex-none"
             />
             <select
               value={newRuleKind}
@@ -624,7 +653,7 @@ export function StatementImportPage() {
             <select
               value={newRuleCategory}
               onChange={(e) => setNewRuleCategory(e.target.value)}
-              className="input-surface w-36 py-1.5 text-xs"
+              className="input-surface w-40 py-1.5 text-xs"
             >
               {(newRuleKind === 'expense' ? expenseCategories : incomeCategories).map((c) => (
                 <option key={c} value={c}>
@@ -636,65 +665,43 @@ export function StatementImportPage() {
               type="button"
               disabled={!canWrite}
               onClick={() => void handleAddRule()}
-              className="btn-gradient rounded-full px-3.5 py-1.5 text-xs font-semibold disabled:opacity-50"
+              className="btn-gradient rounded-full px-4 py-1.5 text-xs font-semibold disabled:opacity-50"
             >
-              Add
+              Add rule
             </button>
-          </div>
-
-          <div className="divide-y divide-outline">
-            {rules.length === 0 ? (
-              <p className="py-3 text-xs text-ink-soft">No custom rules saved yet.</p>
-            ) : (
-              rules.map((rule) => (
-                <div key={rule.id} className="flex items-center justify-between py-2.5 text-xs">
-                  <div>
-                    <span className="font-semibold text-ink">&ldquo;{rule.pattern}&rdquo;</span>
-                    <span className="mx-1.5 text-ink-soft">→</span>
-                    <span className="text-violet-accent">{rule.category_name}</span>
-                    <span className="ml-1.5 text-ink-soft">({rule.kind})</span>
-                  </div>
-                  {canWrite && (
-                    <button
-                      type="button"
-                      onClick={() => void handleDeleteRule(rule.id)}
-                      className="rounded-lg p-1 text-ink-soft hover:bg-canvas hover:text-negative"
-                      title="Delete rule"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  )}
-                </div>
-              ))
-            )}
           </div>
         </div>
 
-        <div className="card-surface space-y-4 p-6">
-          <div className="flex items-center gap-2">
-            <History className="h-4 w-4 text-ink-soft" />
-            <h2 className="text-base font-bold text-ink">Recent imports</h2>
-          </div>
-          <div className="divide-y divide-outline">
-            {(importsQuery.data ?? []).length === 0 ? (
-              <p className="py-3 text-xs text-ink-soft">No statements imported yet.</p>
-            ) : (
-              (importsQuery.data ?? []).map((imp) => (
-                <div key={imp.id} className="flex items-center justify-between py-2.5 text-xs">
-                  <div>
-                    <p className="font-semibold text-ink">{imp.file_name || 'Statement file'}</p>
-                    <p className="text-ink-soft">
-                      {formatIsoDate(imp.created_at.slice(0, 10))} · {imp.imported_count} imported ·{' '}
-                      {imp.duplicate_count} dup · {imp.skipped_count} skipped
-                    </p>
-                  </div>
-                  <span className="font-semibold text-ink">
-                    {imp.rows_in_file} rows
-                  </span>
+        <div className="divide-y divide-outline md:grid md:grid-cols-2 md:gap-x-8 md:divide-y-0 lg:grid-cols-3">
+          {rules.length === 0 ? (
+            <p className="py-3 text-xs text-ink-soft md:col-span-2 lg:col-span-3">
+              No custom rules saved yet.
+            </p>
+          ) : (
+            rules.map((rule) => (
+              <div
+                key={rule.id}
+                className="flex items-center justify-between gap-2 border-b border-outline/70 py-2.5 text-xs"
+              >
+                <div className="min-w-0 truncate">
+                  <span className="font-semibold text-ink">&ldquo;{rule.pattern}&rdquo;</span>
+                  <span className="mx-1.5 text-ink-soft">→</span>
+                  <span className="text-violet-accent">{rule.category_name}</span>
+                  <span className="ml-1.5 text-ink-soft">({rule.kind})</span>
                 </div>
-              ))
-            )}
-          </div>
+                {canWrite && (
+                  <button
+                    type="button"
+                    onClick={() => void handleDeleteRule(rule.id)}
+                    className="shrink-0 rounded-lg p-1 text-ink-soft hover:bg-canvas hover:text-negative"
+                    title="Delete rule"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+            ))
+          )}
         </div>
       </div>
     </div>

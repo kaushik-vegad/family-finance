@@ -184,11 +184,11 @@ export function InvestmentsPage() {
   }
 
   return (
-    <div className="mx-auto max-w-5xl space-y-5">
-      <div className="flex flex-wrap items-start justify-between gap-3">
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-ink">Investments</h1>
-          <p className="mt-0.5 text-sm text-ink-soft">
+          <p className="mt-1 text-sm text-ink-soft">
             Stocks, funds, FDs and gold: value, gains, XIRR and SIP step-ups.
           </p>
         </div>
@@ -268,41 +268,41 @@ export function InvestmentsPage() {
       ) : (
         <>
           {/* Portfolio summary */}
-          <div className="card-surface grid grid-cols-1 gap-4 bg-gradient-to-br from-violet-50 via-white to-sky-50 p-6 sm:grid-cols-4">
-            <div>
-              <p className="text-xs font-medium text-ink-soft">Current value</p>
-              <p className="mt-1 text-2xl font-extrabold tabular-nums text-ink">
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="card-surface p-5">
+              <p className="text-xs font-semibold text-ink-soft">Current value</p>
+              <p className="mt-1.5 text-2xl font-bold tabular-nums text-ink">
                 {money0(portfolio.currentMinor, activeCurrency)}
               </p>
             </div>
-            <div>
-              <p className="text-xs font-medium text-ink-soft">Net invested</p>
-              <p className="mt-1 text-xl font-bold tabular-nums text-ink">
+            <div className="card-surface p-5">
+              <p className="text-xs font-semibold text-ink-soft">Net invested</p>
+              <p className="mt-1.5 text-2xl font-bold tabular-nums text-ink">
                 {money0(portfolio.netInvestedMinor, activeCurrency)}
               </p>
             </div>
-            <div>
-              <p className="text-xs font-medium text-ink-soft">Total gain</p>
+            <div className="card-surface p-5">
+              <p className="text-xs font-semibold text-ink-soft">Total gain</p>
               <p
-                className={`mt-1 text-xl font-bold tabular-nums ${
+                className={`mt-1.5 text-2xl font-bold tabular-nums ${
                   portfolio.gainMinor >= 0 ? 'text-positive' : 'text-negative'
                 }`}
               >
                 {formatMoney(portfolio.gainMinor, activeCurrency, { decimalDigits: 0, showSign: true })}
               </p>
               {portfolio.returnFraction !== null && (
-                <p className="text-[11px] font-semibold text-ink-soft">
+                <p className="mt-1 text-xs font-semibold text-ink-soft">
                   {percentLabel(portfolio.returnFraction)}
                 </p>
               )}
             </div>
-            <div>
-              <p className="text-xs font-medium text-ink-soft">Portfolio XIRR</p>
-              <p className="mt-1 text-xl font-extrabold tabular-nums text-violet-accent">
+            <div className="card-surface p-5">
+              <p className="text-xs font-semibold text-ink-soft">Portfolio XIRR</p>
+              <p className="mt-1.5 text-2xl font-bold tabular-nums text-violet-accent">
                 {portfolio.xirr !== null ? percentLabel(portfolio.xirr) : '—'}
               </p>
               {portfolio.unvaluedCount > 0 && (
-                <p className="text-[11px] text-ink-soft">
+                <p className="mt-1 text-xs text-ink-soft">
                   {portfolio.unvaluedCount} holding{portfolio.unvaluedCount === 1 ? '' : 's'} at cost
                 </p>
               )}
@@ -310,25 +310,46 @@ export function InvestmentsPage() {
           </div>
 
           {holdings.length === 0 ? (
-            <div className="card-surface p-8 text-center text-sm text-ink-soft">
-              {canEdit
-                ? 'No investments yet. Click "Add investment" to track stocks, mutual funds, FDs, gold, or PPF.'
-                : 'No investments yet.'}
+            <div className="card-surface flex flex-col items-center px-6 py-12 text-center">
+              <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-canvas text-violet-accent">
+                <TrendingUp className="h-6 w-6" />
+              </div>
+              <h2 className="mt-4 text-base font-bold text-ink">No investments yet</h2>
+              <p className="mt-1 max-w-md text-sm text-ink-soft">
+                {canEdit
+                  ? 'Track fixed deposits, PPF, mutual funds, stocks, and gold in one place.'
+                  : 'No investments have been added to this workspace yet.'}
+              </p>
+              {canEdit && (
+                <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
+                  {['FD', 'PPF', 'Mutual Fund', 'Stock'].map((chip) => (
+                    <button
+                      key={chip}
+                      type="button"
+                      onClick={() => setAddOpen(true)}
+                      className="inline-flex items-center gap-1.5 rounded-full border border-outline bg-white px-3.5 py-1.5 text-xs font-semibold text-ink transition hover:border-violet-300 hover:bg-canvas"
+                    >
+                      <Plus className="h-3.5 w-3.5 text-violet-accent" />
+                      <span>{chip}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           ) : (
-            <div className="grid gap-5 lg:grid-cols-3">
+            <div className="grid gap-6 lg:grid-cols-12">
               {/* Holdings list */}
-              <div className="space-y-3 lg:col-span-2">
+              <div className="space-y-3 lg:col-span-8">
                 <h2 className="px-1 text-xs font-extrabold tracking-[0.08em] text-ink-soft uppercase">
                   Holdings ({activeHoldings.length})
                 </h2>
-                <div className="grid gap-3">
+                <div className="grid gap-4 md:grid-cols-2">
                   {activeHoldings.map((h) => (
                     <button
                       key={h.account.id}
                       type="button"
                       onClick={() => setSelectedAccountId(h.account.id)}
-                      className="card-surface w-full p-4 text-left transition hover:-translate-y-0.5 hover:border-violet-200"
+                      className="card-surface w-full p-5 text-left transition hover:-translate-y-0.5 hover:border-violet-200"
                     >
                       <div className="flex items-start justify-between gap-3">
                         <div className="flex min-w-0 items-center gap-3">
@@ -367,7 +388,7 @@ export function InvestmentsPage() {
                         </div>
                       </div>
                       {(h.sips.some((s) => s.is_active) || h.linkedGoals.length > 0 || h.stats.xirr !== null) && (
-                        <div className="mt-2.5 flex flex-wrap items-center gap-2 text-[11px]">
+                        <div className="mt-3 flex flex-wrap items-center gap-2 text-[11px]">
                           {h.stats.xirr !== null && (
                             <span className="rounded-lg bg-violet-100 px-2 py-0.5 font-bold text-violet-accent">
                               XIRR {percentLabel(h.stats.xirr)}
@@ -405,13 +426,13 @@ export function InvestmentsPage() {
                       {showClosed ? 'Hide' : 'Show'} closed holdings ({closedHoldings.length})
                     </button>
                     {showClosed && (
-                      <div className="mt-2 grid gap-2">
+                      <div className="mt-2 grid gap-3 md:grid-cols-2">
                         {closedHoldings.map((h) => (
                           <button
                             key={h.account.id}
                             type="button"
                             onClick={() => setSelectedAccountId(h.account.id)}
-                            className="card-surface flex w-full items-center justify-between p-3.5 text-left opacity-80 hover:opacity-100"
+                            className="card-surface flex w-full items-center justify-between p-4 text-left opacity-80 hover:opacity-100"
                           >
                             <span className="text-sm font-semibold text-ink">{h.account.name}</span>
                             <span className="text-xs font-semibold text-ink-soft">Closed</span>
@@ -424,7 +445,7 @@ export function InvestmentsPage() {
               </div>
 
               {/* Right sidebar: allocation + upcoming SIPs */}
-              <div className="space-y-4">
+              <div className="space-y-4 lg:col-span-4">
                 {allocation.length > 0 && (
                   <div className="card-surface p-5">
                     <h3 className="text-xs font-extrabold tracking-[0.08em] text-ink-soft uppercase">

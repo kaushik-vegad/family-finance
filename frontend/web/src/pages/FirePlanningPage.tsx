@@ -323,7 +323,7 @@ export function FirePlanningPage() {
     .join(' ')
 
   return (
-    <div className="mx-auto max-w-6xl space-y-6">
+    <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-ink">FIRE Planning</h1>
@@ -378,136 +378,9 @@ export function FirePlanningPage() {
         </div>
       )}
 
-      {/* Result hero cards */}
-      <div className="grid gap-4 md:grid-cols-3">
-        <div className="gradient-primary-deep rounded-3xl p-6 text-white shadow-lg">
-          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-white/80">
-            <Flame className="h-4 w-4" />
-            <span>Estimated time to FIRE</span>
-          </div>
-          <p className="mt-2 text-2xl font-bold">
-            {projection ? formatTimeToFire(projection.monthsToFire) : '—'}
-          </p>
-          {fireYear !== null && (
-            <p className="mt-1 text-xs text-white/85">
-              Around {fireYear}
-              {fireAge !== null ? ` (age ~${fireAge})` : ''}
-            </p>
-          )}
-        </div>
-
-        <div className="card-surface p-6">
-          <p className="text-xs font-semibold text-ink-soft">Target corpus (today&apos;s money)</p>
-          <p className="mt-2 text-2xl font-bold text-ink">
-            {projection ? formatShortFireMoney(projection.targetTodayMinor, currency) : '—'}
-          </p>
-          {projection?.targetAtFireMinor != null && projection.monthsToFire !== 0 && (
-            <p className="mt-1 text-xs text-ink-soft">
-              Inflation-adjusted at FIRE:{' '}
-              {formatShortFireMoney(projection.targetAtFireMinor, currency)}
-            </p>
-          )}
-        </div>
-
-        <div className="card-surface p-6">
-          <p className="text-xs font-semibold text-ink-soft">Current progress</p>
-          <p className="mt-2 text-2xl font-bold text-violet-accent">
-            {projection ? `${(projection.progress * 100).toFixed(1)}%` : '—'}
-          </p>
-          <div className="mt-3 h-2 overflow-hidden rounded-full bg-canvas">
-            <div
-              className="gradient-primary h-full rounded-full transition-all"
-              style={{ width: `${Math.min(100, (projection?.progress ?? 0) * 100)}%` }}
-            />
-          </div>
-        </div>
-      </div>
-
-      {/* Chart + Inputs */}
-      <div className="grid gap-6 lg:grid-cols-3">
-        <div className="card-surface space-y-4 p-6 lg:col-span-2">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h2 className="text-base font-bold text-ink">Projected corpus vs target</h2>
-              <p className="text-xs text-ink-soft">
-                Nominal growth with inflation-adjusted FIRE number.
-              </p>
-            </div>
-            <div className="flex items-center gap-4 text-xs font-semibold">
-              <span className="inline-flex items-center gap-1.5 text-violet-accent">
-                <span className="h-2.5 w-2.5 rounded-full bg-violet-accent" />
-                Projected corpus
-              </span>
-              <span className="inline-flex items-center gap-1.5 text-pink-text">
-                <span className="h-2.5 w-2.5 rounded-full bg-pink-accent" />
-                FIRE target
-              </span>
-            </div>
-          </div>
-
-          {pathPoints.length === 0 ? (
-            <div className="py-12 text-center text-sm text-ink-soft">
-              Enter positive monthly expenses and withdrawal rate to see the projection chart.
-            </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <svg viewBox={`0 0 ${svgW} ${svgH}`} className="h-60 w-full min-w-[500px]">
-                {[0, 0.25, 0.5, 0.75, 1].map((t) => {
-                  const v = t * maxY
-                  const y = yFor(v)
-                  return (
-                    <g key={t}>
-                      <line x1={padL} x2={svgW - padR} y1={y} y2={y} stroke="#e6e5f6" strokeWidth="1" />
-                      <text x={padL - 8} y={y + 4} textAnchor="end" fontSize="11" fill="#4b4a74">
-                        {formatShortFireMoney(v, currency)}
-                      </text>
-                    </g>
-                  )
-                })}
-                <path
-                  d={targetPath}
-                  fill="none"
-                  stroke="#ec4899"
-                  strokeWidth="2"
-                  strokeDasharray="6 4"
-                />
-                <path
-                  d={corpusPath}
-                  fill="none"
-                  stroke="#6d28d9"
-                  strokeWidth="2.5"
-                  strokeLinejoin="round"
-                />
-                <text x={padL} y={svgH - 10} fontSize="10" fill="#4b4a74">
-                  Now
-                </text>
-                <text x={svgW - padR} y={svgH - 10} textAnchor="end" fontSize="10" fill="#4b4a74">
-                  +{pathPoints[pathPoints.length - 1]?.yearOffset ?? 0} yrs
-                </text>
-              </svg>
-            </div>
-          )}
-
-          {projection && projection.monthsToFire !== 0 && (
-            <div className="grid gap-3 border-t border-outline pt-4 sm:grid-cols-3">
-              {[500000, 1000000, 2500000].map((extra) => {
-                const faster = projectFire(inputs, extra)
-                return (
-                  <div key={extra} className="rounded-2xl bg-canvas/70 px-4 py-3">
-                    <p className="text-xs font-medium text-ink-soft">
-                      +{formatMoney(extra, currency, { decimalDigits: 0 })}/mo
-                    </p>
-                    <p className="mt-0.5 text-sm font-bold text-ink">
-                      {faster ? formatTimeToFire(faster.monthsToFire) : '—'}
-                    </p>
-                  </div>
-                )
-              })}
-            </div>
-          )}
-        </div>
-
-        <div className="card-surface space-y-4 p-6">
+      {/* Inputs (left) + sticky Results & Chart (right) */}
+      <div className="grid gap-6 lg:grid-cols-12">
+        <div className="card-surface space-y-4 p-6 lg:col-span-5">
           <h2 className="text-base font-bold text-ink">Assumptions</h2>
 
           <label className="block space-y-1">
@@ -626,6 +499,134 @@ export function FirePlanningPage() {
               className="input-surface py-2 text-sm"
             />
           </label>
+        </div>
+
+        <div className="space-y-5 lg:col-span-7 lg:sticky lg:top-20 lg:self-start">
+          {/* Result hero cards */}
+          <div className="grid gap-4 sm:grid-cols-3">
+            <div className="gradient-primary-deep rounded-3xl p-5 text-white shadow-lg">
+              <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-white/80">
+                <Flame className="h-4 w-4" />
+                <span>Time to FIRE</span>
+              </div>
+              <p className="mt-2 text-2xl font-bold">
+                {projection ? formatTimeToFire(projection.monthsToFire) : '—'}
+              </p>
+              {fireYear !== null && (
+                <p className="mt-1 text-xs text-white/85">
+                  Around {fireYear}
+                  {fireAge !== null ? ` (age ~${fireAge})` : ''}
+                </p>
+              )}
+            </div>
+
+            <div className="card-surface p-5">
+              <p className="text-xs font-semibold text-ink-soft">Target corpus (today)</p>
+              <p className="mt-2 text-2xl font-bold text-ink">
+                {projection ? formatShortFireMoney(projection.targetTodayMinor, currency) : '—'}
+              </p>
+              {projection?.targetAtFireMinor != null && projection.monthsToFire !== 0 && (
+                <p className="mt-1 text-xs text-ink-soft">
+                  At FIRE: {formatShortFireMoney(projection.targetAtFireMinor, currency)}
+                </p>
+              )}
+            </div>
+
+            <div className="card-surface p-5">
+              <p className="text-xs font-semibold text-ink-soft">Current progress</p>
+              <p className="mt-2 text-2xl font-bold text-violet-accent">
+                {projection ? `${(projection.progress * 100).toFixed(1)}%` : '—'}
+              </p>
+              <div className="mt-3 h-2 overflow-hidden rounded-full bg-canvas">
+                <div
+                  className="gradient-primary h-full rounded-full transition-all"
+                  style={{ width: `${Math.min(100, (projection?.progress ?? 0) * 100)}%` }}
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="card-surface space-y-4 p-6">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-base font-bold text-ink">Projected corpus vs target</h2>
+                <p className="text-xs text-ink-soft">
+                  Nominal growth with inflation-adjusted FIRE number.
+                </p>
+              </div>
+              <div className="flex items-center gap-4 text-xs font-semibold">
+                <span className="inline-flex items-center gap-1.5 text-violet-accent">
+                  <span className="h-2.5 w-2.5 rounded-full bg-violet-accent" />
+                  Projected corpus
+                </span>
+                <span className="inline-flex items-center gap-1.5 text-pink-text">
+                  <span className="h-2.5 w-2.5 rounded-full bg-pink-accent" />
+                  FIRE target
+                </span>
+              </div>
+            </div>
+
+            {pathPoints.length === 0 ? (
+              <div className="py-12 text-center text-sm text-ink-soft">
+                Enter positive monthly expenses and withdrawal rate to see the projection chart.
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <svg viewBox={`0 0 ${svgW} ${svgH}`} className="h-60 w-full min-w-[460px]">
+                  {[0, 0.25, 0.5, 0.75, 1].map((t) => {
+                    const v = t * maxY
+                    const y = yFor(v)
+                    return (
+                      <g key={t}>
+                        <line x1={padL} x2={svgW - padR} y1={y} y2={y} stroke="#e6e5f6" strokeWidth="1" />
+                        <text x={padL - 8} y={y + 4} textAnchor="end" fontSize="11" fill="#4b4a74">
+                          {formatShortFireMoney(v, currency)}
+                        </text>
+                      </g>
+                    )
+                  })}
+                  <path
+                    d={targetPath}
+                    fill="none"
+                    stroke="#ec4899"
+                    strokeWidth="2"
+                    strokeDasharray="6 4"
+                  />
+                  <path
+                    d={corpusPath}
+                    fill="none"
+                    stroke="#6d28d9"
+                    strokeWidth="2.5"
+                    strokeLinejoin="round"
+                  />
+                  <text x={padL} y={svgH - 10} fontSize="10" fill="#4b4a74">
+                    Now
+                  </text>
+                  <text x={svgW - padR} y={svgH - 10} textAnchor="end" fontSize="10" fill="#4b4a74">
+                    +{pathPoints[pathPoints.length - 1]?.yearOffset ?? 0} yrs
+                  </text>
+                </svg>
+              </div>
+            )}
+
+            {projection && projection.monthsToFire !== 0 && (
+              <div className="grid gap-3 border-t border-outline pt-4 sm:grid-cols-3">
+                {[500000, 1000000, 2500000].map((extra) => {
+                  const faster = projectFire(inputs, extra)
+                  return (
+                    <div key={extra} className="rounded-2xl bg-canvas/70 px-4 py-3">
+                      <p className="text-xs font-medium text-ink-soft">
+                        +{formatMoney(extra, currency, { decimalDigits: 0 })}/mo
+                      </p>
+                      <p className="mt-0.5 text-sm font-bold text-ink">
+                        {faster ? formatTimeToFire(faster.monthsToFire) : '—'}
+                      </p>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+          </div>
         </div>
       </div>
     </div>

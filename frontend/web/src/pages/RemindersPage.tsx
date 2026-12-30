@@ -345,7 +345,7 @@ export function RemindersPage() {
   }
 
   return (
-    <div className="mx-auto max-w-4xl space-y-6">
+    <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-ink">Reminders</h1>
@@ -355,12 +355,27 @@ export function RemindersPage() {
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <span
+            className={`inline-flex items-center rounded-full border px-3 py-1.5 text-xs font-semibold ${
+              urgent > 0
+                ? 'border-red-200 bg-red-50 text-negative'
+                : 'border-outline bg-white text-ink-soft'
+            }`}
+          >
+            {urgent} urgent
+          </span>
+          <span className="inline-flex items-center rounded-full border border-outline bg-white px-3 py-1.5 text-xs font-semibold text-ink-soft">
+            {needsYou.length} due soon
+          </span>
+          <span className="inline-flex items-center rounded-full border border-outline bg-white px-3 py-1.5 text-xs font-semibold text-ink-soft">
+            {allReminders.length} total
+          </span>
           {hiddenReminders.length > 0 && (
             <button
               type="button"
               onClick={() => setShowHidden((v) => !v)}
-              className="inline-flex items-center gap-1.5 rounded-full border border-outline bg-white px-3.5 py-1.5 text-xs font-semibold text-ink-soft hover:text-ink"
+              className="inline-flex items-center gap-1.5 rounded-full border border-outline bg-white px-3.5 py-1.5 text-xs font-semibold text-violet-accent hover:bg-canvas"
             >
               <Clock className="h-3.5 w-3.5" />
               <span>
@@ -369,12 +384,6 @@ export function RemindersPage() {
             </button>
           )}
         </div>
-      </div>
-
-      <div className="rounded-2xl border border-outline bg-white/80 px-4 py-3 text-xs text-ink-soft">
-        <strong className="text-ink">Desktop web note:</strong> Morning push notifications run on
-        the mobile app only; this view shows all live upcoming bills, EMIs, and recurring items in
-        real time.
       </div>
 
       {actionMessage && (
@@ -394,17 +403,17 @@ export function RemindersPage() {
       <div className="grid gap-4 sm:grid-cols-3">
         <div className="card-surface p-5">
           <p className="text-xs font-semibold text-ink-soft">Urgent (≤ 2 days)</p>
-          <p className={`mt-1 text-2xl font-bold ${urgent > 0 ? 'text-negative' : 'text-ink'}`}>
+          <p className={`mt-1.5 text-2xl font-bold ${urgent > 0 ? 'text-negative' : 'text-ink'}`}>
             {urgent}
           </p>
         </div>
         <div className="card-surface p-5">
           <p className="text-xs font-semibold text-ink-soft">Due this week</p>
-          <p className="mt-1 text-2xl font-bold text-ink">{needsYou.length}</p>
+          <p className="mt-1.5 text-2xl font-bold text-ink">{needsYou.length}</p>
         </div>
         <div className="card-surface p-5">
           <p className="text-xs font-semibold text-ink-soft">Next {REMINDER_WINDOW_DAYS} days</p>
-          <p className="mt-1 text-2xl font-bold text-ink">{allReminders.length}</p>
+          <p className="mt-1.5 text-2xl font-bold text-ink">{allReminders.length}</p>
         </div>
       </div>
 
@@ -417,7 +426,7 @@ export function RemindersPage() {
           <AlertCircle className="h-5 w-5 shrink-0" />
           <span>{(reminderSourcesQuery.error as Error).message}</span>
         </div>
-      ) : visibleReminders.length === 0 ? (
+      ) : visibleReminders.length === 0 && (!showHidden || hiddenReminders.length === 0) ? (
         <div className="card-surface flex flex-col items-center p-12 text-center">
           <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-canvas text-violet-accent">
             <Bell className="h-6 w-6" />
@@ -429,61 +438,76 @@ export function RemindersPage() {
           </p>
         </div>
       ) : (
-        <div className="space-y-6">
-          {needsYou.length > 0 && (
-            <section className="space-y-3">
-              <h2 className="inline-flex items-center gap-2 text-sm font-bold uppercase tracking-wider text-ink-soft">
-                <CalendarClock className="h-4 w-4" />
-                <span>Needs attention (next {REMINDER_NEEDS_YOU_DAYS} days)</span>
-              </h2>
+        <div className="grid gap-6 lg:grid-cols-12">
+          <section className="space-y-3 lg:col-span-7">
+            <h2 className="inline-flex items-center gap-2 px-1 text-xs font-extrabold tracking-[0.08em] text-ink-soft uppercase">
+              <CalendarClock className="h-4 w-4" />
+              <span>Needs attention (next {REMINDER_NEEDS_YOU_DAYS} days) · {needsYou.length}</span>
+            </h2>
+            {needsYou.length === 0 ? (
+              <div className="card-surface p-8 text-center text-sm text-ink-soft">
+                No overdue or due-soon items right now.
+              </div>
+            ) : (
               <div className="space-y-3">{needsYou.map(renderCard)}</div>
-            </section>
-          )}
+            )}
+          </section>
 
-          {comingUp.length > 0 && (
+          <div className="space-y-6 lg:col-span-5">
             <section className="space-y-3">
-              <h2 className="text-sm font-bold uppercase tracking-wider text-ink-soft">
-                Coming up later
+              <h2 className="px-1 text-xs font-extrabold tracking-[0.08em] text-ink-soft uppercase">
+                Coming up later · {comingUp.length}
               </h2>
-              <div className="space-y-3">{comingUp.map(renderCard)}</div>
+              {comingUp.length === 0 ? (
+                <div className="card-surface p-6 text-center text-sm text-ink-soft">
+                  Nothing else scheduled in the next {REMINDER_WINDOW_DAYS} days.
+                </div>
+              ) : (
+                <div className="space-y-3">{comingUp.map(renderCard)}</div>
+              )}
             </section>
-          )}
+
+            {showHidden && hiddenReminders.length > 0 && (
+              <section className="space-y-3">
+                <div className="flex items-center justify-between px-1">
+                  <h2 className="text-xs font-extrabold tracking-[0.08em] text-ink-soft uppercase">
+                    Snoozed until tomorrow ({hiddenReminders.length})
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={handleRestoreAll}
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-violet-accent hover:underline"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    <span>Restore all</span>
+                  </button>
+                </div>
+                <div className="space-y-2 opacity-80">
+                  {hiddenReminders.map((r) => (
+                    <div
+                      key={r.key}
+                      className="card-surface flex items-center justify-between px-5 py-3 text-sm"
+                    >
+                      <div>
+                        <p className="font-semibold text-ink">{r.title}</p>
+                        <p className="text-xs text-ink-soft">{formatIsoDate(r.dateIso)}</p>
+                      </div>
+                      <span className="font-bold text-ink">
+                        {formatMoney(r.amountMinor, r.currencyCode, { decimalDigits: 0 })}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
+          </div>
         </div>
       )}
 
-      {showHidden && hiddenReminders.length > 0 && (
-        <section className="space-y-3 border-t border-outline pt-6">
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-bold uppercase tracking-wider text-ink-soft">
-              Snoozed until tomorrow
-            </h2>
-            <button
-              type="button"
-              onClick={handleRestoreAll}
-              className="inline-flex items-center gap-1 text-xs font-semibold text-violet-accent hover:underline"
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-              <span>Restore all</span>
-            </button>
-          </div>
-          <div className="space-y-2 opacity-75">
-            {hiddenReminders.map((r) => (
-              <div
-                key={r.key}
-                className="card-surface flex items-center justify-between px-5 py-3 text-sm"
-              >
-                <div>
-                  <p className="font-semibold text-ink">{r.title}</p>
-                  <p className="text-xs text-ink-soft">{formatIsoDate(r.dateIso)}</p>
-                </div>
-                <span className="font-bold text-ink">
-                  {formatMoney(r.amountMinor, r.currencyCode, { decimalDigits: 0 })}
-                </span>
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
+      <p className="px-1 text-xs text-ink-soft">
+        Morning push notifications run on the mobile app only; this web view shows all live
+        upcoming bills, EMIs, and recurring items in real time.
+      </p>
     </div>
   )
 }

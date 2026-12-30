@@ -297,7 +297,7 @@ export function AnalyticsPage() {
   const isLoading = accountsQuery.isLoading || txQuery.isLoading
 
   return (
-    <div className="mx-auto max-w-6xl space-y-6">
+    <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-ink">Charts &amp; Analytics</h1>
@@ -557,47 +557,6 @@ function NetWorthSection({
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center gap-2">
-        {currencies.length > 1 && (
-          <select
-            value={activeCurrency}
-            onChange={(e) => setCurrency(e.target.value)}
-            className="input-surface w-auto py-1.5 text-sm"
-          >
-            {currencies.map((c) => (
-              <option key={c} value={c}>
-                {c}
-              </option>
-            ))}
-          </select>
-        )}
-        {[
-          { count: 6, label: '6 months' },
-          { count: 12, label: '1 year' },
-          { count: 24, label: '2 years' },
-          { count: 120, label: 'All' },
-        ].map((opt) => (
-          <button
-            key={opt.count}
-            type="button"
-            onClick={() => {
-              setMonths(opt.count)
-              setPickedIdx(null)
-            }}
-            className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
-              months === opt.count
-                ? 'gradient-primary text-white shadow-sm'
-                : 'border border-outline bg-white text-ink-soft hover:text-ink'
-            }`}
-          >
-            {opt.label}
-          </button>
-        ))}
-        <span className="ml-auto text-xs text-ink-soft">
-          {monthlyChanges ? 'Using database monthly totals' : 'Computed from transactions'}
-        </span>
-      </div>
-
       {summary && latest && (
         <>
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -659,102 +618,149 @@ function NetWorthSection({
             </div>
           </div>
 
-          <div className="card-surface p-6">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="text-base font-bold text-ink">Net worth trend</h2>
-                {trimmed && (
-                  <p className="text-xs text-ink-soft">Starts from the first month with entries.</p>
+          <div className="grid gap-6 lg:grid-cols-12">
+            <div className="card-surface p-6 lg:col-span-8">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h2 className="text-base font-bold text-ink">Net worth trend</h2>
+                  <p className="mt-0.5 text-xs text-ink-soft">
+                    {activePoint ? (
+                      <>
+                        <span className="font-semibold text-ink">{formatIsoDate(activePoint.dateIso)}</span>
+                        <span className="mx-1.5">·</span>
+                        <span className="font-bold text-violet-accent">
+                          {formatMoney(activePoint.netMinor, activeCurrency, { decimalDigits: 0 })}
+                        </span>
+                      </>
+                    ) : trimmed ? (
+                      'Starts from the first month with entries.'
+                    ) : (
+                      monthlyChanges ? 'Using database monthly totals' : 'Computed from transactions'
+                    )}
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {currencies.length > 1 && (
+                    <select
+                      value={activeCurrency}
+                      onChange={(e) => setCurrency(e.target.value)}
+                      className="input-surface w-auto py-1 text-xs"
+                    >
+                      {currencies.map((c) => (
+                        <option key={c} value={c}>
+                          {c}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  {[
+                    { count: 6, label: '6 months' },
+                    { count: 12, label: '1 year' },
+                    { count: 24, label: '2 years' },
+                    { count: 120, label: 'All' },
+                  ].map((opt) => (
+                    <button
+                      key={opt.count}
+                      type="button"
+                      onClick={() => {
+                        setMonths(opt.count)
+                        setPickedIdx(null)
+                      }}
+                      className={`rounded-full px-3 py-1 text-xs font-semibold transition whitespace-nowrap ${
+                        months === opt.count
+                          ? 'gradient-primary text-white shadow-sm'
+                          : 'border border-outline bg-white text-ink-soft hover:text-ink'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="mt-4 overflow-x-auto">
+                <svg viewBox={`0 0 ${svgW} ${svgH}`} className="h-64 w-full min-w-[480px]">
+                  {[0, 0.25, 0.5, 0.75, 1].map((t) => {
+                    const v = minVal + t * span
+                    const y = yFor(v)
+                    return (
+                      <g key={t}>
+                        <line x1={padL} x2={svgW - padR} y1={y} y2={y} stroke="#e6e5f6" strokeWidth="1" />
+                        <text x={padL - 8} y={y + 4} textAnchor="end" fontSize="11" fill="#4b4a74">
+                          {compactMoney(v, activeCurrency)}
+                        </text>
+                      </g>
+                    )
+                  })}
+                  {minVal < 0 && maxVal > 0 && (
+                    <line
+                      x1={padL}
+                      x2={svgW - padR}
+                      y1={zeroY}
+                      y2={zeroY}
+                      stroke="#8b5cf6"
+                      strokeDasharray="4 4"
+                      strokeWidth="1"
+                    />
+                  )}
+                  {areaPath && <path d={areaPath} fill="#8b5cf6" fillOpacity="0.12" />}
+                  {linePath && (
+                    <path d={linePath} fill="none" stroke="#6d28d9" strokeWidth="2.5" strokeLinejoin="round" />
+                  )}
+                  {points.map((p, i) => {
+                    const x = xFor(i)
+                    const y = yFor(p.netMinor)
+                    const showLabel =
+                      points.length <= 8 || i === 0 || i === points.length - 1 || i % Math.ceil(points.length / 6) === 0
+                    return (
+                      <g
+                        key={p.dateIso}
+                        className="cursor-pointer"
+                        onMouseEnter={() => setPickedIdx(i)}
+                        onClick={() => setPickedIdx(i)}
+                      >
+                        <circle cx={x} cy={y} r={pickedIdx === i ? 6 : 3.5} fill="#6d28d9" />
+                        {showLabel && (
+                          <text x={x} y={svgH - 10} textAnchor="middle" fontSize="10" fill="#4b4a74">
+                            {monthShortLabel(p.dateIso)}
+                          </text>
+                        )}
+                      </g>
+                    )
+                  })}
+                </svg>
+              </div>
+              <p className="mt-2 text-right text-[11px] text-ink-soft">
+                {trimmed ? 'Starts from the first month with entries · ' : ''}
+                {monthlyChanges ? 'Using database monthly totals' : 'Computed from transactions'}
+              </p>
+            </div>
+
+            <div className="card-surface p-6 lg:col-span-4">
+              <h2 className="text-base font-bold text-ink">What makes it up</h2>
+              <p className="mt-0.5 text-xs text-ink-soft">
+                Account values as of {formatIsoDate(latest.dateIso)}.
+              </p>
+              <div className="mt-4 max-h-72 divide-y divide-outline overflow-y-auto pr-1">
+                {byAccount.length === 0 ? (
+                  <p className="py-4 text-sm text-ink-soft">No non-zero accounts on this date.</p>
+                ) : (
+                  byAccount.map(({ account, valueMinor }) => (
+                    <div key={account.id} className="flex items-center justify-between gap-2 py-2.5 text-sm">
+                      <div className="min-w-0">
+                        <p className="truncate font-semibold text-ink">{account.name}</p>
+                        <p className="text-xs capitalize text-ink-soft">{account.type.replace('_', ' ')}</p>
+                      </div>
+                      <span
+                        className={`shrink-0 font-bold tabular-nums ${valueMinor >= 0 ? 'text-positive' : 'text-negative'}`}
+                      >
+                        {formatMoney(valueMinor, activeCurrency, { decimalDigits: 0 })}
+                      </span>
+                    </div>
+                  ))
                 )}
               </div>
-              {activePoint && (
-                <div className="text-right text-xs">
-                  <span className="font-semibold text-ink">{formatIsoDate(activePoint.dateIso)}</span>
-                  <span className="mx-2 text-ink-soft">·</span>
-                  <span className="font-bold text-violet-accent">
-                    {formatMoney(activePoint.netMinor, activeCurrency, { decimalDigits: 0 })}
-                  </span>
-                </div>
-              )}
-            </div>
-
-            <div className="mt-4 overflow-x-auto">
-              <svg viewBox={`0 0 ${svgW} ${svgH}`} className="h-60 w-full min-w-[520px]">
-                {[0, 0.25, 0.5, 0.75, 1].map((t) => {
-                  const v = minVal + t * span
-                  const y = yFor(v)
-                  return (
-                    <g key={t}>
-                      <line x1={padL} x2={svgW - padR} y1={y} y2={y} stroke="#e6e5f6" strokeWidth="1" />
-                      <text x={padL - 8} y={y + 4} textAnchor="end" fontSize="11" fill="#4b4a74">
-                        {compactMoney(v, activeCurrency)}
-                      </text>
-                    </g>
-                  )
-                })}
-                {minVal < 0 && maxVal > 0 && (
-                  <line
-                    x1={padL}
-                    x2={svgW - padR}
-                    y1={zeroY}
-                    y2={zeroY}
-                    stroke="#8b5cf6"
-                    strokeDasharray="4 4"
-                    strokeWidth="1"
-                  />
-                )}
-                {areaPath && <path d={areaPath} fill="#8b5cf6" fillOpacity="0.12" />}
-                {linePath && (
-                  <path d={linePath} fill="none" stroke="#6d28d9" strokeWidth="2.5" strokeLinejoin="round" />
-                )}
-                {points.map((p, i) => {
-                  const x = xFor(i)
-                  const y = yFor(p.netMinor)
-                  const showLabel =
-                    points.length <= 8 || i === 0 || i === points.length - 1 || i % Math.ceil(points.length / 6) === 0
-                  return (
-                    <g
-                      key={p.dateIso}
-                      className="cursor-pointer"
-                      onMouseEnter={() => setPickedIdx(i)}
-                      onClick={() => setPickedIdx(i)}
-                    >
-                      <circle cx={x} cy={y} r={pickedIdx === i ? 6 : 3.5} fill="#6d28d9" />
-                      {showLabel && (
-                        <text x={x} y={svgH - 10} textAnchor="middle" fontSize="10" fill="#4b4a74">
-                          {monthShortLabel(p.dateIso)}
-                        </text>
-                      )}
-                    </g>
-                  )
-                })}
-              </svg>
-            </div>
-          </div>
-
-          <div className="card-surface p-6">
-            <h2 className="text-base font-bold text-ink">What makes it up</h2>
-            <p className="mt-0.5 text-xs text-ink-soft">
-              Account values as of {formatIsoDate(latest.dateIso)}.
-            </p>
-            <div className="mt-4 divide-y divide-outline">
-              {byAccount.length === 0 ? (
-                <p className="py-4 text-sm text-ink-soft">No non-zero accounts on this date.</p>
-              ) : (
-                byAccount.map(({ account, valueMinor }) => (
-                  <div key={account.id} className="flex items-center justify-between py-3 text-sm">
-                    <div>
-                      <p className="font-semibold text-ink">{account.name}</p>
-                      <p className="text-xs capitalize text-ink-soft">{account.type.replace('_', ' ')}</p>
-                    </div>
-                    <span
-                      className={`font-bold ${valueMinor >= 0 ? 'text-positive' : 'text-negative'}`}
-                    >
-                      {formatMoney(valueMinor, activeCurrency, { decimalDigits: 0 })}
-                    </span>
-                  </div>
-                ))
-              )}
             </div>
           </div>
 
@@ -1085,21 +1091,25 @@ function CashFlowSection({
         </div>
       </div>
 
-      <div className="grid gap-5 lg:grid-cols-2">
-        <CategoryBreakdownCard
-          title="Spending by category"
-          items={expenseByCat}
-          totalMinor={expenseMinor}
-          currency={defaultCurrency}
-          barClass="bg-pink-accent"
-        />
-        <CategoryBreakdownCard
-          title="Income by category"
-          items={incomeByCat}
-          totalMinor={incomeMinor}
-          currency={defaultCurrency}
-          barClass="bg-positive"
-        />
+      <div className="grid gap-6 lg:grid-cols-12">
+        <div className="lg:col-span-6">
+          <CategoryBreakdownCard
+            title="Spending by category"
+            items={expenseByCat}
+            totalMinor={expenseMinor}
+            currency={defaultCurrency}
+            barClass="bg-pink-accent"
+          />
+        </div>
+        <div className="lg:col-span-6">
+          <CategoryBreakdownCard
+            title="Income by category"
+            items={incomeByCat}
+            totalMinor={incomeMinor}
+            currency={defaultCurrency}
+            barClass="bg-positive"
+          />
+        </div>
       </div>
     </div>
   )
@@ -1315,8 +1325,8 @@ function ForecastSection({
         </div>
       )}
 
-      <div className="grid gap-4 md:grid-cols-3">
-        <div className="card-surface p-5 md:col-span-2">
+      <div className="grid gap-6 lg:grid-cols-12">
+        <div className="card-surface p-5 lg:col-span-8">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
               <p className="text-xs font-semibold text-ink-soft">
@@ -1404,7 +1414,7 @@ function ForecastSection({
           </div>
         </div>
 
-        <div className="card-surface flex flex-col justify-between p-5">
+        <div className="card-surface flex flex-col justify-between p-5 lg:col-span-4">
           <div>
             <p className="text-xs font-semibold text-ink-soft">Spendable now</p>
             <p className="mt-1 text-2xl font-bold text-ink">
@@ -1435,76 +1445,78 @@ function ForecastSection({
         </div>
       </div>
 
-      <div className="card-surface p-6">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-base font-bold text-ink">Projected balance</h2>
-          <div className="flex gap-1.5">
-            {[30, 60, 90, 180].map((d) => (
-              <button
-                key={d}
-                type="button"
-                onClick={() => setHorizonDays(d)}
-                className={`rounded-full px-3 py-1 text-xs font-semibold ${
-                  horizonDays === d
-                    ? 'gradient-primary text-white'
-                    : 'border border-outline bg-white text-ink-soft'
-                }`}
-              >
-                {d}d
-              </button>
-            ))}
+      <div className="grid gap-6 lg:grid-cols-12">
+        <div className="card-surface p-6 lg:col-span-7">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-base font-bold text-ink">Projected balance</h2>
+            <div className="flex gap-1.5">
+              {[30, 60, 90, 180].map((d) => (
+                <button
+                  key={d}
+                  type="button"
+                  onClick={() => setHorizonDays(d)}
+                  className={`rounded-full px-3 py-1 text-xs font-semibold ${
+                    horizonDays === d
+                      ? 'gradient-primary text-white'
+                      : 'border border-outline bg-white text-ink-soft'
+                  }`}
+                >
+                  {d}d
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="mt-4 overflow-x-auto">
+            <svg viewBox={`0 0 ${svgW} ${svgH}`} className="h-56 w-full min-w-[460px]">
+              {[0, 0.5, 1].map((t) => {
+                const v = minVal + t * span
+                const y = yFor(v)
+                return (
+                  <g key={t}>
+                    <line x1={padL} x2={svgW - padR} y1={y} y2={y} stroke="#e6e5f6" strokeWidth="1" />
+                    <text x={padL - 8} y={y + 4} textAnchor="end" fontSize="11" fill="#4b4a74">
+                      {compactMoney(v, defaultCurrency)}
+                    </text>
+                  </g>
+                )
+              })}
+              <path d={linePath} fill="none" stroke="#6d28d9" strokeWidth="2.5" strokeLinejoin="round" />
+              <text x={padL} y={svgH - 8} fontSize="10" fill="#4b4a74">
+                {formatIsoDate(todayIso, { omitYear: true })}
+              </text>
+              <text x={svgW - padR} y={svgH - 8} textAnchor="end" fontSize="10" fill="#4b4a74">
+                {formatIsoDate(endDateIso, { omitYear: true })}
+              </text>
+            </svg>
           </div>
         </div>
-        <div className="mt-4 overflow-x-auto">
-          <svg viewBox={`0 0 ${svgW} ${svgH}`} className="h-56 w-full min-w-[520px]">
-            {[0, 0.5, 1].map((t) => {
-              const v = minVal + t * span
-              const y = yFor(v)
-              return (
-                <g key={t}>
-                  <line x1={padL} x2={svgW - padR} y1={y} y2={y} stroke="#e6e5f6" strokeWidth="1" />
-                  <text x={padL - 8} y={y + 4} textAnchor="end" fontSize="11" fill="#4b4a74">
-                    {compactMoney(v, defaultCurrency)}
-                  </text>
-                </g>
-              )
-            })}
-            <path d={linePath} fill="none" stroke="#6d28d9" strokeWidth="2.5" strokeLinejoin="round" />
-            <text x={padL} y={svgH - 8} fontSize="10" fill="#4b4a74">
-              {formatIsoDate(todayIso, { omitYear: true })}
-            </text>
-            <text x={svgW - padR} y={svgH - 8} textAnchor="end" fontSize="10" fill="#4b4a74">
-              {formatIsoDate(endDateIso, { omitYear: true })}
-            </text>
-          </svg>
-        </div>
-      </div>
 
-      <div className="card-surface p-6">
-        <h3 className="text-base font-bold text-ink">
-          Upcoming scheduled events ({forecast.events.length})
-        </h3>
-        {forecast.events.length === 0 ? (
-          <p className="mt-3 text-sm text-ink-soft">
-            No recurring transactions or open card bills fall within the next {horizonDays} days.
-          </p>
-        ) : (
-          <div className="mt-3 divide-y divide-outline">
-            {forecast.events.slice(0, 30).map((ev, idx) => (
-              <div key={`${ev.dateIso}-${ev.label}-${idx}`} className="flex items-center justify-between py-2.5 text-sm">
-                <div>
-                  <p className="font-semibold text-ink">{ev.label}</p>
-                  <p className="text-xs text-ink-soft">
-                    {formatIsoDate(ev.dateIso)} · {ev.kind}
-                  </p>
+        <div className="card-surface p-6 lg:col-span-5">
+          <h3 className="text-base font-bold text-ink">
+            Upcoming scheduled events ({forecast.events.length})
+          </h3>
+          {forecast.events.length === 0 ? (
+            <p className="mt-3 text-sm text-ink-soft">
+              No recurring transactions or open card bills fall within the next {horizonDays} days.
+            </p>
+          ) : (
+            <div className="mt-3 max-h-64 divide-y divide-outline overflow-y-auto pr-1">
+              {forecast.events.slice(0, 30).map((ev, idx) => (
+                <div key={`${ev.dateIso}-${ev.label}-${idx}`} className="flex items-center justify-between gap-2 py-2.5 text-sm">
+                  <div className="min-w-0">
+                    <p className="truncate font-semibold text-ink">{ev.label}</p>
+                    <p className="text-xs text-ink-soft">
+                      {formatIsoDate(ev.dateIso)} · {ev.kind}
+                    </p>
+                  </div>
+                  <span className={`shrink-0 font-bold tabular-nums ${ev.amountMinor >= 0 ? 'text-positive' : 'text-negative'}`}>
+                    {formatMoney(ev.amountMinor, defaultCurrency, { decimalDigits: 0, showSign: true })}
+                  </span>
                 </div>
-                <span className={`font-bold ${ev.amountMinor >= 0 ? 'text-positive' : 'text-negative'}`}>
-                  {formatMoney(ev.amountMinor, defaultCurrency, { decimalDigits: 0, showSign: true })}
-                </span>
-              </div>
-            ))}
-          </div>
-        )}
+              ))}
+            </div>
+          )}
+        </div>
       </div>
     </div>
   )
@@ -1610,75 +1622,79 @@ function YearlyTrendsSection({
         </div>
       </div>
 
-      <div className="card-surface p-6">
-        <h2 className="text-base font-bold text-ink">Month by month ({year})</h2>
-        <div className="mt-5 flex h-52 items-end gap-2">
-          {monthly.map((row) => {
-            const incH = row.future ? 0 : Math.round((row.incomeMinor / maxBar) * 165)
-            const expH = row.future ? 0 : Math.round((row.expenseMinor / maxBar) * 165)
-            return (
-              <button
-                key={row.month}
-                type="button"
-                disabled={row.future}
-                onClick={() => onOpenMonth(year, row.month)}
-                className="flex flex-1 flex-col items-center justify-end gap-1 rounded-xl p-1 hover:bg-canvas disabled:opacity-40"
-                title={`Open ${row.label} ${year} in Cash Flow`}
-              >
-                <div className="flex h-[170px] w-full items-end justify-center gap-0.5">
-                  <div
-                    className="w-2.5 rounded-t-sm bg-positive/85"
-                    style={{ height: `${Math.max(incH, row.incomeMinor > 0 ? 3 : 0)}px` }}
-                  />
-                  <div
-                    className="w-2.5 rounded-t-sm bg-pink-accent/85"
-                    style={{ height: `${Math.max(expH, row.expenseMinor > 0 ? 3 : 0)}px` }}
-                  />
-                </div>
-                <span className="text-xs font-medium text-ink-soft">{row.label}</span>
-              </button>
-            )
-          })}
-        </div>
-      </div>
-
-      <div className="card-surface overflow-hidden">
-        <table className="w-full text-left text-sm">
-          <thead className="border-b border-outline bg-canvas/60 text-xs font-semibold text-ink-soft">
-            <tr>
-              <th className="px-5 py-3">Month</th>
-              <th className="px-5 py-3 text-right">Income</th>
-              <th className="px-5 py-3 text-right">Expenses</th>
-              <th className="px-5 py-3 text-right">Net</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-outline">
-            {monthly.map((row) => (
-              <tr
-                key={row.month}
-                onClick={() => !row.future && onOpenMonth(year, row.month)}
-                className={row.future ? 'opacity-45' : 'cursor-pointer hover:bg-canvas/50'}
-              >
-                <td className="px-5 py-3 font-medium text-ink">
-                  {row.label} {year}
-                </td>
-                <td className="px-5 py-3 text-right text-positive">
-                  {formatMoney(row.incomeMinor, currency, { decimalDigits: 0 })}
-                </td>
-                <td className="px-5 py-3 text-right text-pink-text">
-                  {formatMoney(row.expenseMinor, currency, { decimalDigits: 0 })}
-                </td>
-                <td
-                  className={`px-5 py-3 text-right font-bold ${
-                    row.netMinor >= 0 ? 'text-positive' : 'text-negative'
-                  }`}
+      <div className="grid gap-6 lg:grid-cols-12">
+        <div className="card-surface p-6 lg:col-span-7">
+          <h2 className="text-base font-bold text-ink">Month by month ({year})</h2>
+          <div className="mt-5 flex h-64 items-end gap-2">
+            {monthly.map((row) => {
+              const incH = row.future ? 0 : Math.round((row.incomeMinor / maxBar) * 200)
+              const expH = row.future ? 0 : Math.round((row.expenseMinor / maxBar) * 200)
+              return (
+                <button
+                  key={row.month}
+                  type="button"
+                  disabled={row.future}
+                  onClick={() => onOpenMonth(year, row.month)}
+                  className="flex flex-1 flex-col items-center justify-end gap-1 rounded-xl p-1 hover:bg-canvas disabled:opacity-40"
+                  title={`Open ${row.label} ${year} in Cash Flow`}
                 >
-                  {formatMoney(row.netMinor, currency, { decimalDigits: 0, showSign: true })}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+                  <div className="flex h-[205px] w-full items-end justify-center gap-0.5">
+                    <div
+                      className="w-2.5 rounded-t-sm bg-positive/85"
+                      style={{ height: `${Math.max(incH, row.incomeMinor > 0 ? 3 : 0)}px` }}
+                    />
+                    <div
+                      className="w-2.5 rounded-t-sm bg-pink-accent/85"
+                      style={{ height: `${Math.max(expH, row.expenseMinor > 0 ? 3 : 0)}px` }}
+                    />
+                  </div>
+                  <span className="text-xs font-medium text-ink-soft">{row.label}</span>
+                </button>
+              )
+            })}
+          </div>
+        </div>
+
+        <div className="card-surface overflow-hidden lg:col-span-5">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead className="border-b border-outline bg-canvas/60 text-xs font-semibold text-ink-soft">
+                <tr>
+                  <th className="px-4 py-3">Month</th>
+                  <th className="px-4 py-3 text-right">Income</th>
+                  <th className="px-4 py-3 text-right">Expenses</th>
+                  <th className="px-4 py-3 text-right">Net</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-outline">
+                {monthly.map((row) => (
+                  <tr
+                    key={row.month}
+                    onClick={() => !row.future && onOpenMonth(year, row.month)}
+                    className={row.future ? 'opacity-45' : 'cursor-pointer hover:bg-canvas/50'}
+                  >
+                    <td className="px-4 py-2.5 font-medium whitespace-nowrap text-ink">
+                      {row.label} {year}
+                    </td>
+                    <td className="px-4 py-2.5 text-right whitespace-nowrap text-positive">
+                      {formatMoney(row.incomeMinor, currency, { decimalDigits: 0 })}
+                    </td>
+                    <td className="px-4 py-2.5 text-right whitespace-nowrap text-pink-text">
+                      {formatMoney(row.expenseMinor, currency, { decimalDigits: 0 })}
+                    </td>
+                    <td
+                      className={`px-4 py-2.5 text-right font-bold whitespace-nowrap ${
+                        row.netMinor >= 0 ? 'text-positive' : 'text-negative'
+                      }`}
+                    >
+                      {formatMoney(row.netMinor, currency, { decimalDigits: 0, showSign: true })}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
       </div>
     </div>
   )

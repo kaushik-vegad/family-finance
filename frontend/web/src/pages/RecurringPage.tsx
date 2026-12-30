@@ -337,11 +337,15 @@ export function RecurringPage() {
   }
 
   const renderGroup = (title: string, rows: RecurringRow[], isDueSection = false) => (
-    <div className="card-surface overflow-visible p-5">
-      <h3 className={`mb-2 text-[15px] font-bold ${isDueSection ? 'text-amber-800' : 'text-ink'}`}>
-        {title}
+    <section className="space-y-3">
+      <h3
+        className={`px-1 text-xs font-extrabold tracking-[0.08em] uppercase ${
+          isDueSection ? 'text-amber-800' : 'text-ink-soft'
+        }`}
+      >
+        {title} ({rows.length})
       </h3>
-      <div className="divide-y divide-outline/70">
+      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
         {rows.map((item) => {
           const isIncome = item.transaction_type === 'income'
           const fromName = accountNames.get(item.account_id) ?? 'Account'
@@ -361,7 +365,12 @@ export function RecurringPage() {
           const isBusy = busyId === item.id
 
           return (
-            <div key={item.id} className="py-3.5 first:pt-2 last:pb-1">
+            <div
+              key={item.id}
+              className={`card-surface overflow-visible p-5 transition hover:-translate-y-0.5 hover:border-violet-200 ${
+                isDueSection ? 'border-amber-200/90 bg-amber-50/30' : ''
+              }`}
+            >
               <div className="flex items-start gap-3">
                 {renderIcon(item)}
                 <div className="min-w-0 flex-1">
@@ -517,29 +526,57 @@ export function RecurringPage() {
           )
         })}
       </div>
-    </div>
+    </section>
   )
 
   return (
-    <div className="mx-auto max-w-4xl space-y-5">
-      <div className="flex flex-wrap items-start justify-between gap-3">
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-ink">Recurring</h1>
-          <p className="mt-0.5 text-sm text-ink-soft">Rent, EMIs, SIPs, bills and salary.</p>
+          <p className="mt-1 text-sm text-ink-soft">Rent, EMIs, SIPs, bills and salary.</p>
         </div>
-        {canEdit && (
-          <button
-            type="button"
-            onClick={() => {
-              setEditingItem(null)
-              setDrawerOpen(true)
-            }}
-            className="btn-gradient inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-sm font-semibold"
-          >
-            <Plus className="h-4 w-4" />
-            <span>Add recurring</span>
-          </button>
-        )}
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          {items.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {FILTER_OPTIONS.filter((opt) => opt.key !== 'other' || counts.other > 0).map((opt) => {
+                const count = opt.key === 'all' ? items.length : counts[opt.key]
+                const selected = filter === opt.key
+                return (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    onClick={() => setFilter(opt.key)}
+                    className={`rounded-full px-3 py-1.5 text-xs font-semibold transition ${
+                      selected
+                        ? 'bg-violet-accent text-white shadow-xs'
+                        : 'border border-outline bg-white text-ink-soft hover:border-violet-300 hover:text-ink'
+                    }`}
+                  >
+                    {opt.key === 'all'
+                      ? `${opt.label} ${items.length}`
+                      : count === 0
+                        ? opt.label
+                        : `${opt.label} ${count}`}
+                  </button>
+                )
+              })}
+            </div>
+          )}
+          {canEdit && (
+            <button
+              type="button"
+              onClick={() => {
+                setEditingItem(null)
+                setDrawerOpen(true)
+              }}
+              className="btn-gradient inline-flex shrink-0 items-center gap-1.5 rounded-full px-4 py-2 text-sm font-semibold whitespace-nowrap"
+            >
+              <Plus className="h-4 w-4" />
+              <span>Add recurring</span>
+            </button>
+          )}
+        </div>
       </div>
 
       {banner && (
@@ -591,53 +628,35 @@ export function RecurringPage() {
       ) : (
         <>
           {items.length > 0 && (
-            <>
-              <div className="card-surface grid grid-cols-1 gap-4 bg-gradient-to-br from-violet-50 via-white to-sky-50 p-5 sm:grid-cols-3">
-                <div>
-                  <p className="text-xs font-medium text-ink-soft">Goes out a month</p>
-                  <p className="mt-1 text-xl font-extrabold tabular-nums text-pink-text">
-                    {formatMoneyShort(summary.out, summary.currency)}
-                  </p>
-                </div>
-                <div>
-                  <p className="text-xs font-medium text-ink-soft">Comes in</p>
-                  <p className="mt-1 text-xl font-extrabold tabular-nums text-positive">
-                    {formatMoneyShort(summary.comesIn, summary.currency)}
-                  </p>
-                </div>
-                <div>
-                  <p className="text-xs font-medium text-ink-soft">Next 7 days</p>
-                  <p className="mt-1 text-xl font-extrabold tabular-nums text-ink">
-                    {formatMoneyShort(summary.next7Days, summary.currency)}
-                  </p>
-                </div>
+            <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+              <div className="card-surface p-5">
+                <p className="text-xs font-semibold text-ink-soft">Goes out a month</p>
+                <p className="mt-1.5 text-2xl font-bold tabular-nums text-pink-text">
+                  {formatMoneyShort(summary.out, summary.currency)}
+                </p>
               </div>
-
-              <div className="flex flex-wrap gap-2">
-                {FILTER_OPTIONS.filter((opt) => opt.key !== 'other' || counts.other > 0).map((opt) => {
-                  const count = opt.key === 'all' ? items.length : counts[opt.key]
-                  const selected = filter === opt.key
-                  return (
-                    <button
-                      key={opt.key}
-                      type="button"
-                      onClick={() => setFilter(opt.key)}
-                      className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
-                        selected
-                          ? 'bg-violet-accent text-white shadow-xs'
-                          : 'border border-outline bg-white text-ink-soft hover:border-violet-300 hover:text-ink'
-                      }`}
-                    >
-                      {opt.key === 'all'
-                        ? `${opt.label} ${items.length}`
-                        : count === 0
-                          ? opt.label
-                          : `${opt.label} ${count}`}
-                    </button>
-                  )
-                })}
+              <div className="card-surface p-5">
+                <p className="text-xs font-semibold text-ink-soft">Comes in</p>
+                <p className="mt-1.5 text-2xl font-bold tabular-nums text-positive">
+                  {formatMoneyShort(summary.comesIn, summary.currency)}
+                </p>
               </div>
-            </>
+              <div className="card-surface p-5">
+                <p className="text-xs font-semibold text-ink-soft">Next 7 days</p>
+                <p className="mt-1.5 text-2xl font-bold tabular-nums text-ink">
+                  {formatMoneyShort(summary.next7Days, summary.currency)}
+                </p>
+              </div>
+              <div className="card-surface p-5">
+                <p className="text-xs font-semibold text-ink-soft">Active rules</p>
+                <p className="mt-1.5 text-2xl font-bold tabular-nums text-violet-accent">
+                  {items.filter((r) => r.is_active).length}
+                </p>
+                <p className="mt-1 text-xs text-ink-soft">
+                  {due.length > 0 ? `${due.length} due now` : `${stopped.length} paused`}
+                </p>
+              </div>
+            </div>
           )}
 
           {items.length === 0 ? (
