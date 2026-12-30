@@ -13,6 +13,7 @@ import {
   Repeat,
   Settings,
   TrendingUp,
+  Upload,
   Users,
   Wallet,
   X,
@@ -46,6 +47,7 @@ const NAV_GROUPS: NavGroup[] = [
       { label: 'Recurring', to: '/recurring', icon: Repeat },
       { label: 'Loans & EMIs', to: '/loans', icon: ReceiptText },
       { label: 'Investments', to: '/investments', icon: TrendingUp },
+      { label: 'Import', to: '/import', icon: Upload },
     ],
   },
   {

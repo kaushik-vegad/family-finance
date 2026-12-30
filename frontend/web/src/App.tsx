@@ -16,6 +16,7 @@ import { RecurringPage } from './pages/RecurringPage'
 import { RemindersPage } from './pages/RemindersPage'
 import { SettingsPage } from './pages/SettingsPage'
 import { SpendPage } from './pages/SpendPage'
+import { StatementImportPage } from './pages/StatementImportPage'
 
 export default function App() {
   return (
@@ -32,6 +33,7 @@ export default function App() {
               <Route path="/recurring" element={<RecurringPage />} />
               <Route path="/loans" element={<LoansPage />} />
               <Route path="/investments" element={<InvestmentsPage />} />
+              <Route path="/import" element={<StatementImportPage />} />
               <Route path="/budget" element={<BudgetPage />} />
               <Route path="/goals" element={<GoalsPage />} />
               <Route path="/fire" element={<FirePlanningPage />} />

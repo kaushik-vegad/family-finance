@@ -1079,6 +1079,64 @@ export interface Database {
         }
         Relationships: []
       }
+      category_rules: {
+        Row: {
+          id: string
+          household_id: string
+          pattern: string
+          kind: 'expense' | 'income'
+          category_name: string
+          created_by: string
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          household_id: string
+          pattern: string
+          kind: 'expense' | 'income'
+          category_name: string
+          created_by: string
+          created_at?: string
+        }
+        Update: {
+          category_name?: string
+        }
+        Relationships: []
+      }
+      statement_imports: {
+        Row: {
+          id: string
+          household_id: string
+          account_id: string
+          file_name: string | null
+          rows_in_file: number
+          imported_count: number
+          duplicate_count: number
+          skipped_count: number
+          imported_expense_minor: number
+          imported_income_minor: number
+          created_by: string
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          household_id: string
+          account_id: string
+          file_name?: string | null
+          rows_in_file: number
+          imported_count: number
+          duplicate_count: number
+          skipped_count: number
+          imported_expense_minor: number
+          imported_income_minor: number
+          created_by: string
+          created_at?: string
+        }
+        Update: {
+          file_name?: string | null
+        }
+        Relationships: []
+      }
       fx_rates: {
         Row: {
           rate_date: string
