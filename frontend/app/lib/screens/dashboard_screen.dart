@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:ui' show FontFeature;
 
 import '../models/money_format.dart';
 import 'package:material_ui/material_ui.dart';

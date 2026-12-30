@@ -2,7 +2,6 @@
 // everywhere: three to a row on a phone, four on a wider screen, every tile
 // in a row the same height, so nothing sits out of line.
 
-import 'dart:ui' show FontFeature;
 
 import 'package:material_ui/material_ui.dart';
 

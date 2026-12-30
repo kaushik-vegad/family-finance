@@ -4,7 +4,6 @@
 // accounts open here; loans and investments have pages of their own.
 
 import 'dart:async';
-import 'dart:ui' show FontFeature;
 
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
