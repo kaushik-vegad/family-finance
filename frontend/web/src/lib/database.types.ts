@@ -26,6 +26,9 @@ export type GoalStatus = 'active' | 'paused' | 'completed'
 export type GoalContributionMethod = 'set_aside' | 'moved' | 'invested'
 export type RecurringFrequency = 'weekly' | 'monthly' | 'yearly'
 export type RecurringRunStatus = 'posted' | 'skipped'
+export type LoanKind = 'bank_loan' | 'card_emi' | 'borrowed' | 'lent'
+export type LoanStatus = 'active' | 'closed'
+export type LoanRateChangeKept = 'emi' | 'tenure'
 
 export interface Workspace {
   id: string
@@ -437,6 +440,195 @@ export interface Database {
           },
         ]
       }
+      loan_details: {
+        Row: {
+          id: string
+          account_id: string
+          household_id: string
+          kind: LoanKind
+          counterparty: string | null
+          principal_minor: number
+          annual_rate_bps: number
+          tenure_months: number | null
+          emi_minor: number | null
+          start_date: string
+          next_due_date: string | null
+          pay_from_account_id: string | null
+          status: LoanStatus
+          notes: string | null
+          emi_gst_bps: number | null
+          emi_auto_bill: boolean | null
+          sanctioned_minor: number | null
+          daily_interest: boolean
+          interest_only: boolean
+          created_by: string
+          created_at: string
+          updated_at: string
+        }
+        Insert: {
+          id?: string
+          account_id: string
+          household_id: string
+          kind: LoanKind
+          counterparty?: string | null
+          principal_minor: number
+          annual_rate_bps?: number
+          tenure_months?: number | null
+          emi_minor?: number | null
+          start_date: string
+          next_due_date?: string | null
+          pay_from_account_id?: string | null
+          notes?: string | null
+          created_by: string
+        }
+        Update: {
+          counterparty?: string | null
+          annual_rate_bps?: number
+          tenure_months?: number | null
+          emi_minor?: number | null
+          next_due_date?: string | null
+          pay_from_account_id?: string | null
+          status?: LoanStatus
+          notes?: string | null
+          sanctioned_minor?: number | null
+          daily_interest?: boolean
+          interest_only?: boolean
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'loan_details_account_id_fkey'
+            columns: ['account_id']
+            isOneToOne: true
+            referencedRelation: 'accounts'
+            referencedColumns: ['id']
+          },
+          {
+            foreignKeyName: 'loan_details_household_id_fkey'
+            columns: ['household_id']
+            isOneToOne: false
+            referencedRelation: 'households'
+            referencedColumns: ['id']
+          },
+        ]
+      }
+      loan_disbursements: {
+        Row: {
+          id: string
+          account_id: string
+          household_id: string
+          paid_on: string
+          amount_minor: number
+          before_app: boolean
+          transaction_id: string | null
+          created_by: string
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          account_id: string
+          household_id: string
+          paid_on: string
+          amount_minor: number
+          before_app?: boolean
+          transaction_id?: string | null
+          created_by: string
+        }
+        Update: {
+          amount_minor?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'loan_disbursements_account_id_fkey'
+            columns: ['account_id']
+            isOneToOne: false
+            referencedRelation: 'loan_details'
+            referencedColumns: ['account_id']
+          },
+        ]
+      }
+      loan_rate_changes: {
+        Row: {
+          id: string
+          account_id: string
+          household_id: string
+          effective_date: string
+          old_rate_bps: number
+          new_rate_bps: number
+          kept: LoanRateChangeKept
+          old_emi_minor: number | null
+          new_emi_minor: number | null
+          old_tenure_months: number | null
+          new_tenure_months: number | null
+          created_by: string
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          account_id: string
+          household_id: string
+          effective_date: string
+          old_rate_bps: number
+          new_rate_bps: number
+          kept: LoanRateChangeKept
+          old_emi_minor?: number | null
+          new_emi_minor?: number | null
+          old_tenure_months?: number | null
+          new_tenure_months?: number | null
+          created_by: string
+        }
+        Update: {
+          new_rate_bps?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'loan_rate_changes_account_id_fkey'
+            columns: ['account_id']
+            isOneToOne: false
+            referencedRelation: 'accounts'
+            referencedColumns: ['id']
+          },
+        ]
+      }
+      card_emi_months: {
+        Row: {
+          id: string
+          account_id: string
+          household_id: string
+          number: number
+          due_date: string
+          principal_minor: number
+          interest_minor: number
+          gst_minor: number
+          before_app: boolean
+          billed_at: string | null
+          principal_tx: string | null
+          interest_tx: string | null
+          gst_tx: string | null
+        }
+        Insert: {
+          id?: string
+          account_id: string
+          household_id: string
+          number: number
+          due_date: string
+          principal_minor: number
+          interest_minor: number
+          gst_minor?: number
+          before_app?: boolean
+        }
+        Update: {
+          billed_at?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'card_emi_months_account_id_fkey'
+            columns: ['account_id']
+            isOneToOne: false
+            referencedRelation: 'accounts'
+            referencedColumns: ['id']
+          },
+        ]
+      }
       budgets: {
         Row: {
           id: string
@@ -795,6 +987,106 @@ export interface Database {
       skip_recurring_occurrence: {
         Args: { p_id: string }
         Returns: string
+      }
+      create_loan: {
+        Args: {
+          p_household_id: string
+          p_name: string
+          p_kind: LoanKind
+          p_currency: string
+          p_outstanding_minor: number
+          p_principal_minor: number
+          p_annual_rate_bps: number
+          p_tenure_months: number | null
+          p_emi_minor: number | null
+          p_start_date: string
+          p_next_due_date: string | null
+          p_pay_from_account_id: string | null
+          p_counterparty: string | null
+          p_notes: string | null
+        }
+        Returns: string
+      }
+      create_part_loan: {
+        Args: {
+          p_household_id: string
+          p_name: string
+          p_currency: string
+          p_outstanding_minor: number
+          p_principal_minor: number
+          p_sanctioned_minor: number | null
+          p_annual_rate_bps: number
+          p_tenure_months: number | null
+          p_emi_minor: number | null
+          p_start_date: string
+          p_next_due_date: string | null
+          p_pay_from_account_id: string | null
+          p_counterparty: string | null
+          p_notes: string | null
+          p_daily_interest: boolean
+          p_interest_only: boolean
+          p_payouts: Json
+          p_rates: Json
+        }
+        Returns: string
+      }
+      add_loan_disbursement: {
+        Args: {
+          p_account_id: string
+          p_paid_on: string
+          p_amount_minor: number
+          p_into_account_id: string | null
+          p_new_emi_minor?: number | null
+        }
+        Returns: string
+      }
+      remove_loan_disbursement: {
+        Args: { p_disbursement_id: string }
+        Returns: undefined
+      }
+      record_loan_rate_change: {
+        Args: {
+          p_account_id: string
+          p_effective_date: string
+          p_new_rate_bps: number
+          p_kept: LoanRateChangeKept
+          p_new_emi_minor: number | null
+          p_new_tenure_months: number | null
+        }
+        Returns: string
+      }
+      create_card_emi: {
+        Args: {
+          p_household_id: string
+          p_card_account_id: string
+          p_name: string
+          p_annual_rate_bps: number
+          p_gst_bps: number
+          p_months: Json
+          p_take_off_card?: boolean
+        }
+        Returns: string
+      }
+      bill_due_card_emis: {
+        Args: { p_household_id: string }
+        Returns: number
+      }
+      set_card_emi_month: {
+        Args: {
+          p_account_id: string
+          p_number: number
+          p_principal_minor: number
+          p_interest_minor: number
+          p_gst_minor: number
+        }
+        Returns: undefined
+      }
+      set_card_emi_gst: {
+        Args: {
+          p_account_id: string
+          p_gst_bps: number
+        }
+        Returns: undefined
       }
     }
     Enums: Record<string, never>

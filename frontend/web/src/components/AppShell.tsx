@@ -6,6 +6,7 @@ import {
   Menu,
   PieChart,
   Plus,
+  ReceiptText,
   Repeat,
   Settings,
   Users,
@@ -39,6 +40,7 @@ const NAV_GROUPS: NavGroup[] = [
       { label: 'Spend', to: '/spend', icon: ArrowLeftRight },
       { label: 'Accounts', to: '/accounts', icon: Wallet },
       { label: 'Recurring', to: '/recurring', icon: Repeat },
+      { label: 'Loans & EMIs', to: '/loans', icon: ReceiptText },
     ],
   },
   {
