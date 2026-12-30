@@ -1,12 +1,15 @@
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   AlertCircle,
   ArrowRight,
   Check,
   CheckCircle2,
   Crown,
+  Download,
   Eye,
+  KeyRound,
   Loader2,
+  Lock,
   LogOut,
   Pencil,
   Plus,
@@ -17,12 +20,28 @@ import {
 } from 'lucide-react'
 import { useEffect, useId, useMemo, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
+import { triggerAppLockNow } from '../components/AppLockGate'
 import { CategoriesSection } from '../components/CategoriesSection'
+import { IncomingInvitesCard } from '../components/IncomingInvitesCard'
 import { useAuth } from '../contexts/AuthContext'
 import { useWorkspace } from '../contexts/WorkspaceContext'
+import {
+  LOCK_TIMEOUT_OPTIONS,
+  createAppLockSettings,
+  disableAppLock,
+  isValidPin,
+  isWeakPin,
+  loadAppLockSettings,
+  lockTimeoutLabel,
+  saveAppLockSettings,
+  type AppLockSettings,
+} from '../lib/appLock'
+import { downloadTransactionsCsv } from '../lib/csvExport'
 import type { MemberRole, WorkspaceType } from '../lib/database.types'
+import { todayIstIso } from '../lib/dateUtils'
 import { currencyLabel } from '../lib/moneyFormat'
 import { supabase } from '../lib/supabase'
+import { useWorkspaceAccounts, useWorkspaceTransactions } from '../lib/workspaceData'
 
 const COMMON_CURRENCIES = [
   'INR',
@@ -146,6 +165,7 @@ function validateWorkspaceName(raw: string): string | null {
 
 export function SettingsPage() {
   const { user, signOut } = useAuth()
+  const queryClient = useQueryClient()
   const {
     workspaces,
     activeWorkspace,
@@ -155,12 +175,45 @@ export function SettingsPage() {
     refreshWorkspaces,
   } = useWorkspace()
 
+  const workspaceId = activeWorkspace?.id
+  const { data: workspaceAccounts = [] } = useWorkspaceAccounts(workspaceId)
+  const { data: txData } = useWorkspaceTransactions(workspaceId)
+
   const renameInputId = useId()
   const familyNameInputId = useId()
   const familyCurrencySelectId = useId()
+  const displayNameInputId = useId()
+  const currentPasswordId = useId()
+  const newPasswordId = useId()
+  const repeatPasswordId = useId()
 
   const [notice, setNotice] = useState<Notice | null>(null)
   const [signingOut, setSigningOut] = useState(false)
+
+  // Edit profile display_name state
+  const [editingProfileName, setEditingProfileName] = useState(false)
+  const [profileNameDraft, setProfileNameDraft] = useState('')
+  const [savingProfileName, setSavingProfileName] = useState(false)
+  const [profileNameError, setProfileNameError] = useState<string | null>(null)
+
+  // Change password state (matches Flutter password_dialogs.dart: min 8 chars + re-auth)
+  const [passwordOpen, setPasswordOpen] = useState(false)
+  const [currentPassword, setCurrentPassword] = useState('')
+  const [newPassword, setNewPassword] = useState('')
+  const [repeatPassword, setRepeatPassword] = useState('')
+  const [savingPassword, setSavingPassword] = useState(false)
+  const [passwordError, setPasswordError] = useState<string | null>(null)
+
+  // Web App Lock (PIN-only) state
+  const [lockSettings, setLockSettings] = useState<AppLockSettings | null>(() =>
+    user?.id ? loadAppLockSettings(user.id) : null,
+  )
+  const [pinFormOpen, setPinFormOpen] = useState(false)
+  const [pinDraft, setPinDraft] = useState('')
+  const [pinRepeat, setPinRepeat] = useState('')
+  const [pinTimeout, setPinTimeout] = useState<number>(5)
+  const [pinError, setPinError] = useState<string | null>(null)
+  const [savingPin, setSavingPin] = useState(false)
 
   // Rename active workspace state
   const [editingName, setEditingName] = useState(false)
@@ -345,6 +398,157 @@ export function SettingsPage() {
     })
   }
 
+  useEffect(() => {
+    setLockSettings(user?.id ? loadAppLockSettings(user.id) : null)
+  }, [user?.id])
+
+  const handleSaveProfileName = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (!supabase || !user || savingProfileName) return
+    const trimmed = profileNameDraft.trim()
+    if (!trimmed) {
+      setProfileNameError('Enter a display name.')
+      return
+    }
+    if (trimmed.length > 80) {
+      setProfileNameError('Display name must be 80 characters or fewer.')
+      return
+    }
+    setSavingProfileName(true)
+    setProfileNameError(null)
+    setNotice(null)
+    try {
+      const { error } = await supabase
+        .from('profiles')
+        .update({ display_name: trimmed, updated_at: new Date().toISOString() })
+        .eq('id', user.id)
+      if (error) {
+        setProfileNameError(error.message)
+        return
+      }
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['profile-display-name', user.id] }),
+        queryClient.invalidateQueries({ queryKey: ['member-names'] }),
+      ])
+      setEditingProfileName(false)
+      setNotice({ tone: 'success', text: `Display name updated to "${trimmed}".` })
+    } catch (err) {
+      setProfileNameError(err instanceof Error ? err.message : 'Could not update display name.')
+    } finally {
+      setSavingProfileName(false)
+    }
+  }
+
+  const handleChangePassword = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (!supabase || !user?.email || savingPassword) return
+    if (!currentPassword) {
+      setPasswordError('Enter your current password.')
+      return
+    }
+    if (newPassword.length < 8) {
+      setPasswordError('Use at least 8 characters.')
+      return
+    }
+    if (newPassword !== repeatPassword) {
+      setPasswordError('The two passwords are not the same.')
+      return
+    }
+    setSavingPassword(true)
+    setPasswordError(null)
+    setNotice(null)
+    try {
+      const { error: authErr } = await supabase.auth.signInWithPassword({
+        email: user.email,
+        password: currentPassword,
+      })
+      if (authErr) {
+        setPasswordError('Your current password is not right.')
+        return
+      }
+      const { error: updateErr } = await supabase.auth.updateUser({
+        password: newPassword,
+      })
+      if (updateErr) {
+        setPasswordError(updateErr.message)
+        return
+      }
+      setCurrentPassword('')
+      setNewPassword('')
+      setRepeatPassword('')
+      setPasswordOpen(false)
+      setNotice({ tone: 'success', text: 'Password changed.' })
+    } catch (err) {
+      setPasswordError(err instanceof Error ? err.message : 'Could not change password.')
+    } finally {
+      setSavingPassword(false)
+    }
+  }
+
+  const handleSavePin = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (!user || savingPin) return
+    if (!isValidPin(pinDraft)) {
+      setPinError('PIN must be 4 to 6 digits.')
+      return
+    }
+    if (isWeakPin(pinDraft)) {
+      setPinError('Choose a less obvious PIN (avoid repeated digits or runs like 1234).')
+      return
+    }
+    if (pinDraft !== pinRepeat) {
+      setPinError('The two PINs do not match.')
+      return
+    }
+    setSavingPin(true)
+    setPinError(null)
+    setNotice(null)
+    try {
+      const next = await createAppLockSettings(pinDraft, pinTimeout)
+      saveAppLockSettings(user.id, next)
+      setLockSettings(next)
+      setPinDraft('')
+      setPinRepeat('')
+      setPinFormOpen(false)
+      setNotice({ tone: 'success', text: 'App lock PIN saved on this browser.' })
+    } catch (err) {
+      setPinError(err instanceof Error ? err.message : 'Could not save PIN.')
+    } finally {
+      setSavingPin(false)
+    }
+  }
+
+  const handlePinTimeoutChange = (minutes: number) => {
+    if (!user || !lockSettings) return
+    const next: AppLockSettings = { ...lockSettings, timeoutMinutes: minutes }
+    saveAppLockSettings(user.id, next)
+    setLockSettings(next)
+    setNotice({ tone: 'success', text: `App lock timeout set: ${lockTimeoutLabel(minutes)}.` })
+  }
+
+  const handleDisablePin = () => {
+    if (!user) return
+    disableAppLock(user.id)
+    setLockSettings(null)
+    setPinFormOpen(false)
+    setNotice({ tone: 'success', text: 'App lock turned off for this browser.' })
+  }
+
+  const handleExportCsv = () => {
+    if (!activeWorkspace || !txData) return
+    const count = downloadTransactionsCsv({
+      workspaceName: activeWorkspace.name,
+      dateLabel: todayIstIso(),
+      transactions: txData.transactions,
+      reversedIds: txData.reversedIds,
+      accounts: workspaceAccounts,
+    })
+    setNotice({
+      tone: 'success',
+      text: `Exported ${count} ${count === 1 ? 'transaction' : 'transactions'} to CSV.`,
+    })
+  }
+
   return (
     <section className="space-y-6">
       <div>
@@ -443,14 +647,76 @@ export function SettingsPage() {
             </dd>
           </div>
           <div className="rounded-2xl bg-canvas/60 px-4 py-3">
-            <dt className="text-xs font-medium text-ink-soft">Display name</dt>
-            <dd className="mt-0.5 truncate text-sm font-semibold text-ink">
-              {profileQuery.isLoading ? (
-                <span className="font-normal text-ink-soft">Loading…</span>
-              ) : (
-                displayName ?? <span className="font-normal text-ink-soft">Not set</span>
+            <div className="flex items-center justify-between gap-2">
+              <dt className="text-xs font-medium text-ink-soft">Display name</dt>
+              {!editingProfileName && user && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setProfileNameDraft(displayName ?? '')
+                    setProfileNameError(null)
+                    setEditingProfileName(true)
+                  }}
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-violet-accent hover:underline"
+                >
+                  <Pencil className="h-3 w-3" />
+                  <span>Edit</span>
+                </button>
               )}
-            </dd>
+            </div>
+            {editingProfileName ? (
+              <form onSubmit={(e) => void handleSaveProfileName(e)} className="mt-1.5 space-y-2">
+                <label htmlFor={displayNameInputId} className="sr-only">
+                  Display name
+                </label>
+                <div className="flex items-center gap-2">
+                  <input
+                    id={displayNameInputId}
+                    type="text"
+                    maxLength={80}
+                    autoFocus
+                    value={profileNameDraft}
+                    onChange={(e) => {
+                      setProfileNameDraft(e.target.value)
+                      if (profileNameError) setProfileNameError(null)
+                    }}
+                    placeholder="Your name"
+                    className="input-surface py-1.5 text-sm"
+                    disabled={savingProfileName}
+                  />
+                  <button
+                    type="submit"
+                    disabled={savingProfileName}
+                    className="btn-gradient inline-flex shrink-0 items-center gap-1 rounded-full px-3 py-1.5 text-xs font-semibold"
+                  >
+                    {savingProfileName && <Loader2 className="h-3 w-3 animate-spin" />}
+                    <span>Save</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={savingProfileName}
+                    onClick={() => {
+                      setEditingProfileName(false)
+                      setProfileNameError(null)
+                    }}
+                    className="rounded-full border border-outline bg-white px-2.5 py-1.5 text-xs font-semibold text-ink-soft"
+                  >
+                    Cancel
+                  </button>
+                </div>
+                {profileNameError && (
+                  <p className="text-xs font-medium text-negative">{profileNameError}</p>
+                )}
+              </form>
+            ) : (
+              <dd className="mt-0.5 truncate text-sm font-semibold text-ink">
+                {profileQuery.isLoading ? (
+                  <span className="font-normal text-ink-soft">Loading…</span>
+                ) : (
+                  displayName ?? <span className="font-normal text-ink-soft">Not set</span>
+                )}
+              </dd>
+            )}
           </div>
         </dl>
       </article>
@@ -748,6 +1014,292 @@ export function SettingsPage() {
             </div>
           </div>
         )}
+      </article>
+
+      {/* Incoming family invites & legacy invite code */}
+      <IncomingInvitesCard />
+
+      {/* Security: password change & web PIN app lock */}
+      <article className="card-surface space-y-5 p-6">
+        <div>
+          <p className="text-[11px] font-extrabold tracking-[0.08em] text-ink-soft uppercase">
+            Security
+          </p>
+          <h2 className="mt-0.5 text-lg font-semibold text-ink">Password &amp; app lock</h2>
+          <p className="mt-0.5 text-xs text-ink-soft">
+            Change your password or protect this browser with a 4–6 digit PIN.
+          </p>
+        </div>
+
+        {/* Change password */}
+        <div className="rounded-2xl border border-outline bg-canvas/50 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <KeyRound className="h-4 w-4 text-violet-accent" />
+              <div>
+                <p className="text-sm font-semibold text-ink">Account password</p>
+                <p className="text-xs text-ink-soft">Requires your current password to verify.</p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setPasswordOpen((v) => !v)
+                setPasswordError(null)
+              }}
+              className="rounded-full border border-outline bg-white px-3.5 py-1.5 text-xs font-semibold text-ink-soft transition hover:border-violet-300 hover:text-ink"
+            >
+              {passwordOpen ? 'Cancel' : 'Change password'}
+            </button>
+          </div>
+
+          {passwordOpen && (
+            <form onSubmit={(e) => void handleChangePassword(e)} className="mt-4 space-y-3">
+              <div className="grid gap-3 sm:grid-cols-3">
+                <div>
+                  <label
+                    htmlFor={currentPasswordId}
+                    className="mb-1 block text-xs font-semibold text-ink-soft"
+                  >
+                    Current password
+                  </label>
+                  <input
+                    id={currentPasswordId}
+                    type="password"
+                    value={currentPassword}
+                    onChange={(e) => {
+                      setCurrentPassword(e.target.value)
+                      if (passwordError) setPasswordError(null)
+                    }}
+                    className="input-surface py-1.5 text-sm"
+                    disabled={savingPassword}
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor={newPasswordId}
+                    className="mb-1 block text-xs font-semibold text-ink-soft"
+                  >
+                    New password (8+ chars)
+                  </label>
+                  <input
+                    id={newPasswordId}
+                    type="password"
+                    value={newPassword}
+                    onChange={(e) => {
+                      setNewPassword(e.target.value)
+                      if (passwordError) setPasswordError(null)
+                    }}
+                    className="input-surface py-1.5 text-sm"
+                    disabled={savingPassword}
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor={repeatPasswordId}
+                    className="mb-1 block text-xs font-semibold text-ink-soft"
+                  >
+                    Repeat new password
+                  </label>
+                  <input
+                    id={repeatPasswordId}
+                    type="password"
+                    value={repeatPassword}
+                    onChange={(e) => {
+                      setRepeatPassword(e.target.value)
+                      if (passwordError) setPasswordError(null)
+                    }}
+                    className="input-surface py-1.5 text-sm"
+                    disabled={savingPassword}
+                  />
+                </div>
+              </div>
+              {passwordError && (
+                <p className="text-xs font-medium text-negative">{passwordError}</p>
+              )}
+              <div className="flex justify-end">
+                <button
+                  type="submit"
+                  disabled={savingPassword}
+                  className="btn-gradient inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-semibold disabled:opacity-60"
+                >
+                  {savingPassword && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                  <span>Update password</span>
+                </button>
+              </div>
+            </form>
+          )}
+        </div>
+
+        {/* Web App Lock (PIN-only) */}
+        <div className="rounded-2xl border border-outline bg-canvas/50 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <Lock className="h-4 w-4 text-violet-accent" />
+              <div>
+                <p className="text-sm font-semibold text-ink">
+                  App lock (PIN){' '}
+                  <span className="ml-1 rounded-full bg-white px-2 py-0.5 text-[10px] font-semibold text-ink-soft ring-1 ring-outline">
+                    {lockSettings ? 'On' : 'Off'}
+                  </span>
+                </p>
+                <p className="text-xs text-ink-soft">
+                  Stored locally as a salted SHA-256 hash in this browser. Biometric unlock is
+                  mobile-only.
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {lockSettings && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => triggerAppLockNow()}
+                    className="rounded-full border border-outline bg-white px-3 py-1.5 text-xs font-semibold text-ink-soft hover:border-violet-300 hover:text-ink"
+                  >
+                    Lock now
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleDisablePin}
+                    className="rounded-full border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-semibold text-negative hover:bg-red-100"
+                  >
+                    Turn off
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setPinTimeout(lockSettings?.timeoutMinutes ?? 5)
+                  setPinDraft('')
+                  setPinRepeat('')
+                  setPinError(null)
+                  setPinFormOpen((v) => !v)
+                }}
+                className="rounded-full border border-outline bg-white px-3.5 py-1.5 text-xs font-semibold text-ink-soft transition hover:border-violet-300 hover:text-ink"
+              >
+                {pinFormOpen ? 'Cancel' : lockSettings ? 'Change PIN' : 'Set up PIN'}
+              </button>
+            </div>
+          </div>
+
+          {lockSettings && !pinFormOpen && (
+            <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-outline pt-3 text-xs">
+              <span className="font-medium text-ink-soft">Lock automatically:</span>
+              <select
+                value={lockSettings.timeoutMinutes}
+                onChange={(e) => handlePinTimeoutChange(Number(e.target.value))}
+                className="input-surface w-auto py-1 text-xs"
+              >
+                {LOCK_TIMEOUT_OPTIONS.map((minutes) => (
+                  <option key={minutes} value={minutes}>
+                    {lockTimeoutLabel(minutes)}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          {pinFormOpen && (
+            <form onSubmit={(e) => void handleSavePin(e)} className="mt-4 space-y-3">
+              <div className="grid gap-3 sm:grid-cols-3">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-ink-soft">
+                    New PIN (4–6 digits)
+                  </label>
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    maxLength={6}
+                    value={pinDraft}
+                    onChange={(e) => {
+                      setPinDraft(e.target.value.replace(/\D/g, '').slice(0, 6))
+                      if (pinError) setPinError(null)
+                    }}
+                    className="input-surface py-1.5 text-sm tracking-[0.2em]"
+                    disabled={savingPin}
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-ink-soft">
+                    Repeat PIN
+                  </label>
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    maxLength={6}
+                    value={pinRepeat}
+                    onChange={(e) => {
+                      setPinRepeat(e.target.value.replace(/\D/g, '').slice(0, 6))
+                      if (pinError) setPinError(null)
+                    }}
+                    className="input-surface py-1.5 text-sm tracking-[0.2em]"
+                    disabled={savingPin}
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-ink-soft">
+                    Auto-lock delay
+                  </label>
+                  <select
+                    value={pinTimeout}
+                    onChange={(e) => setPinTimeout(Number(e.target.value))}
+                    className="input-surface py-1.5 text-sm"
+                    disabled={savingPin}
+                  >
+                    {LOCK_TIMEOUT_OPTIONS.map((minutes) => (
+                      <option key={minutes} value={minutes}>
+                        {lockTimeoutLabel(minutes)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              {pinError && <p className="text-xs font-medium text-negative">{pinError}</p>}
+              <div className="flex justify-end">
+                <button
+                  type="submit"
+                  disabled={savingPin}
+                  className="btn-gradient inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-semibold disabled:opacity-60"
+                >
+                  {savingPin && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                  <span>Save PIN</span>
+                </button>
+              </div>
+            </form>
+          )}
+        </div>
+      </article>
+
+      {/* Data & Export */}
+      <article className="card-surface p-6">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-violet-50 text-violet-accent ring-1 ring-violet-200/80">
+              <Download className="h-5 w-5" />
+            </div>
+            <div>
+              <p className="text-[11px] font-extrabold tracking-[0.08em] text-ink-soft uppercase">
+                Data &amp; export
+              </p>
+              <h2 className="mt-0.5 text-lg font-semibold text-ink">Export transactions (CSV)</h2>
+              <p className="mt-0.5 text-xs text-ink-soft">
+                Downloads all {txData?.transactions.length ?? 0} transactions in{' '}
+                {activeWorkspace?.name ?? 'this workspace'} formatted for Excel (UTF-8 with BOM).
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={!activeWorkspace || !txData || txData.transactions.length === 0}
+            onClick={handleExportCsv}
+            className="btn-gradient inline-flex shrink-0 items-center gap-1.5 rounded-full px-4 py-2 text-sm font-semibold disabled:opacity-50"
+          >
+            <Download className="h-4 w-4" />
+            <span>Download CSV</span>
+          </button>
+        </div>
       </article>
 
       {/* Workspace categories management */}

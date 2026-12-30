@@ -1,4 +1,5 @@
 import { Navigate, Route, Routes } from 'react-router-dom'
+import { AppLockGate } from './components/AppLockGate'
 import { AppShell } from './components/AppShell'
 import { AuthGate } from './components/AuthGate'
 import { AuthProvider } from './contexts/AuthContext'
@@ -22,27 +23,29 @@ export default function App() {
   return (
     <AuthProvider>
       <AuthGate>
-        <WorkspaceProvider>
-          <AppShell>
-            <Routes>
-              <Route path="/" element={<HomePage />} />
-              <Route path="/analytics" element={<AnalyticsPage />} />
-              <Route path="/reminders" element={<RemindersPage />} />
-              <Route path="/spend" element={<SpendPage />} />
-              <Route path="/accounts" element={<AccountsPage />} />
-              <Route path="/recurring" element={<RecurringPage />} />
-              <Route path="/loans" element={<LoansPage />} />
-              <Route path="/investments" element={<InvestmentsPage />} />
-              <Route path="/import" element={<StatementImportPage />} />
-              <Route path="/budget" element={<BudgetPage />} />
-              <Route path="/goals" element={<GoalsPage />} />
-              <Route path="/fire" element={<FirePlanningPage />} />
-              <Route path="/members" element={<MembersPage />} />
-              <Route path="/settings" element={<SettingsPage />} />
-              <Route path="*" element={<Navigate to="/" replace />} />
-            </Routes>
-          </AppShell>
-        </WorkspaceProvider>
+        <AppLockGate>
+          <WorkspaceProvider>
+            <AppShell>
+              <Routes>
+                <Route path="/" element={<HomePage />} />
+                <Route path="/analytics" element={<AnalyticsPage />} />
+                <Route path="/reminders" element={<RemindersPage />} />
+                <Route path="/spend" element={<SpendPage />} />
+                <Route path="/accounts" element={<AccountsPage />} />
+                <Route path="/recurring" element={<RecurringPage />} />
+                <Route path="/loans" element={<LoansPage />} />
+                <Route path="/investments" element={<InvestmentsPage />} />
+                <Route path="/import" element={<StatementImportPage />} />
+                <Route path="/budget" element={<BudgetPage />} />
+                <Route path="/goals" element={<GoalsPage />} />
+                <Route path="/fire" element={<FirePlanningPage />} />
+                <Route path="/members" element={<MembersPage />} />
+                <Route path="/settings" element={<SettingsPage />} />
+                <Route path="*" element={<Navigate to="/" replace />} />
+              </Routes>
+            </AppShell>
+          </WorkspaceProvider>
+        </AppLockGate>
       </AuthGate>
     </AuthProvider>
   )

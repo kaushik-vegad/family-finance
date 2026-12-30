@@ -19,6 +19,7 @@ import {
   X,
 } from 'lucide-react'
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react'
+import { IncomingInvitesCard } from '../components/IncomingInvitesCard'
 import { useAuth } from '../contexts/AuthContext'
 import { useWorkspace } from '../contexts/WorkspaceContext'
 import type { Database, MemberRole } from '../lib/database.types'
@@ -668,6 +669,8 @@ export function MembersPage() {
             </div>
           </div>
         </div>
+
+        <IncomingInvitesCard />
       </section>
     )
   }

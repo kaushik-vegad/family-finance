@@ -1645,6 +1645,29 @@ export interface Database {
         }
         Returns: undefined
       }
+      my_household_invites: {
+        Args: Record<string, never>
+        Returns: {
+          id: string
+          household_name: string
+          invited_role: string
+          invited_by_name: string | null
+          expires_at: string
+        }[]
+      }
+      answer_household_invite: {
+        Args: {
+          p_invite_id: string
+          p_join: boolean
+        }
+        Returns: string | null
+      }
+      accept_household_invite: {
+        Args: {
+          p_token: string
+        }
+        Returns: string
+      }
     }
     Enums: Record<string, never>
     CompositeTypes: Record<string, never>
