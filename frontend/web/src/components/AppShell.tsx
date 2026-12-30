@@ -3,6 +3,7 @@ import {
   BarChart3,
   Bell,
   Flag,
+  Flame,
   Home,
   LogOut,
   Menu,
@@ -60,6 +61,7 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { label: 'Budget', to: '/budget', icon: PieChart },
       { label: 'Goals', to: '/goals', icon: Flag },
+      { label: 'FIRE Planning', to: '/fire', icon: Flame },
     ],
   },
   {

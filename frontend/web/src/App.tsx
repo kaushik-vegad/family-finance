@@ -6,6 +6,7 @@ import { WorkspaceProvider } from './contexts/WorkspaceContext'
 import { AccountsPage } from './pages/AccountsPage'
 import { AnalyticsPage } from './pages/AnalyticsPage'
 import { BudgetPage } from './pages/BudgetPage'
+import { FirePlanningPage } from './pages/FirePlanningPage'
 import { GoalsPage } from './pages/GoalsPage'
 import { HomePage } from './pages/HomePage'
 import { InvestmentsPage } from './pages/InvestmentsPage'
@@ -33,6 +34,7 @@ export default function App() {
               <Route path="/investments" element={<InvestmentsPage />} />
               <Route path="/budget" element={<BudgetPage />} />
               <Route path="/goals" element={<GoalsPage />} />
+              <Route path="/fire" element={<FirePlanningPage />} />
               <Route path="/members" element={<MembersPage />} />
               <Route path="/settings" element={<SettingsPage />} />
               <Route path="*" element={<Navigate to="/" replace />} />

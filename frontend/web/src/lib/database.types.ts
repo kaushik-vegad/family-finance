@@ -1032,6 +1032,53 @@ export interface Database {
         }
         Relationships: []
       }
+      fire_plans: {
+        Row: {
+          id: string
+          household_id: string
+          plan_scope: PlanScope
+          owner_user_id: string | null
+          currency_code: string
+          monthly_expenses_minor: number
+          current_corpus_minor: number
+          monthly_investment_minor: number
+          expected_return_percent: number
+          inflation_percent: number
+          withdrawal_rate_percent: number
+          annual_investment_step_up_percent: number
+          created_by: string
+          created_at: string
+          updated_at: string
+        }
+        Insert: {
+          id?: string
+          household_id: string
+          plan_scope?: PlanScope
+          owner_user_id?: string | null
+          currency_code: string
+          monthly_expenses_minor?: number
+          current_corpus_minor?: number
+          monthly_investment_minor?: number
+          expected_return_percent?: number
+          inflation_percent?: number
+          withdrawal_rate_percent?: number
+          annual_investment_step_up_percent?: number
+          created_by: string
+          created_at?: string
+          updated_at?: string
+        }
+        Update: {
+          monthly_expenses_minor?: number
+          current_corpus_minor?: number
+          monthly_investment_minor?: number
+          expected_return_percent?: number
+          inflation_percent?: number
+          withdrawal_rate_percent?: number
+          annual_investment_step_up_percent?: number
+          updated_at?: string
+        }
+        Relationships: []
+      }
       fx_rates: {
         Row: {
           rate_date: string
