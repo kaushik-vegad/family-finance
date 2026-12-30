@@ -1,3 +1,4 @@
+
 import '../theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -34,7 +35,10 @@ class MetricCard extends StatelessWidget {
                   const SizedBox(height: 5),
                   Text(value,
                       style: const TextStyle(
-                          fontSize: 19, fontWeight: FontWeight.w800),
+                        fontSize: 19,
+                        fontWeight: FontWeight.w800,
+                        fontFeatures: [FontFeature.tabularFigures()],
+                      ),
                       overflow: TextOverflow.ellipsis)
                 ])),
           ]),

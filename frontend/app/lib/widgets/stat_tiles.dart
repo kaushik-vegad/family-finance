@@ -2,6 +2,7 @@
 // everywhere: three to a row on a phone, four on a wider screen, every tile
 // in a row the same height, so nothing sits out of line.
 
+
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/app_theme.dart';
@@ -130,6 +131,7 @@ class _Tile extends StatelessWidget {
                 fontSize: 16,
                 fontWeight: FontWeight.w800,
                 color: tile.color,
+                fontFeatures: const [FontFeature.tabularFigures()],
               ),
             ),
           ),
@@ -149,6 +151,7 @@ class _Tile extends StatelessWidget {
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: AppColors.outline.withValues(alpha: 0.9)),
         boxShadow: appCardShadow,
       ),
       child: Material(

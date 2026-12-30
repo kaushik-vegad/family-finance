@@ -431,26 +431,28 @@ class _RemindersScreenState extends State<RemindersScreen> {
     Widget primary(String label, VoidCallback? onTap) => FilledButton(
           onPressed: _busy ? null : onTap,
           style: FilledButton.styleFrom(
-            minimumSize: const Size(0, 32),
-            padding: const EdgeInsets.symmetric(horizontal: 12),
+            minimumSize: const Size(0, 40),
+            tapTargetSize: MaterialTapTargetSize.padded,
+            padding: const EdgeInsets.symmetric(horizontal: 14),
             textStyle:
-                const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5),
+                const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
             shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(10)),
+                borderRadius: BorderRadius.circular(12)),
           ),
           child: Text(label),
         );
     Widget secondary(String label, VoidCallback? onTap) => OutlinedButton(
           onPressed: _busy ? null : onTap,
           style: OutlinedButton.styleFrom(
-            minimumSize: const Size(0, 32),
-            padding: const EdgeInsets.symmetric(horizontal: 12),
+            minimumSize: const Size(0, 40),
+            tapTargetSize: MaterialTapTargetSize.padded,
+            padding: const EdgeInsets.symmetric(horizontal: 14),
             foregroundColor: AppColors.ink,
             textStyle:
-                const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5),
+                const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
             side: const BorderSide(color: Color(0xFFD9D6F3)),
             shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(10)),
+                borderRadius: BorderRadius.circular(12)),
           ),
           child: Text(label),
         );
@@ -545,8 +547,8 @@ class _RemindersScreenState extends State<RemindersScreen> {
                     style:
                         TextStyle(fontSize: 12.5, color: AppColors.inkSoft)),
                 if (actions.isNotEmpty) ...[
-                  const SizedBox(height: 8),
-                  Wrap(spacing: 6, runSpacing: 6, children: actions),
+                  const SizedBox(height: 10),
+                  Wrap(spacing: 8, runSpacing: 8, children: actions),
                 ],
               ],
             ),
