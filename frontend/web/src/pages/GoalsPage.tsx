@@ -26,7 +26,12 @@ import type {
   PlanScope,
 } from '../lib/database.types'
 import { shiftIsoDate, todayIstIso } from '../lib/dateUtils'
-import { setGoalInvestment } from '../lib/investmentRules'
+import {
+  accruedValueMinor,
+  latestValuations,
+  setGoalInvestment,
+  useWorkspaceInvestments,
+} from '../lib/investmentRules'
 import { currencySymbol, formatMoney } from '../lib/moneyFormat'
 import { supabase } from '../lib/supabase'
 import { useWorkspaceAccounts, type AccountBalanceRow } from '../lib/workspaceData'
@@ -951,8 +956,9 @@ export function GoalsPage() {
 
   const workspaceId = activeWorkspace?.id
   const baseCurrency = activeWorkspace?.base_currency ?? 'INR'
-  const planScope: PlanScope =
-    activeWorkspace?.workspace_type === 'personal' ? 'personal' : 'family'
+  const isFamilyWorkspace = activeWorkspace?.workspace_type === 'family'
+  const [familyScopeChoice, setFamilyScopeChoice] = useState<PlanScope>('family')
+  const planScope: PlanScope = isFamilyWorkspace ? familyScopeChoice : 'personal'
 
   const canEdit = memberRole !== null && memberRole !== 'viewer'
   const canDeleteFamily = memberRole === 'owner' || memberRole === 'admin'
@@ -1082,6 +1088,38 @@ export function GoalsPage() {
   const accountsQuery = useWorkspaceAccounts(workspaceId)
   const accounts = accountsQuery.data ?? []
 
+  const investmentAccountIds = useMemo(
+    () => accounts.filter((a) => a.account_type === 'investment').map((a) => a.id),
+    [accounts],
+  )
+  const investmentsQuery = useWorkspaceInvestments(workspaceId, investmentAccountIds)
+
+  const marketValueByAccountId = useMemo(() => {
+    const map = new Map<string, number>()
+    const data = investmentsQuery.data
+    if (!data || investmentAccountIds.length === 0) return map
+    const latest = latestValuations(data.valuations)
+    for (const [accountId, val] of latest.entries()) {
+      map.set(accountId, val.valueMinor)
+    }
+    const todayIso = todayIstIso()
+    for (const detail of data.details) {
+      if (detail.interest_rate_bps === null || detail.interest_rate_bps <= 0) continue
+      const acc = accounts.find((a) => a.id === detail.account_id)
+      const accrued = accruedValueMinor({
+        openingMinor: Number(acc?.opening_balance_minor ?? 0),
+        openingDate: detail.opening_date,
+        transfers: data.transfers[detail.account_id] ?? [],
+        rateBps: Number(detail.interest_rate_bps),
+        compounding: detail.compounding,
+        maturityDate: detail.maturity_date,
+        asOfIso: todayIso,
+      })
+      map.set(detail.account_id, accrued)
+    }
+    return map
+  }, [investmentsQuery.data, investmentAccountIds.length, accounts])
+
   const accountById = useMemo(() => {
     const map = new Map<string, AccountBalanceRow>()
     for (const account of accounts) {
@@ -1132,10 +1170,13 @@ export function GoalsPage() {
             putInMinor += Number(row.amount_minor ?? 0)
           }
         }
-        savedMinor = Math.max(
-          0,
-          baseSaved - putInMinor + Number(linkedAccount.current_balance_minor ?? 0),
-        )
+        // Matches Flutter dashboard_screen._marketValues override + goals_screen._savedOf.
+        const worthMinor =
+          linkedAccount.account_type === 'investment'
+            ? (marketValueByAccountId.get(linkedAccount.id) ??
+              Number(linkedAccount.current_balance_minor ?? 0))
+            : Number(linkedAccount.current_balance_minor ?? 0)
+        savedMinor = Math.max(0, baseSaved - putInMinor + worthMinor)
       }
 
       const targetMinor = Math.max(0, Number(goal.target_amount_minor ?? 0))
@@ -1161,7 +1202,7 @@ export function GoalsPage() {
         linkedAccount,
       }
     })
-  }, [goalsQuery.data, baseCurrency, planScope, contributionsByGoal, accountById])
+  }, [goalsQuery.data, baseCurrency, planScope, contributionsByGoal, accountById, marketValueByAccountId])
 
   const totals = useMemo(() => {
     let totalSavedMinor = 0
@@ -1393,6 +1434,33 @@ export function GoalsPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          {isFamilyWorkspace && (
+            <div
+              role="tablist"
+              aria-label="Goals scope"
+              className="inline-flex items-center rounded-full border border-outline bg-white p-1 shadow-xs"
+            >
+              {(['family', 'personal'] as const).map((scope) => {
+                const selected = planScope === scope
+                return (
+                  <button
+                    key={scope}
+                    type="button"
+                    role="tab"
+                    aria-selected={selected}
+                    onClick={() => setFamilyScopeChoice(scope)}
+                    className={`rounded-full px-3 py-1 text-xs font-semibold transition ${
+                      selected
+                        ? 'gradient-primary text-white shadow-xs'
+                        : 'text-ink-soft hover:text-ink'
+                    }`}
+                  >
+                    {scope === 'family' ? 'Family' : 'Personal'}
+                  </button>
+                )
+              })}
+            </div>
+          )}
           {canEdit ? (
             <button
               type="button"

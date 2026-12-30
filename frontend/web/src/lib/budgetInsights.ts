@@ -227,3 +227,78 @@ export function realCarryOver(params: {
 
   return { carried: carry, spentElsewhere: elsewhere }
 }
+
+export type BudgetAlertLevel = 'onTrack' | 'near' | 'over'
+
+/** Exact port of `budgetAlertLevel()` in budget_insights.dart (80% near, 100% over). */
+export function budgetAlertLevel(spent: number, limit: number): BudgetAlertLevel {
+  if (limit <= 0) return 'onTrack'
+  if (spent >= limit) return 'over'
+  if (spent * 5 >= limit * 4) return 'near'
+  return 'onTrack'
+}
+
+export interface BudgetPace {
+  daysLeft: number
+  dailyAllowance: number
+  projected: number
+  willOverspend: boolean
+  hasProjection: boolean
+}
+
+/** Exact port of `budgetPace()` in budget_insights.dart. */
+export function budgetPace(params: {
+  monthYear: number
+  monthNumber: number
+  todayYear: number
+  todayMonth: number
+  todayDay: number
+  spent: number
+  limit: number
+  minDaysForProjection?: number
+}): BudgetPace | null {
+  const {
+    monthYear,
+    monthNumber,
+    todayYear,
+    todayMonth,
+    todayDay,
+    spent,
+    limit,
+    minDaysForProjection = 3,
+  } = params
+  if (monthYear !== todayYear || monthNumber !== todayMonth) return null
+  if (limit <= 0) return null
+
+  const totalDays = new Date(Date.UTC(monthYear, monthNumber, 0)).getUTCDate()
+  const daysLeft = totalDays - todayDay + 1
+  const remaining = limit - spent
+  const dailyAllowance = remaining <= 0 ? 0 : Math.floor(remaining / daysLeft)
+  const hasProjection = todayDay >= minDaysForProjection
+  const projected = Math.round((spent * totalDays) / todayDay)
+  const willOverspend = hasProjection && spent < limit && projected > limit
+
+  return {
+    daysLeft,
+    dailyAllowance,
+    projected,
+    willOverspend,
+    hasProjection,
+  }
+}
+
+/** Exact port of `budgetShortfall()` in budget_insights.dart. */
+export function budgetShortfall(params: {
+  leftInBudgets: number[]
+  spendableMinor: number
+  cardOwedMinor: number
+}): number {
+  let planned = 0
+  for (const left of params.leftInBudgets) {
+    if (left > 0) planned += left
+  }
+  const have = params.spendableMinor - params.cardOwedMinor
+  const short = planned - (have > 0 ? have : 0)
+  return short > 0 ? short : 0
+}
+

@@ -605,8 +605,9 @@ export function BudgetPage() {
 
   const workspaceId = activeWorkspace?.id
   const baseCurrency = activeWorkspace?.base_currency ?? 'INR'
-  const planScope: PlanScope =
-    activeWorkspace?.workspace_type === 'personal' ? 'personal' : 'family'
+  const isFamilyWorkspace = activeWorkspace?.workspace_type === 'family'
+  const [familyScopeChoice, setFamilyScopeChoice] = useState<PlanScope>('family')
+  const planScope: PlanScope = isFamilyWorkspace ? familyScopeChoice : 'personal'
 
   const currentMonth = useMemo(() => currentMonthStartIst(), [])
   const [selectedMonth, setSelectedMonth] = useState<Date>(() => currentMonthStartIst())
@@ -1138,6 +1139,33 @@ export function BudgetPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          {isFamilyWorkspace && (
+            <div
+              role="tablist"
+              aria-label="Budget scope"
+              className="inline-flex items-center rounded-full border border-outline bg-white p-1 shadow-xs"
+            >
+              {(['family', 'personal'] as const).map((scope) => {
+                const selected = planScope === scope
+                return (
+                  <button
+                    key={scope}
+                    type="button"
+                    role="tab"
+                    aria-selected={selected}
+                    onClick={() => setFamilyScopeChoice(scope)}
+                    className={`rounded-full px-3 py-1 text-xs font-semibold transition ${
+                      selected
+                        ? 'gradient-primary text-white shadow-xs'
+                        : 'text-ink-soft hover:text-ink'
+                    }`}
+                  >
+                    {scope === 'family' ? 'Family' : 'Personal'}
+                  </button>
+                )
+              })}
+            </div>
+          )}
           <div className="inline-flex items-center gap-1 rounded-full border border-outline bg-white p-1 shadow-xs">
             <button
               type="button"
