@@ -767,26 +767,28 @@ class _GoalsScreenState extends State<GoalsScreen> {
             ? FilledButton(
                 onPressed: onTap,
                 style: FilledButton.styleFrom(
-                  minimumSize: const Size(0, 34),
+                  minimumSize: const Size(0, 40),
+                  tapTargetSize: MaterialTapTargetSize.padded,
                   padding: const EdgeInsets.symmetric(horizontal: 14),
                   textStyle: const TextStyle(
                       fontWeight: FontWeight.w700, fontSize: 13),
                   shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(10)),
+                      borderRadius: BorderRadius.circular(12)),
                 ),
                 child: Text(label),
               )
             : OutlinedButton(
                 onPressed: onTap,
                 style: OutlinedButton.styleFrom(
-                  minimumSize: const Size(0, 34),
+                  minimumSize: const Size(0, 40),
+                  tapTargetSize: MaterialTapTargetSize.padded,
                   padding: const EdgeInsets.symmetric(horizontal: 14),
                   foregroundColor: AppColors.ink,
                   side: const BorderSide(color: Color(0xFFD9D6F3)),
                   textStyle: const TextStyle(
                       fontWeight: FontWeight.w700, fontSize: 13),
                   shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(10)),
+                      borderRadius: BorderRadius.circular(12)),
                 ),
                 child: Text(label),
               );
@@ -796,12 +798,13 @@ class _GoalsScreenState extends State<GoalsScreen> {
       child: Container(
         decoration: BoxDecoration(
           color: Colors.white,
-          borderRadius: BorderRadius.circular(20),
+          borderRadius: BorderRadius.circular(24),
+          border: Border.all(color: AppColors.outline.withValues(alpha: 0.9)),
           boxShadow: appCardShadow,
         ),
         child: Material(
           color: Colors.transparent,
-          borderRadius: BorderRadius.circular(20),
+          borderRadius: BorderRadius.circular(24),
           clipBehavior: Clip.antiAlias,
           child: InkWell(
             onTap: () => _openGoal(goal),
@@ -844,16 +847,22 @@ class _GoalsScreenState extends State<GoalsScreen> {
                     children: [
                       Text(_money(saved, currency: currency),
                           style: const TextStyle(
-                              fontWeight: FontWeight.w700, fontSize: 17)),
+                              fontWeight: FontWeight.w700,
+                              fontSize: 17,
+                              fontFeatures: [FontFeature.tabularFigures()])),
                       const SizedBox(width: 6),
                       Expanded(
                         child: Text('of ${_money(target, currency: currency)}',
                             style: const TextStyle(
-                                color: AppColors.inkSoft, fontSize: 12.5)),
+                                color: AppColors.inkSoft,
+                                fontSize: 12.5,
+                                fontFeatures: [FontFeature.tabularFigures()])),
                       ),
                       Text('$percent%',
                           style: const TextStyle(
-                              fontWeight: FontWeight.w700, fontSize: 13)),
+                              fontWeight: FontWeight.w700,
+                              fontSize: 13,
+                              fontFeatures: [FontFeature.tabularFigures()])),
                     ],
                   ),
                   const SizedBox(height: 8),
@@ -1056,7 +1065,8 @@ class _GoalsScreenState extends State<GoalsScreen> {
                     style: TextStyle(
                         fontWeight: FontWeight.w800,
                         fontSize: 16,
-                        color: color ?? AppColors.ink)),
+                        color: color ?? AppColors.ink,
+                        fontFeatures: const [FontFeature.tabularFigures()])),
               ),
             ],
           ),
@@ -1087,7 +1097,8 @@ class _GoalsScreenState extends State<GoalsScreen> {
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
             gradient: AppGradients.heroSoft,
-            borderRadius: BorderRadius.circular(20),
+            borderRadius: BorderRadius.circular(24),
+            border: Border.all(color: AppColors.outline.withValues(alpha: 0.9)),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -1340,7 +1351,7 @@ class _GoalsScreenState extends State<GoalsScreen> {
           if (_canDeleteMilestone(milestone))
             IconButton(
               tooltip: 'Delete milestone',
-              visualDensity: VisualDensity.compact,
+              constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
               onPressed: () => _deleteMilestone(milestone),
               icon: const Icon(Icons.close, size: 17),
             ),
@@ -1407,7 +1418,10 @@ class _GoalsScreenState extends State<GoalsScreen> {
                 padding: const EdgeInsets.all(18),
                 decoration: BoxDecoration(
                   gradient: AppGradients.heroSoft,
-                  borderRadius: BorderRadius.circular(22),
+                  borderRadius: BorderRadius.circular(24),
+                  border: Border.all(
+                      color: AppColors.outline.withValues(alpha: 0.9)),
+                  boxShadow: appCardShadow,
                 ),
                 child: Row(
                   children: [
@@ -1452,12 +1466,16 @@ class _GoalsScreenState extends State<GoalsScreen> {
                         ('family', 'Family'),
                       ])
                         Padding(
-                          padding: const EdgeInsets.only(right: 6),
+                          padding: const EdgeInsets.only(right: 8),
                           child: ChoiceChip(
                             label: Text(label),
                             selected: _planScope == key,
                             showCheckmark: false,
                             selectedColor: AppColors.violet,
+                            materialTapTargetSize:
+                                MaterialTapTargetSize.padded,
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 10, vertical: 6),
                             labelStyle: TextStyle(
                               color: _planScope == key
                                   ? Colors.white
@@ -1482,7 +1500,12 @@ class _GoalsScreenState extends State<GoalsScreen> {
                         const SizedBox(width: 8),
                         Expanded(child: Text(_error!)),
                         TextButton(
-                            onPressed: _loadData, child: const Text('Retry')),
+                            style: TextButton.styleFrom(
+                              minimumSize: const Size(48, 42),
+                              tapTargetSize: MaterialTapTargetSize.padded,
+                            ),
+                            onPressed: _loadData,
+                            child: const Text('Retry')),
                       ],
                     ),
                   ),

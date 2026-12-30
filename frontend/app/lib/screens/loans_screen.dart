@@ -656,9 +656,13 @@ class _LoansScreenState extends State<LoansScreen> {
       return da.compareTo(db);
     }
 
-    final owing = [
+    final bankLoans = [
       for (final l in active)
-        if (l.kind == LoanKind.bankLoan || l.kind == LoanKind.cardEmi) l,
+        if (l.kind == LoanKind.bankLoan) l,
+    ]..sort(byDue);
+    final cardEmis = [
+      for (final l in active)
+        if (l.kind == LoanKind.cardEmi) l,
     ]..sort(byDue);
     final borrowed = [
       for (final l in active)
@@ -689,6 +693,7 @@ class _LoansScreenState extends State<LoansScreen> {
                     alignment: Alignment.centerLeft,
                     child: DropdownButton<String>(
                       value: currency,
+                      itemHeight: 48,
                       items: [
                         for (final c in currencies)
                           DropdownMenuItem(value: c, child: Text(c)),
@@ -701,11 +706,15 @@ class _LoansScreenState extends State<LoansScreen> {
                 _emptyCard()
               else ...[
                 _totalsRow(totals, currency),
-                const SizedBox(height: 12),
+                const SizedBox(height: 14),
                 SizedBox(
                   width: double.infinity,
                   child: SegmentedButton<bool>(
                     showSelectedIcon: false,
+                    style: SegmentedButton.styleFrom(
+                      minimumSize: const Size(0, 44),
+                      tapTargetSize: MaterialTapTargetSize.padded,
+                    ),
                     segments: [
                       ButtonSegment(
                           value: false,
@@ -729,12 +738,44 @@ class _LoansScreenState extends State<LoansScreen> {
                     ),
                   for (final l in finished) _loanCard(l, today),
                 ] else ...[
-                if (owing.isNotEmpty || borrowed.isNotEmpty) ...[
-                  _sectionTitle('You owe'),
-                  for (final l in [...owing, ...borrowed]) _loanCard(l, today),
+                if (bankLoans.isNotEmpty) ...[
+                  _sectionTitle(
+                    'Bank loans',
+                    count: bankLoans.length,
+                    icon: Icons.account_balance_outlined,
+                    iconBackground: const Color(0xFFF3EEFF),
+                    iconColor: AppColors.violet,
+                  ),
+                  for (final l in bankLoans) _loanCard(l, today),
+                ],
+                if (cardEmis.isNotEmpty) ...[
+                  _sectionTitle(
+                    'Credit card EMIs',
+                    count: cardEmis.length,
+                    icon: Icons.credit_card_rounded,
+                    iconBackground: const Color(0xFFFCE7F3),
+                    iconColor: AppColors.pinkText,
+                  ),
+                  for (final l in cardEmis) _loanCard(l, today),
+                ],
+                if (borrowed.isNotEmpty) ...[
+                  _sectionTitle(
+                    'Borrowed',
+                    count: borrowed.length,
+                    icon: Icons.person_outline_rounded,
+                    iconBackground: const Color(0xFFFEF3C7),
+                    iconColor: const Color(0xFFB45309),
+                  ),
+                  for (final l in borrowed) _loanCard(l, today),
                 ],
                 if (lent.isNotEmpty) ...[
-                  _sectionTitle('Owed to you'),
+                  _sectionTitle(
+                    'Owed to you',
+                    count: lent.length,
+                    icon: Icons.south_west_rounded,
+                    iconBackground: const Color(0xFFE0F2FE),
+                    iconColor: AppColors.skyText,
+                  ),
                   for (final l in lent) _loanCard(l, today),
                 ],
                 if (active.isNotEmpty)
@@ -814,7 +855,9 @@ class _LoansScreenState extends State<LoansScreen> {
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
         gradient: AppGradients.heroSoft,
-        borderRadius: BorderRadius.circular(22),
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: AppColors.outline.withValues(alpha: 0.9)),
+        boxShadow: appCardShadow,
       ),
       child: Row(
         children: [
@@ -828,11 +871,64 @@ class _LoansScreenState extends State<LoansScreen> {
     );
   }
 
-  Widget _sectionTitle(String text) {
+  Widget _sectionTitle(
+    String text, {
+    int? count,
+    IconData? icon,
+    Color? iconBackground,
+    Color? iconColor,
+  }) {
     return Padding(
-      padding: const EdgeInsets.only(top: 18, bottom: 10, left: 4),
-      child: Text(text,
-          style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
+      padding: const EdgeInsets.only(top: 18, bottom: 10, left: 2, right: 2),
+      child: Row(
+        children: [
+          if (icon != null) ...[
+            Container(
+              width: 28,
+              height: 28,
+              decoration: BoxDecoration(
+                color: iconBackground ?? const Color(0xFFF3EEFF),
+                borderRadius: BorderRadius.circular(9),
+              ),
+              child: Icon(
+                icon,
+                size: 16,
+                color: iconColor ?? AppColors.violet,
+              ),
+            ),
+            const SizedBox(width: 8),
+          ],
+          Expanded(
+            child: Text(
+              text,
+              style: const TextStyle(
+                fontWeight: FontWeight.w700,
+                fontSize: 15.5,
+                color: AppColors.ink,
+              ),
+            ),
+          ),
+          if (count != null)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF3EEFF),
+                borderRadius: BorderRadius.circular(999),
+                border: Border.all(
+                    color: AppColors.outline.withValues(alpha: 0.9)),
+              ),
+              child: Text(
+                '$count',
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.violet,
+                  fontFeatures: [FontFeature.tabularFigures()],
+                ),
+              ),
+            ),
+        ],
+      ),
     );
   }
 
@@ -921,13 +1017,13 @@ class _LoansScreenState extends State<LoansScreen> {
       child: Container(
         decoration: BoxDecoration(
           color: Colors.white,
-          borderRadius: BorderRadius.circular(20),
+          borderRadius: BorderRadius.circular(24),
           border: Border.all(color: AppColors.outline.withValues(alpha: 0.9)),
           boxShadow: appCardShadow,
         ),
         child: Material(
           color: Colors.transparent,
-          borderRadius: BorderRadius.circular(20),
+          borderRadius: BorderRadius.circular(24),
           clipBehavior: Clip.antiAlias,
           child: InkWell(
             onTap: () => _openDetails(loan),
@@ -978,7 +1074,9 @@ class _LoansScreenState extends State<LoansScreen> {
                             Text(
                               'of ${_money(loan.principalMinor, loan.currencyCode)}',
                               style: const TextStyle(
-                                  color: AppColors.inkSoft, fontSize: 12),
+                                  color: AppColors.inkSoft,
+                                  fontSize: 12,
+                                  fontFeatures: [FontFeature.tabularFigures()]),
                             ),
                         ],
                       ),

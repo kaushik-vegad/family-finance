@@ -195,6 +195,7 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
   Map<String, List<HoldingTransfer>> _transfers = {};
   String? _currency;
   bool _showClosed = false;
+  String? _assetFilter;
 
   bool get _canEdit => widget.role != 'viewer';
   DateTime get _today => forecastDate(DateTime.now());
@@ -781,6 +782,19 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
         if (h.isClosed) h,
     ];
     final portfolio = combineStats([for (final h in active) h.stats]);
+    final assetTypes = <String>{for (final h in active) h.assetType}.toList()
+      ..sort();
+    final selectedType =
+        assetTypes.contains(_assetFilter) ? _assetFilter : null;
+    final visibleActive = selectedType == null
+        ? active
+        : [
+            for (final h in active)
+              if (h.assetType == selectedType) h,
+          ];
+    final hasMutualFunds = _canEdit &&
+        _details.any(
+            (row) => (row['mf_scheme_code']?.toString() ?? '').isNotEmpty);
 
     return Center(
       child: ConstrainedBox(
@@ -795,23 +809,6 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
                 subtitle: 'What you have put in and what it is worth.',
               ),
               const SizedBox(height: 14),
-              if (_canEdit &&
-                  _details.any((row) =>
-                      (row['mf_scheme_code']?.toString() ?? '').isNotEmpty))
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 12),
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    child: OutlinedButton.icon(
-                      onPressed:
-                          _refreshing ? null : () => _refreshNavs(manual: true),
-                      icon: const Icon(Icons.refresh, size: 18),
-                      label: Text(_refreshing
-                          ? 'Updating NAVs...'
-                          : 'Update mutual fund NAVs'),
-                    ),
-                  ),
-                ),
               if (currencies.length > 1)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 12),
@@ -819,11 +816,15 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
                     alignment: Alignment.centerLeft,
                     child: DropdownButton<String>(
                       value: currency,
+                      itemHeight: 48,
                       items: [
                         for (final c in currencies)
                           DropdownMenuItem(value: c, child: Text(c)),
                       ],
-                      onChanged: (value) => setState(() => _currency = value),
+                      onChanged: (value) => setState(() {
+                        _currency = value;
+                        _assetFilter = null;
+                      }),
                     ),
                   ),
                 ),
@@ -831,27 +832,158 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
                 _emptyCard()
               else ...[
                 _summary(portfolio, currency),
+                if (_canEdit || assetTypes.length > 1) ...[
+                  const SizedBox(height: 14),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      if (_canEdit)
+                        ActionChip(
+                          avatar: const Icon(Icons.add_rounded,
+                              size: 18, color: AppColors.violet),
+                          label: const Text(
+                            'Add investment',
+                            style: TextStyle(
+                              color: AppColors.violet,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          backgroundColor: const Color(0xFFF5F0FF),
+                          side: const BorderSide(color: Color(0xFFD9D0F8)),
+                          materialTapTargetSize:
+                              MaterialTapTargetSize.padded,
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 8, vertical: 6),
+                          onPressed: _busy ? null : _add,
+                        ),
+                      if (hasMutualFunds)
+                        ActionChip(
+                          avatar: Icon(
+                            Icons.refresh_rounded,
+                            size: 18,
+                            color: _refreshing
+                                ? AppColors.inkSoft
+                                : AppColors.violet,
+                          ),
+                          label: Text(
+                            _refreshing ? 'Updating NAVs...' : 'Update NAVs',
+                            style: TextStyle(
+                              color: _refreshing
+                                  ? AppColors.inkSoft
+                                  : AppColors.ink,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          backgroundColor: Colors.white,
+                          side: BorderSide(
+                              color:
+                                  AppColors.outline.withValues(alpha: 0.9)),
+                          materialTapTargetSize:
+                              MaterialTapTargetSize.padded,
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 8, vertical: 6),
+                          onPressed: _refreshing
+                              ? null
+                              : () => _refreshNavs(manual: true),
+                        ),
+                    ],
+                  ),
+                ],
+                if (assetTypes.length > 1) ...[
+                  const SizedBox(height: 10),
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.only(right: 8),
+                          child: ChoiceChip(
+                            label: const Text('All'),
+                            selected: selectedType == null,
+                            showCheckmark: false,
+                            selectedColor: AppColors.violet,
+                            side: BorderSide(
+                              color: selectedType == null
+                                  ? AppColors.violet
+                                  : AppColors.outline.withValues(alpha: 0.9),
+                            ),
+                            labelStyle: TextStyle(
+                              color: selectedType == null
+                                  ? Colors.white
+                                  : AppColors.inkSoft,
+                              fontWeight: FontWeight.w600,
+                            ),
+                            materialTapTargetSize:
+                                MaterialTapTargetSize.padded,
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 10, vertical: 6),
+                            onSelected: (_) =>
+                                setState(() => _assetFilter = null),
+                          ),
+                        ),
+                        for (final type in assetTypes)
+                          Padding(
+                            padding: const EdgeInsets.only(right: 8),
+                            child: ChoiceChip(
+                              label: Text(assetTypeLabel(type)),
+                              selected: selectedType == type,
+                              showCheckmark: false,
+                              selectedColor: AppColors.violet,
+                              side: BorderSide(
+                                color: selectedType == type
+                                    ? AppColors.violet
+                                    : AppColors.outline.withValues(alpha: 0.9),
+                              ),
+                              labelStyle: TextStyle(
+                                color: selectedType == type
+                                    ? Colors.white
+                                    : AppColors.inkSoft,
+                                fontWeight: FontWeight.w600,
+                              ),
+                              materialTapTargetSize:
+                                  MaterialTapTargetSize.padded,
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 10, vertical: 6),
+                              onSelected: (_) => setState(() => _assetFilter =
+                                  selectedType == type ? null : type),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 18),
                 if (active.isNotEmpty)
                   Padding(
                     padding: const EdgeInsets.fromLTRB(4, 0, 4, 10),
                     child: Row(
                       children: [
-                        const Expanded(
-                          child: Text('Your investments',
-                              style: TextStyle(
+                        Expanded(
+                          child: Text(
+                              selectedType == null
+                                  ? 'Your investments'
+                                  : assetTypeLabel(selectedType),
+                              style: const TextStyle(
                                   fontWeight: FontWeight.w800, fontSize: 17)),
                         ),
-                        Text('${active.length}',
+                        Text('${visibleActive.length}',
                             style: const TextStyle(
-                                color: AppColors.inkSoft, fontSize: 13)),
+                                color: AppColors.inkSoft,
+                                fontSize: 13,
+                                fontFeatures: [FontFeature.tabularFigures()])),
                       ],
                     ),
                   ),
-                for (final h in active) _holdingCard(h),
+                for (final h in visibleActive) _holdingCard(h),
                 if (closed.isNotEmpty) ...[
                   const SizedBox(height: 8),
                   TextButton.icon(
+                    style: TextButton.styleFrom(
+                      minimumSize: const Size(0, 44),
+                      tapTargetSize: MaterialTapTargetSize.padded,
+                    ),
                     onPressed: () => setState(() => _showClosed = !_showClosed),
                     icon: Icon(
                         _showClosed ? Icons.expand_less : Icons.expand_more),
@@ -929,30 +1061,92 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
           ),
         );
     return Container(
-      padding: const EdgeInsets.all(18),
+      padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
         gradient: AppGradients.heroSoft,
-        borderRadius: BorderRadius.circular(22),
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: AppColors.outline.withValues(alpha: 0.9)),
+        boxShadow: appCardShadow,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('Worth now',
-              style: TextStyle(color: AppColors.inkSoft, fontSize: 13)),
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            alignment: Alignment.centerLeft,
-            child: Text(_money(portfolio.currentMinor, currency),
-                style: const TextStyle(
-                    fontSize: 30,
-                    fontWeight: FontWeight.w800,
-                    fontFeatures: [FontFeature.tabularFigures()])),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('Worth now',
+                        style:
+                            TextStyle(color: AppColors.inkSoft, fontSize: 13)),
+                    const SizedBox(height: 2),
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Text(_money(portfolio.currentMinor, currency),
+                          style: const TextStyle(
+                              fontSize: 30,
+                              fontWeight: FontWeight.w800,
+                              color: AppColors.ink,
+                              fontFeatures: [FontFeature.tabularFigures()])),
+                    ),
+                    if (portfolio.unvaluedCount > 0)
+                      Text('${portfolio.unvaluedCount} without a value yet',
+                          style: const TextStyle(
+                              color: AppColors.inkSoft, fontSize: 12)),
+                  ],
+                ),
+              ),
+              if (rate != null) ...[
+                const SizedBox(width: 12),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.85),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                        color: AppColors.outline.withValues(alpha: 0.9)),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      const Text(
+                        'XIRR',
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 0.7,
+                          color: AppColors.inkSoft,
+                        ),
+                      ),
+                      Text(
+                        percentLabel(rate),
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w800,
+                          color: rate > 0
+                              ? _goodColor
+                              : rate < 0
+                                  ? _badColor
+                                  : AppColors.ink,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ],
           ),
-          if (portfolio.unvaluedCount > 0)
-            Text('${portfolio.unvaluedCount} without a value yet',
-                style:
-                    const TextStyle(color: AppColors.inkSoft, fontSize: 12)),
-          const SizedBox(height: 12),
+          const SizedBox(height: 14),
+          Divider(
+              height: 1,
+              thickness: 1,
+              color: Colors.white.withValues(alpha: 0.8)),
+          const SizedBox(height: 14),
           Row(
             children: [
               figure('Put in', _money(portfolio.netInvestedMinor, currency)),
@@ -960,10 +1154,7 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
                 'Gain',
                 _signedMoney(portfolio.gainMinor, currency),
                 color: _gainColor(portfolio.gainMinor),
-                note: [
-                  if (fraction != null) percentLabel(fraction),
-                  if (rate != null) '${percentLabel(rate)} a year',
-                ].join(' · '),
+                note: fraction != null ? '${percentLabel(fraction)} total' : null,
               ),
               figure('SIPs a month', _money(sipMonthly, currency),
                   note: activeSips == 0
@@ -1015,7 +1206,9 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
                       child: Text(
                         '${(e.value * 100 / total).round()}%',
                         textAlign: TextAlign.right,
-                        style: const TextStyle(fontSize: 13),
+                        style: const TextStyle(
+                            fontSize: 13,
+                            fontFeatures: [FontFeature.tabularFigures()]),
                       ),
                     ),
                   ],
@@ -1114,7 +1307,10 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
                                     ? (_isStale(h)
                                         ? _badColor
                                         : AppColors.inkSoft)
-                                    : _gainColor(gain))),
+                                    : _gainColor(gain),
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures()
+                                ])),
                       ],
                     ),
                   ],
