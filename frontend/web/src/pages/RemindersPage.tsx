@@ -15,6 +15,7 @@ import { useNavigate } from 'react-router-dom'
 import { useWorkspace, workspaceQueryKeys } from '../contexts/WorkspaceContext'
 import type { CardStatementSummaryRow, RecurringRow } from '../lib/analyticsRules'
 import { formatIsoDate, shiftIsoDate, todayIstIso } from '../lib/dateUtils'
+import { isLoanLiability } from '../lib/loanRules'
 import { formatMoney } from '../lib/moneyFormat'
 import {
   buildReminders,
@@ -144,7 +145,7 @@ export function RemindersPage() {
         currencyCode: acc?.currency_code ?? 'INR',
         isClosed: d.status === 'closed',
         isRepaid: balance >= 0,
-        isLiability: d.kind === 'loan',
+        isLiability: isLoanLiability(d.kind),
         hasInstalments: d.emi_minor !== null && d.emi_minor > 0,
         nextDueDateIso: d.next_due_date,
         emiMinor: d.emi_minor,
