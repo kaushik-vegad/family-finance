@@ -844,27 +844,29 @@ class _RecurringScreenState extends State<RecurringScreen> {
               Padding(
                 padding: const EdgeInsets.only(top: 8, left: 52),
                 child: Wrap(
-                  spacing: 6,
-                  runSpacing: 4,
+                  spacing: 8,
+                  runSpacing: 8,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     FilledButton(
                       onPressed: _busy ? null : () => _confirm(item),
                       style: FilledButton.styleFrom(
-                        minimumSize: const Size(0, 34),
+                        minimumSize: const Size(0, 40),
+                        tapTargetSize: MaterialTapTargetSize.padded,
                         padding: const EdgeInsets.symmetric(horizontal: 14),
                         shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(10)),
+                            borderRadius: BorderRadius.circular(12)),
                       ),
                       child: Text(item.autoPost ? 'Post now' : 'Enter amount'),
                     ),
                     OutlinedButton(
                       onPressed: _busy ? null : () => _skip(item),
                       style: OutlinedButton.styleFrom(
-                        minimumSize: const Size(0, 34),
+                        minimumSize: const Size(0, 40),
+                        tapTargetSize: MaterialTapTargetSize.padded,
                         padding: const EdgeInsets.symmetric(horizontal: 14),
                         shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(10)),
+                            borderRadius: BorderRadius.circular(12)),
                       ),
                       child: const Text('Skip'),
                     ),

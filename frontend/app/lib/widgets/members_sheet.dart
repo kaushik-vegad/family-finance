@@ -223,7 +223,8 @@ class _MembersSheetState extends State<MembersSheet> {
         padding: padding ?? const EdgeInsets.all(16),
         decoration: BoxDecoration(
           color: Colors.white,
-          borderRadius: BorderRadius.circular(20),
+          borderRadius: BorderRadius.circular(24),
+          border: Border.all(color: AppColors.outline.withValues(alpha: 0.9)),
           boxShadow: appCardShadow,
         ),
         child: child,
@@ -238,6 +239,7 @@ class _MembersSheetState extends State<MembersSheet> {
         selected: on,
         showCheckmark: false,
         selectedColor: AppColors.violet,
+        materialTapTargetSize: MaterialTapTargetSize.padded,
         labelStyle: TextStyle(
           color: on ? Colors.white : AppColors.ink,
           fontWeight: FontWeight.w600,
@@ -265,7 +267,9 @@ class _MembersSheetState extends State<MembersSheet> {
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
               gradient: AppGradients.heroSoft,
-              borderRadius: BorderRadius.circular(20),
+              borderRadius: BorderRadius.circular(24),
+              border:
+                  Border.all(color: AppColors.outline.withValues(alpha: 0.9)),
             ),
             child: Row(
               children: [

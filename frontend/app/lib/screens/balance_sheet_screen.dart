@@ -226,15 +226,23 @@ class _BalanceSheetScreenState extends State<BalanceSheetScreen> {
                               Text(
                                 _money(balance, absolute: isLiability),
                                 style: TextStyle(
-                                    color: color,
-                                    fontWeight: FontWeight.w700,
-                                    fontSize: 15),
+                                  color: color,
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 15,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
                               ),
                               const SizedBox(height: 3),
                               Text('${(share * 100).round()}% of total',
                                   style: const TextStyle(
-                                      color: AppColors.inkSoft,
-                                      fontSize: 11)),
+                                    color: AppColors.inkSoft,
+                                    fontSize: 11,
+                                    fontFeatures: [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  )),
                             ],
                           ),
                         ],

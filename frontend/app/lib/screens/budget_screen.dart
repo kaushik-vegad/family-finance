@@ -579,7 +579,10 @@ class _BudgetScreenState extends State<BudgetScreen> {
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
           color: const Color(0xFFFEF3C7),
-          borderRadius: BorderRadius.circular(18),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(
+            color: const Color(0xFFF59E0B).withValues(alpha: 0.35),
+          ),
         ),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -1168,7 +1171,8 @@ class _BudgetScreenState extends State<BudgetScreen> {
                     TextButton(
                       style: TextButton.styleFrom(
                         foregroundColor: Colors.white,
-                        visualDensity: VisualDensity.compact,
+                        minimumSize: const Size(0, 40),
+                        tapTargetSize: MaterialTapTargetSize.padded,
                       ),
                       onPressed: _editIncomePlan,
                       child: Text(planned == null ? 'Set plan' : 'Edit plan'),
@@ -1737,15 +1741,18 @@ class _BudgetScreenState extends State<BudgetScreen> {
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
               Text(_money(item.amount),
-                  style: const TextStyle(fontWeight: FontWeight.w700)),
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w700,
+                    fontFeatures: [FontFeature.tabularFigures()],
+                  )),
               if (_canEdit && !transfer && suggestion > 0)
                 Padding(
-                  padding: const EdgeInsets.only(top: 2),
+                  padding: const EdgeInsets.only(top: 4),
                   child: OutlinedButton(
                     style: OutlinedButton.styleFrom(
-                      minimumSize: const Size(0, 32),
-                      padding: const EdgeInsets.symmetric(horizontal: 10),
-                      visualDensity: VisualDensity.compact,
+                      minimumSize: const Size(0, 40),
+                      tapTargetSize: MaterialTapTargetSize.padded,
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
                       textStyle: const TextStyle(
                           fontSize: 12.5, fontWeight: FontWeight.w600),
                     ),
@@ -2251,15 +2258,18 @@ class _BudgetScreenState extends State<BudgetScreen> {
                         const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
                     decoration: BoxDecoration(
                       color: Colors.white,
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: const Color(0xFFE1E6EF)),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: AppColors.outline.withValues(alpha: 0.9),
+                      ),
                     ),
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         IconButton(
                           tooltip: 'Previous month',
-                          visualDensity: VisualDensity.compact,
+                          constraints:
+                              const BoxConstraints(minWidth: 42, minHeight: 42),
                           onPressed: _loading ? null : () => _changeMonth(-1),
                           icon: const Icon(Icons.chevron_left),
                         ),
@@ -2268,7 +2278,8 @@ class _BudgetScreenState extends State<BudgetScreen> {
                                 fontWeight: FontWeight.w700, fontSize: 13)),
                         IconButton(
                           tooltip: 'Next month',
-                          visualDensity: VisualDensity.compact,
+                          constraints:
+                              const BoxConstraints(minWidth: 42, minHeight: 42),
                           onPressed: _loading ? null : () => _changeMonth(1),
                           icon: const Icon(Icons.chevron_right),
                         ),

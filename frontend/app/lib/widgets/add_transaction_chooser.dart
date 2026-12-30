@@ -16,7 +16,7 @@ Future<AddTransactionChoice?> showBillSourceChooser(
     showDragHandle: true,
     backgroundColor: Colors.white,
     shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(26))),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
     builder: (sheetContext) => SafeArea(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
@@ -158,11 +158,11 @@ Future<AddChoice?> showAddChooser(
     return Material(
       color: Colors.white,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(18),
-        side: const BorderSide(color: Color(0xFFEEEDF8)),
+        borderRadius: BorderRadius.circular(20),
+        side: BorderSide(color: AppColors.outline.withValues(alpha: 0.9)),
       ),
       child: InkWell(
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(20),
         onTap: () => Navigator.pop(ctx, AddChoice(kind)),
         child: Padding(
           padding: const EdgeInsets.all(14),
@@ -230,7 +230,9 @@ Future<AddChoice?> showAddChooser(
               ListTile(
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(16),
-                  side: const BorderSide(color: Color(0xFFEEEDF8)),
+                  side: BorderSide(
+                    color: AppColors.outline.withValues(alpha: 0.9),
+                  ),
                 ),
                 tileColor: Colors.white,
                 leading: const Icon(Icons.upload_file_outlined,
@@ -282,7 +284,10 @@ Future<AddChoice?> showAddChooser(
                         maxLines: 1, overflow: TextOverflow.ellipsis),
                     trailing: Text(
                       money(amount, row['currency_code']?.toString() ?? 'INR'),
-                      style: const TextStyle(fontWeight: FontWeight.w700),
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontFeatures: [FontFeature.tabularFigures()],
+                      ),
                     ),
                     onTap: () => Navigator.pop(
                         ctx, AddChoice('repeat', repeat: row)),

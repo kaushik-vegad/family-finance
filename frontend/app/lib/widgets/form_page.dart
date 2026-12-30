@@ -25,13 +25,15 @@ class FormPageHeader extends StatelessWidget {
         children: [
           Material(
             color: Colors.white,
-            shape: const CircleBorder(),
+            shape: CircleBorder(
+              side: BorderSide(color: AppColors.outline.withValues(alpha: 0.9)),
+            ),
             child: InkWell(
               customBorder: const CircleBorder(),
               onTap: () => Navigator.of(context).pop(),
               child: const SizedBox(
-                width: 40,
-                height: 40,
+                width: 42,
+                height: 42,
                 child: Icon(Icons.close_rounded, size: 20, color: AppColors.ink),
               ),
             ),
@@ -47,7 +49,8 @@ class FormPageHeader extends StatelessWidget {
           FilledButton(
             onPressed: onSave,
             style: FilledButton.styleFrom(
-              minimumSize: const Size(0, 38),
+              minimumSize: const Size(0, 42),
+              tapTargetSize: MaterialTapTargetSize.padded,
               padding: const EdgeInsets.symmetric(horizontal: 18),
               shape: const StadiumBorder(),
               textStyle:

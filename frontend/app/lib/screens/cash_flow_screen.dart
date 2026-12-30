@@ -698,11 +698,16 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
                       crossAxisAlignment: CrossAxisAlignment.end,
                       children: [
                         Text(_money(item.amount),
-                            style:
-                                const TextStyle(fontWeight: FontWeight.w700)),
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontFeatures: [FontFeature.tabularFigures()],
+                            )),
                         Text('${percentage.toStringAsFixed(1)}%',
-                            style: TextStyle(
-                                color: AppColors.inkSoft, fontSize: 11)),
+                            style: const TextStyle(
+                              color: AppColors.inkSoft,
+                              fontSize: 11,
+                              fontFeatures: [FontFeature.tabularFigures()],
+                            )),
                       ],
                     ),
                   ],
@@ -1115,9 +1120,9 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
                   const SizedBox(width: 8),
                   OutlinedButton.icon(
                     style: OutlinedButton.styleFrom(
-                      visualDensity: VisualDensity.compact,
-                      minimumSize: const Size(0, 36),
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      minimumSize: const Size(0, 40),
+                      tapTargetSize: MaterialTapTargetSize.padded,
+                      padding: const EdgeInsets.symmetric(horizontal: 14),
                       textStyle: const TextStyle(
                           fontWeight: FontWeight.w600, fontSize: 13.5),
                     ),

@@ -467,7 +467,10 @@ class _TransactionDetailsScreenState extends State<TransactionDetailsScreen> {
                   padding: const EdgeInsets.all(14),
                   decoration: BoxDecoration(
                     color: AppColors.negative.withValues(alpha: 0.08),
-                    borderRadius: BorderRadius.circular(18),
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(
+                      color: AppColors.negative.withValues(alpha: 0.2),
+                    ),
                   ),
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -1133,7 +1136,7 @@ class _TransactionDetailsScreenState extends State<TransactionDetailsScreen> {
         child: SoftCard(
           padding: EdgeInsets.zero,
           child: InkWell(
-            borderRadius: BorderRadius.circular(20),
+            borderRadius: BorderRadius.circular(24),
             onTap: onTap,
             child: SizedBox(
               height: 76,

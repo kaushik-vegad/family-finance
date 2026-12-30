@@ -460,7 +460,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
         decoration: BoxDecoration(
           border: last
               ? null
-              : const Border(bottom: BorderSide(color: AppColors.outline)),
+              : Border(
+                  bottom: BorderSide(
+                    color: AppColors.outline.withValues(alpha: 0.9),
+                  ),
+                ),
         ),
         child: Row(
           children: [
@@ -610,7 +614,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       ),
                     ),
                     TextButton(
-                        onPressed: _openProfile, child: const Text('Edit')),
+                        style: TextButton.styleFrom(
+                          minimumSize: const Size(48, 42),
+                          tapTargetSize: MaterialTapTargetSize.padded,
+                        ),
+                        onPressed: _openProfile,
+                        child: const Text('Edit')),
                   ],
                 ),
               ),

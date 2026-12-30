@@ -2134,7 +2134,11 @@ class _LoanDetailsDialogState extends State<_LoanDetailsDialog> {
                       padding: const EdgeInsets.all(18),
                       decoration: BoxDecoration(
                         gradient: AppGradients.heroSoft,
-                        borderRadius: BorderRadius.circular(22),
+                        borderRadius: BorderRadius.circular(24),
+                        border: Border.all(
+                          color: AppColors.outline.withValues(alpha: 0.9),
+                        ),
+                        boxShadow: appCardShadow,
                       ),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -2151,8 +2155,10 @@ class _LoanDetailsDialogState extends State<_LoanDetailsDialog> {
                             child: Text(
                                 _money(loan.outstandingMinor, currency),
                                 style: const TextStyle(
-                                    fontWeight: FontWeight.w800,
-                                    fontSize: 32)),
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 32,
+                                  fontFeatures: [FontFeature.tabularFigures()],
+                                )),
                           ),
                           Text(subline,
                               style: const TextStyle(
@@ -2380,7 +2386,8 @@ class _LoanDetailsDialogState extends State<_LoanDetailsDialog> {
                   if (widget.canEdit && !d.beforeApp && !loan.isClosed)
                     IconButton(
                       tooltip: 'Remove',
-                      visualDensity: VisualDensity.compact,
+                      constraints:
+                          const BoxConstraints(minWidth: 40, minHeight: 40),
                       icon: const Icon(Icons.close_rounded, size: 18),
                       onPressed: () => _removeDisbursement(d),
                     ),
