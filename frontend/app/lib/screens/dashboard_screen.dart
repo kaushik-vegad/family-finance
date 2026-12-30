@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show FontFeature;
 
 import '../models/money_format.dart';
 import 'package:material_ui/material_ui.dart';
@@ -2915,7 +2916,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final hero = Container(
       padding: const EdgeInsets.all(22),
       decoration: BoxDecoration(
-        gradient: AppGradients.hero,
+        gradient: AppGradients.heroDeep,
         borderRadius: BorderRadius.circular(28),
         boxShadow: const [
           BoxShadow(
@@ -2944,7 +2945,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   color: Colors.white,
                   fontSize: 34,
                   fontWeight: FontWeight.w700,
-                  letterSpacing: -0.4),
+                  letterSpacing: -0.4,
+                  fontFeatures: [FontFeature.tabularFigures()]),
             ),
           ),
           const SizedBox(height: 6),

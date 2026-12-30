@@ -1,3 +1,5 @@
+import 'dart:ui' show FontFeature;
+
 import '../models/account_rules.dart';
 import '../models/money_format.dart';
 import 'package:intl/intl.dart';
@@ -803,7 +805,8 @@ class _LoansScreenState extends State<LoansScreen> {
                     style: TextStyle(
                         fontWeight: FontWeight.w800,
                         fontSize: 17,
-                        color: color)),
+                        color: color,
+                        fontFeatures: const [FontFeature.tabularFigures()])),
               ),
             ],
           ),
@@ -920,6 +923,7 @@ class _LoansScreenState extends State<LoansScreen> {
         decoration: BoxDecoration(
           color: Colors.white,
           borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: AppColors.outline.withValues(alpha: 0.9)),
           boxShadow: appCardShadow,
         ),
         child: Material(
@@ -967,7 +971,9 @@ class _LoansScreenState extends State<LoansScreen> {
                                 : _money(
                                     loan.outstandingMinor, loan.currencyCode),
                             style: const TextStyle(
-                                fontWeight: FontWeight.w700, fontSize: 15),
+                                fontWeight: FontWeight.w700,
+                                fontSize: 15,
+                                fontFeatures: [FontFeature.tabularFigures()]),
                           ),
                           if (loan.principalMinor > 0)
                             Text(

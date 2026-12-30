@@ -102,9 +102,12 @@ ThemeData buildAppTheme() {
     cardTheme: CardThemeData(
       color: Colors.white,
       surfaceTintColor: Colors.transparent,
-      elevation: 2,
-      shadowColor: const Color(0x286366F1),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+      elevation: 0,
+      shadowColor: const Color(0x1A6366F1),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(24),
+        side: BorderSide(color: AppColors.outline.withValues(alpha: 0.9)),
+      ),
       margin: EdgeInsets.zero,
     ),
     dialogTheme: DialogThemeData(
@@ -253,6 +256,7 @@ class SoftCard extends StatelessWidget {
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: AppColors.outline.withValues(alpha: 0.9)),
         boxShadow: appCardShadow,
       ),
       // A tap inside shows on this, in front of the white; without it the

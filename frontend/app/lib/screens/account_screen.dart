@@ -4,6 +4,7 @@
 // accounts open here; loans and investments have pages of their own.
 
 import 'dart:async';
+import 'dart:ui' show FontFeature;
 
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
@@ -152,8 +153,9 @@ class _AccountScreenState extends State<AccountScreen> {
                       crossAxisAlignment: CrossAxisAlignment.end,
                       children: [
                         Text(_money(b.totalMinor),
-                            style:
-                                const TextStyle(fontWeight: FontWeight.w700)),
+                            style: const TextStyle(
+                                fontWeight: FontWeight.w700,
+                                fontFeatures: [FontFeature.tabularFigures()])),
                         Text(
                           switch (b.status) {
                             StatementStatus.paid => 'Paid',
@@ -685,7 +687,10 @@ class _AccountScreenState extends State<AccountScreen> {
                                 ? AppColors.positive
                                 : owed > 0
                                     ? AppColors.negative
-                                    : AppColors.ink)),
+                                    : AppColors.ink,
+                            fontFeatures: const [
+                              FontFeature.tabularFigures()
+                            ])),
                   ),
                 ],
               ),
@@ -768,7 +773,8 @@ class _AccountScreenState extends State<AccountScreen> {
               style: TextStyle(
                   fontSize: 32,
                   fontWeight: FontWeight.w800,
-                  color: _balance < 0 ? AppColors.negative : AppColors.ink)),
+                  color: _balance < 0 ? AppColors.negative : AppColors.ink,
+                  fontFeatures: const [FontFeature.tabularFigures()])),
         ),
         if (_type == 'cash')
           Row(
@@ -804,7 +810,8 @@ class _AccountScreenState extends State<AccountScreen> {
                     style: TextStyle(
                         fontWeight: FontWeight.w800,
                         fontSize: 15,
-                        color: color)),
+                        color: color,
+                        fontFeatures: const [FontFeature.tabularFigures()])),
               ),
             ],
           ),

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show FontFeature;
 
 import '../services/perf_log.dart';
 import '../models/money_format.dart';
@@ -918,7 +919,8 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
                     style: TextStyle(
                         fontWeight: FontWeight.w800,
                         fontSize: 15.5,
-                        color: color ?? AppColors.ink)),
+                        color: color ?? AppColors.ink,
+                        fontFeatures: const [FontFeature.tabularFigures()])),
               ),
               if (note != null)
                 Text(note,
@@ -943,7 +945,9 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
             alignment: Alignment.centerLeft,
             child: Text(_money(portfolio.currentMinor, currency),
                 style: const TextStyle(
-                    fontSize: 30, fontWeight: FontWeight.w800)),
+                    fontSize: 30,
+                    fontWeight: FontWeight.w800,
+                    fontFeatures: [FontFeature.tabularFigures()])),
           ),
           if (portfolio.unvaluedCount > 0)
             Text('${portfolio.unvaluedCount} without a value yet',
@@ -1100,7 +1104,9 @@ class _InvestmentsScreenState extends State<InvestmentsScreen> {
                       children: [
                         Text(_money(stats.currentMinor, h.currency),
                             style: const TextStyle(
-                                fontWeight: FontWeight.w700, fontSize: 15)),
+                                fontWeight: FontWeight.w700,
+                                fontSize: 15,
+                                fontFeatures: [FontFeature.tabularFigures()])),
                         const SizedBox(height: 2),
                         Text(gainText,
                             style: TextStyle(

@@ -1,3 +1,5 @@
+import 'dart:ui' show FontFeature;
+
 import '../models/money_format.dart';
 import 'package:intl/intl.dart';
 import '../theme/app_theme.dart';
@@ -586,7 +588,8 @@ class _RecurringScreenState extends State<RecurringScreen> {
                     style: TextStyle(
                         fontWeight: FontWeight.w800,
                         fontSize: 17,
-                        color: color)),
+                        color: color,
+                        fontFeatures: const [FontFeature.tabularFigures()])),
               ),
             ],
           ),
