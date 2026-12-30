@@ -24,6 +24,8 @@ export type PlanScope = 'personal' | 'family'
 export type BudgetGroup = 'fixed' | 'flexible' | 'occasional'
 export type GoalStatus = 'active' | 'paused' | 'completed'
 export type GoalContributionMethod = 'set_aside' | 'moved' | 'invested'
+export type RecurringFrequency = 'weekly' | 'monthly' | 'yearly'
+export type RecurringRunStatus = 'posted' | 'skipped'
 
 export interface Workspace {
   id: string
@@ -315,6 +317,122 @@ export interface Database {
             columns: ['account_id']
             isOneToOne: false
             referencedRelation: 'accounts'
+            referencedColumns: ['id']
+          },
+        ]
+      }
+      recurring_transactions: {
+        Row: {
+          id: string
+          household_id: string
+          transaction_type: TransactionType
+          account_id: string
+          transfer_account_id: string | null
+          amount_minor: number
+          currency_code: string
+          category_name: string
+          description: string | null
+          frequency: RecurringFrequency
+          interval_count: number
+          start_date: string
+          end_date: string | null
+          next_due_date: string
+          anchor_day: number
+          auto_post: boolean
+          is_active: boolean
+          step_up_bps: number | null
+          step_up_minor: number | null
+          step_up_from: string | null
+          created_by: string
+          created_at: string
+          updated_at: string
+        }
+        Insert: {
+          id?: string
+          household_id: string
+          transaction_type: TransactionType
+          account_id: string
+          transfer_account_id?: string | null
+          amount_minor: number
+          currency_code: string
+          category_name: string
+          description?: string | null
+          frequency: RecurringFrequency
+          interval_count?: number
+          start_date: string
+          end_date?: string | null
+          anchor_day?: number
+          auto_post?: boolean
+          step_up_bps?: number | null
+          step_up_minor?: number | null
+          step_up_from?: string | null
+          created_by: string
+        }
+        Update: {
+          amount_minor?: number
+          category_name?: string
+          description?: string | null
+          frequency?: RecurringFrequency
+          interval_count?: number
+          end_date?: string | null
+          auto_post?: boolean
+          is_active?: boolean
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'recurring_transactions_household_id_fkey'
+            columns: ['household_id']
+            isOneToOne: false
+            referencedRelation: 'households'
+            referencedColumns: ['id']
+          },
+          {
+            foreignKeyName: 'recurring_transactions_account_id_fkey'
+            columns: ['account_id']
+            isOneToOne: false
+            referencedRelation: 'accounts'
+            referencedColumns: ['id']
+          },
+          {
+            foreignKeyName: 'recurring_transactions_transfer_account_id_fkey'
+            columns: ['transfer_account_id']
+            isOneToOne: false
+            referencedRelation: 'accounts'
+            referencedColumns: ['id']
+          },
+        ]
+      }
+      recurring_transaction_runs: {
+        Row: {
+          id: string
+          recurring_id: string
+          household_id: string
+          occurrence_date: string
+          status: RecurringRunStatus
+          transaction_id: string | null
+          created_by: string | null
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          recurring_id: string
+          household_id: string
+          occurrence_date: string
+          status: RecurringRunStatus
+          transaction_id?: string | null
+          created_by?: string | null
+          created_at?: string
+        }
+        Update: {
+          status?: RecurringRunStatus
+          transaction_id?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'recurring_transaction_runs_recurring_id_fkey'
+            columns: ['recurring_id']
+            isOneToOne: false
+            referencedRelation: 'recurring_transactions'
             referencedColumns: ['id']
           },
         ]
@@ -661,6 +779,22 @@ export interface Database {
           p_entries: Json
         }
         Returns: number
+      }
+      post_due_recurring_transactions: {
+        Args: { p_household_id: string }
+        Returns: number
+      }
+      confirm_recurring_occurrence: {
+        Args: {
+          p_id: string
+          p_amount_minor?: number | null
+          p_expected_date?: string | null
+        }
+        Returns: string
+      }
+      skip_recurring_occurrence: {
+        Args: { p_id: string }
+        Returns: string
       }
     }
     Enums: Record<string, never>

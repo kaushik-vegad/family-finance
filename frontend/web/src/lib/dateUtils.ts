@@ -68,3 +68,74 @@ export function istDayOfMonth(now: Date = new Date()): number {
 export function daysInMonth(year: number, month: number): number {
   return new Date(Date.UTC(year, month, 0)).getUTCDate()
 }
+
+export function parseIsoDateParts(isoDate: string): { year: number; month: number; day: number } {
+  const clean = isoDate.length >= 10 ? isoDate.slice(0, 10) : isoDate
+  const [year, month, day] = clean.split('-').map(Number)
+  return { year, month, day }
+}
+
+/**
+ * Whole calendar days from `fromIso` to `toIso` (positive if `toIso` is later).
+ * Uses UTC midnights so local timezone/DST never shifts day counts.
+ */
+export function daysBetweenIso(fromIso: string, toIso: string): number {
+  const a = parseIsoDateParts(fromIso)
+  const b = parseIsoDateParts(toIso)
+  const msA = Date.UTC(a.year, a.month - 1, a.day)
+  const msB = Date.UTC(b.year, b.month - 1, b.day)
+  return Math.round((msB - msA) / 86_400_000)
+}
+
+/**
+ * True when `isoDate` is the final calendar day of its month (e.g., 28 Feb, 30 Apr, 31 Jan).
+ */
+export function isLastDayOfMonthIso(isoDate: string): boolean {
+  const { year, month, day } = parseIsoDateParts(isoDate)
+  return day === daysInMonth(year, month)
+}
+
+/**
+ * Shifts a `YYYY-MM-DD` date by `deltaMonths`, clamping to the end of shorter months
+ * (e.g., 2026-01-31 + 1 month -> 2026-02-28).
+ */
+export function addMonthsClampedIso(isoDate: string, deltaMonths: number, anchorDay?: number): string {
+  const { year, month, day } = parseIsoDateParts(isoDate)
+  const totalMonths = year * 12 + (month - 1) + deltaMonths
+  const targetYear = Math.floor(totalMonths / 12)
+  const targetMonth = (totalMonths % 12 + 12) % 12 + 1
+  const lastDay = daysInMonth(targetYear, targetMonth)
+  const targetDay = Math.min(anchorDay ?? day, lastDay)
+  return `${targetYear}-${String(targetMonth).padStart(2, '0')}-${String(targetDay).padStart(2, '0')}`
+}
+
+const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
+/**
+ * Formats a `YYYY-MM-DD` calendar date as `5 Jan 2026` (or `5 Jan` when `omitYear` is true).
+ */
+export function formatIsoDate(isoDate: string, options: { omitYear?: boolean } = {}): string {
+  const { year, month, day } = parseIsoDateParts(isoDate)
+  if (!Number.isFinite(year) || !Number.isFinite(month) || !Number.isFinite(day)) return isoDate
+  const mon = SHORT_MONTHS[month - 1] ?? ''
+  return options.omitYear ? `${day} ${mon}` : `${day} ${mon} ${year}`
+}
+
+/**
+ * Formats `YYYY-MM-DD` relative to `todayIso`: `Today`, `Tomorrow`, `Yesterday`, `5 Jan`, or `5 Jan 2028`.
+ */
+export function formatRelativeIstDay(isoDate: string, todayIso: string = todayIstIso()): string {
+  const diff = daysBetweenIso(todayIso, isoDate)
+  if (diff === 0) return 'Today'
+  if (diff === 1) return 'Tomorrow'
+  if (diff === -1) return 'Yesterday'
+  const sameYear = parseIsoDateParts(isoDate).year === parseIsoDateParts(todayIso).year
+  return formatIsoDate(isoDate, { omitYear: sameYear })
+}
+
+/**
+ * Returns `YYYY-MM` month key for an IST date (defaults to today in IST).
+ */
+export function currentMonthKeyIst(now: Date = new Date()): string {
+  return todayIstIso(now).slice(0, 7)
+}
