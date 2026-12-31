@@ -59,6 +59,14 @@ The reader (`lib/models/bill_parser.dart`) looks for:
   Nothing leaves the phone. Its total is used only when that amount is printed
   on the bill, and its products only when they add up to the total. The form
   says when the AI picked the total. Other phones carry on without it.
+- **Leaning photos.** Rows are straightened before prices are matched to names
+  (`levelPieces` in `lib/models/ocr_rows.dart`). Two or three degrees is enough
+  to move a price up a whole line.
+- **The table of taxes** ("GST Breakup Details") never gives products, and its
+  value before tax is never the total.
+- **Checked by arithmetic.** A round-off line, or cash and change, corrects the
+  total when the numbers printed on the bill agree. "GST included in total" and
+  "Total excluding GST" are never the total.
 - **Date.** Prefers "Invoice date", "Order date", "Booking date". Show dates,
   due dates, expiry dates and dates in the future are ignored.
 - **Shop.** Known names (DMart, Swiggy, Instamart, Zomato, Zepto, Blinkit,
