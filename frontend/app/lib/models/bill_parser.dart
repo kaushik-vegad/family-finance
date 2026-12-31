@@ -218,6 +218,8 @@ final _notTheTotal = RegExp(
     r'tal\s*(items?|qty|quantity|units?|savings?|saved|discount|tax(es)?|gst|cgst|sgst|igst|cess|points?|weight|mrp)|item\s*total|items\s*total|tax\s*total');
 final _tableHeading = RegExp(
     r'^(?!.*\bincl).*(\b(code|qty|quantity|price|rate|hsn|disc|[csi]?gst|cess)\b|%)');
+final _totalPriceLabel =
+    RegExp(r'^\W*(grand\s*|order\s*)?total\s*price\W*$');
 final _notAValueLine = RegExp(r'qty|pcs|\bnos\b|item|unit');
 final _idLine = RegExp(
     r'gstin|\bgst\s*no|\bcin\b|fssai|\btel\b|phone|\bmob|invoice\s*no|bill\s*no|order\s*(id|no)|\bhsn\b|barcode|\bpin\b|\bref\b');
@@ -299,7 +301,10 @@ _TotalResult _findTotal(List<String> lines, List<String> lower) {
     var values = _amountsIn(lines[i]);
     if (values.isEmpty) {
       // "Code % Net Amt GST Total" is the heading of a table, not a label.
-      if (_tableHeading.hasMatch(text)) continue;
+      // "Total price" alone on its line is a label all the same.
+      if (_tableHeading.hasMatch(text) && !_totalPriceLabel.hasMatch(text)) {
+        continue;
+      }
       // The label and its amount can be on separate lines.
       for (var j = i + 1; j < lines.length && j <= i + 2; j++) {
         final next = _amountsIn(lines[j]);
@@ -317,8 +322,9 @@ _TotalResult _findTotal(List<String> lines, List<String> lower) {
       score = 55;
     }
     // "Total items 6" misread: on a bill printed with paise, a total without
-    // them is only used when there is nothing better.
-    if (withPaise && !values.last.hasPaise) score -= 50;
+    // them is only used when there is nothing better. "Grand total 500" and
+    // the other clear labels keep their place: they are often rounded.
+    if (withPaise && score <= 60 && !values.last.hasPaise) score -= 50;
     found.add(_Candidate(score, i, values.last.minor));
   }
 
@@ -425,9 +431,15 @@ final _changeWords =
 /// then [chosen] is what was spent already.
 int? _totalBeforeChange(List<String> lines, List<String> lower, int chosen) {
   final printed = <int>{};
+  // The cash handed over is often printed without paise: "Cash 200".
+  final whole = <int>{};
   final change = <int>{};
   for (var i = 0; i < lines.length; i++) {
-    final amounts = _amountsIn(lines[i]).where((a) => a.hasPaise).toList();
+    final every = _amountsIn(lines[i]);
+    if (!_changeWords.hasMatch(lower[i])) {
+      whole.addAll([for (final amount in every) amount.minor]);
+    }
+    final amounts = every.where((a) => a.hasPaise).toList();
     if (amounts.isEmpty) continue;
     if (_changeWords.hasMatch(lower[i])) {
       change.add(amounts.last.minor);
@@ -437,7 +449,7 @@ int? _totalBeforeChange(List<String> lines, List<String> lower, int chosen) {
   }
   for (final back in change) {
     if (back <= 0 || back >= chosen) continue;
-    if (printed.contains(chosen + back)) return null;
+    if (whole.contains(chosen + back)) return null;
     if (printed.contains(chosen - back)) return chosen - back;
   }
   return null;

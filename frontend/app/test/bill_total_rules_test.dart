@@ -63,6 +63,30 @@ void main() {
     expect(read('Tea Stall\nTea 20\nTotal 20').totalMinor, 2000);
   });
 
+  test('a clear label wins even when its amount is rounded to rupees', () {
+    expectTotal(
+        'Hotel Sample\nPaneer Tikka   280.00\nButter Naan   196.19\n'
+        'Total   476.19\nCGST 2.5%   11.90\nSGST 2.5%   11.90\n'
+        'Grand Total   500',
+        50000);
+    expectTotal(
+        'Sample Pharmacy\nTablet A   45.60\nSyrup B   112.35\n'
+        'Total   157.95\nDiscount   7.95\nNet Payable   Rs. 150',
+        15000);
+  });
+
+  test('cash printed without paise is still the cash', () {
+    // 150.00 less 50.00 is 100.00, which is printed, but it is the book.
+    expectTotal(
+        'Shop\nBook   100.00\nPen   50.00\nTotal   150.00\nCash   200\n'
+        'Change   50.00',
+        15000);
+  });
+
+  test('"Total price" can stand on the line above its amount', () {
+    expectTotal('${items}Total Price\n98.00\nReward value   150.00', 9800);
+  });
+
   test('a value and its tax are parts of the total', () {
     expectTotal('${items}Total   98.00\nCode   Amount   GST\nTotal   93.33   4.67', 9800);
   });

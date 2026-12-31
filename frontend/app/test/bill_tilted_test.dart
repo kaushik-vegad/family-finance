@@ -20,7 +20,7 @@ const rows = <List<(double, String)>>[
   [(36, 'You have saved Rs. 268.83')],
   [(170, 'TAX INVOICE')],
   [(26, 'Date:17/10/2023 12:53:41'), (310, 'Bill No:20')],
-  [(26, 'Store:FRBS'), (117, 'Cashier :60712542'), (300, 'Pos No:R126')],
+  [(26, 'Store:FRBS'), (117, 'Cashier :10000001'), (300, 'Pos No:R126')],
   [(26, 'HSN Code'), (98, 'Item Description'), (222, 'Net Price'), (296, 'Qty'), (347, 'Value')],
   [(28, '1) CGST @ 0.00% SGST @ 0.00%')],
   [(28, '07101000'), (241, '150.00'), (311, '1'), (343, '150.00')],
@@ -48,7 +48,7 @@ const rows = <List<(double, String)>>[
   [(28, 'EVEREST GREEN PLASTIC LEMON SQUEEZER')],
   [(30, 'Items:10'), (292, 'Qty:10'), (350, '853.17')],
   [(31, 'Total Amount Paid'), (351, '853.17')],
-  [(31, 'PAYTM NEW x-6006-2310171275733'), (352, '853.17')],
+  [(31, 'PAYTM NEW x-0000-1000000000001'), (352, '853.17')],
   [(33, '(AMOUNT INCLUSIVE OF APPLICABLE TAXES)')],
   ...taxTable,
   [(36, 'ROne Card No.:700XXXX000 ROne Bal(Amount) :7.03')],
@@ -117,7 +117,7 @@ void main() {
     const mixed = '''
 SMART BAZAAR
 Date:17/10/2023 12:53:41
-PAYTM NEW x-6006-2310171275733
+PAYTM NEW x-0000-1000000000001
 853.17
 BST IND   Taxable   CaST   SEST   CESS   Total Amount
 1   244.05   0.00   0.00   439.45
