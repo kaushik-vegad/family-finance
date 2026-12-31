@@ -11,7 +11,7 @@ import 'dart:math' as math;
 /// A piece of text found in a photo, and the box it occupies.
 class OcrPiece {
   const OcrPiece(this.text, this.left, this.top, this.right, this.bottom,
-      {this.turn = 0});
+      {this.turn = 0, this.slope = 0});
 
   final String text;
   final double left;
@@ -23,6 +23,10 @@ class OcrPiece {
   /// upright. See [quarterTurn].
   final int turn;
 
+  /// How far the text drops for each step to the right once the photo is
+  /// upright; negative when it climbs. See [textSlope].
+  final double slope;
+
   double get centreY => (top + bottom) / 2;
   double get height => bottom - top;
 }
@@ -33,6 +37,45 @@ class OcrPiece {
 int quarterTurn(num dx, num dy) => dx.abs() >= dy.abs()
     ? (dx >= 0 ? 0 : 2)
     : (dy > 0 ? 1 : 3);
+
+/// How much text leans, when reading along it moves [dx] to the right and [dy]
+/// down on the photo, whichever way up the photo is.
+double textSlope(num dx, num dy) {
+  if (dx == 0 && dy == 0) return 0;
+  return dx.abs() >= dy.abs() ? dy / dx : -dx / dy;
+}
+
+/// The pieces as they would sit had the bill been held straight. A bill is
+/// often photographed leaning a little, and across a till roll two or three
+/// degrees is a whole line: each price then sits level with the name above its
+/// own. Long pieces show the lean best, so they count for more.
+List<OcrPiece> levelPieces(List<OcrPiece> pieces) {
+  final leaning = pieces.where((p) => p.right > p.left).toList()
+    ..sort((a, b) => a.slope.compareTo(b.slope));
+  final total = leaning.fold<double>(0, (t, p) => t + (p.right - p.left));
+  var slope = 0.0;
+  var passed = 0.0;
+  for (final piece in leaning) {
+    passed += piece.right - piece.left;
+    if (passed >= total / 2) {
+      slope = piece.slope;
+      break;
+    }
+  }
+  if (slope == 0) return pieces;
+  return [
+    for (final p in pieces) _levelled(p, slope),
+  ];
+}
+
+OcrPiece _levelled(OcrPiece p, double slope) {
+  final centre = p.centreY - slope * (p.left + p.right) / 2;
+  // The box round a leaning line is taller than its letters.
+  final height =
+      math.max(p.height - slope.abs() * (p.right - p.left), p.height * 0.3);
+  return OcrPiece(
+      p.text, p.left, centre - height / 2, p.right, centre + height / 2);
+}
 
 /// The pieces as they would sit had the photo been taken upright. The phone
 /// sometimes saves a photo sideways when it is held flat over a bill; the
@@ -51,9 +94,12 @@ List<OcrPiece> uprightPieces(List<OcrPiece> pieces) {
   return [
     for (final p in pieces)
       switch (turn) {
-        1 => OcrPiece(p.text, p.top, -p.right, p.bottom, -p.left),
-        2 => OcrPiece(p.text, -p.right, -p.bottom, -p.left, -p.top),
-        _ => OcrPiece(p.text, -p.bottom, p.left, -p.top, p.right),
+        1 => OcrPiece(p.text, p.top, -p.right, p.bottom, -p.left,
+            slope: p.slope),
+        2 => OcrPiece(p.text, -p.right, -p.bottom, -p.left, -p.top,
+            slope: p.slope),
+        _ => OcrPiece(p.text, -p.bottom, p.left, -p.top, p.right,
+            slope: p.slope),
       },
   ];
 }
@@ -62,7 +108,7 @@ List<OcrPiece> uprightPieces(List<OcrPiece> pieces) {
 /// to right. Pieces in the same row are separated by a wide gap, which is how
 /// the bill reader tells columns apart.
 String rowsFromPieces(List<OcrPiece> pieces) {
-  final usable = uprightPieces(pieces)
+  final usable = levelPieces(uprightPieces(pieces))
       .where((piece) => piece.text.trim().isNotEmpty && piece.height > 0)
       .toList()
     ..sort((a, b) => a.centreY.compareTo(b.centreY));

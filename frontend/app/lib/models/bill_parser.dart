@@ -202,17 +202,24 @@ List<_Amount> _amountsIn(String line) {
   return result;
 }
 
-final _subtotalWords = RegExp(r'sub\s*-?\s*total|taxable');
+// "GST included in total 2.43" and "Total excluding GST 41.42" name the total
+// but are not it.
+final _subtotalWords = RegExp(
+    r'sub\s*-?\s*total|taxable|total\s*includ(es|ed)\b|includ(ed|ing)\s*in\s*(the\s*)?total|\btotal\b.*\b(excl|excluding|excluded|exclusive|before\s*(tax|gst))\b');
 final _savingWords = RegExp(r'saving|saved|you\s+save');
 final _strongTotalWords = RegExp(
-    r'(card|cash|upi|wallet|net\s*banking)\s*payment|payment\s*by\s*(card|cash|upi)|amount\s*received|grand\s*total|net\s*payable|amount\s*payable|total\s*payable|payable\s*amount|amount\s*to\s*pay|\bto\s*pay\b|\bamount\s*due\b|\bbalance\s*due\b');
+    r'(card|cash|upi|wallet|net\s*banking)\s*payment|payment\s*by\s*(card|cash|upi)|amount\s*received|grand\s*total|net\s*payable|am(oun)?t\s*payable|total\s*payable|payable\s*amount|amount\s*to\s*pay|\bto\s*pay\b|\bamount\s*due\b|\bbalance\s*due\b');
 // The left edge of a till roll is often cut off in print, so "TOTAL AMOUNT"
 // can also come out as "OTAL AMOUNT" or "TAL AMOUNT".
 final _mediumTotalWords = RegExp(
-    r'invoice\s*(total|value|amount)|\bo?tal\s*(invoice\s*|bill\s*)?amount|order\s*total|total\s*amount|net\s*amount|net\s*total|bill\s*amount|bill\s*total|total\s*bill|amount\s*paid|total\s*paid|paid\s*amount|total\s*value|total\s*due');
+    r'invoice\s*(total|value|amount)|\bo?tal\s*(invoice\s*|bill\s*)?amount|order\s*total|total\s*am(oun)?t\b|nett?\s*am(oun)?t\b|nett?\s*total|bill\s*amount|bill\s*total|total\s*bill|am(oun)?t\s*paid|total\s*paid|paid\s*amount|total\s*value|total\s*due');
 final _plainTotalWord = RegExp(r'\b(t?o)?tal\b');
 final _notTheTotal = RegExp(
     r'tal\s*(items?|qty|quantity|units?|savings?|saved|discount|tax(es)?|gst|cgst|sgst|igst|cess|points?|weight|mrp)|item\s*total|items\s*total|tax\s*total');
+final _tableHeading = RegExp(
+    r'^(?!.*\bincl).*(\b(code|qty|quantity|price|rate|hsn|disc|[csi]?gst|cess)\b|%)');
+final _totalPriceLabel =
+    RegExp(r'^\W*(grand\s*|order\s*)?total\s*price\W*$');
 final _notAValueLine = RegExp(r'qty|pcs|\bnos\b|item|unit');
 final _idLine = RegExp(
     r'gstin|\bgst\s*no|\bcin\b|fssai|\btel\b|phone|\bmob|invoice\s*no|bill\s*no|order\s*(id|no)|\bhsn\b|barcode|\bpin\b|\bref\b');
@@ -232,6 +239,28 @@ final _ticketWords = RegExp(
 final _ticketDetail =
     RegExp(r'\btoll\b|\bkms?\b|distan|\bdriver\b|\bconductor\b');
 
+/// The heading of the table of taxes a supermarket prints under the bill.
+/// "GST IND" is often misread as "BST IND" or "6ST IND".
+final _taxTable = RegExp(
+    r'\b(\w[s8]t|tax)\s*break\s*-?\s*up|\b\wst\s*ind\b|\b(gst|tax|hsn)\s*summary|^(?!.*(item|description|product|particular|qty|quantity|hsn)).*taxable.*\b\w{1,2}st\b.*\bcess\b');
+
+/// The line where the table of taxes starts, or the number of lines when there
+/// is none. Its rows look like products and its first "total" is the value
+/// before tax, so neither may be read as if it stood on the bill itself.
+int _taxTableStart(List<String> lower) {
+  final at = lower.indexWhere(_taxTable.hasMatch);
+  return at < 0 ? lower.length : at;
+}
+
+/// "Total 810.17 21.50 21.50 0.00 853.17": value, taxes, and what they come
+/// to. Only then is the last amount of such a row certain to be the total.
+bool _addsUpToLast(List<_Amount> values) {
+  if (values.length < 3) return false;
+  final parts = values.take(values.length - 1);
+  final sum = parts.fold<int>(0, (t, v) => t + v.minor);
+  return (sum - values.last.minor).abs() <= 2;
+}
+
 class _Candidate {
   const _Candidate(this.score, this.line, this.minor);
   final int score;
@@ -248,6 +277,11 @@ class _TotalResult {
 
 _TotalResult _findTotal(List<String> lines, List<String> lower) {
   final found = <_Candidate>[];
+  final taxTable = _taxTableStart(lower);
+  final withPaise = lines
+          .where((line) => _amountsIn(line).any((amount) => amount.hasPaise))
+          .length >=
+      4;
 
   for (var i = 0; i < lines.length; i++) {
     final text = lower[i];
@@ -266,6 +300,11 @@ _TotalResult _findTotal(List<String> lines, List<String> lower) {
 
     var values = _amountsIn(lines[i]);
     if (values.isEmpty) {
+      // "Code % Net Amt GST Total" is the heading of a table, not a label.
+      // "Total price" alone on its line is a label all the same.
+      if (_tableHeading.hasMatch(text) && !_totalPriceLabel.hasMatch(text)) {
+        continue;
+      }
       // The label and its amount can be on separate lines.
       for (var j = i + 1; j < lines.length && j <= i + 2; j++) {
         final next = _amountsIn(lines[j]);
@@ -278,8 +317,26 @@ _TotalResult _findTotal(List<String> lines, List<String> lower) {
       }
     }
     if (values.isEmpty || values.last.minor <= 0) continue;
+    if (score == 60 && i >= taxTable) {
+      if (!_addsUpToLast(values)) continue;
+      score = 55;
+    }
+    // "Total items 6" misread: on a bill printed with paise, a total without
+    // them is only used when there is nothing better. "Grand total 500" and
+    // the other clear labels keep their place: they are often rounded.
+    if (withPaise && score <= 60 && !values.last.hasPaise) score -= 50;
     found.add(_Candidate(score, i, values.last.minor));
   }
+
+  // "Total 45.28 2.72" beside "Total 48.00": a value and its tax, which are
+  // the parts of a total and not the total.
+  final totals = {for (final item in found) item.minor};
+  found.removeWhere((item) {
+    final values = _amountsIn(lines[item.line]);
+    return values.length == 2 &&
+        values.every((value) => value.minor > 0) &&
+        totals.contains(values.first.minor + values.last.minor);
+  });
 
   if (found.isNotEmpty) {
     // Highest label wins; among equal labels the last one on the bill.
@@ -292,12 +349,15 @@ _TotalResult _findTotal(List<String> lines, List<String> lower) {
       if (!candidates.contains(item.minor)) candidates.add(item.minor);
     }
     _addBiggest(candidates, lines, lower);
-    final withFees = _totalAfterFees(lines, lower, found.first);
-    if (withFees != null) {
+    final chosen = found.first;
+    final better = _totalAfterFees(lines, lower, chosen) ??
+        _totalBeforeChange(lines, lower, chosen.minor) ??
+        _totalAfterRounding(lines, lower, chosen);
+    if (better != null) {
       candidates
-        ..remove(withFees)
-        ..insert(0, withFees);
-      return _TotalResult(withFees, candidates.take(6).toList(), false);
+        ..remove(better)
+        ..insert(0, better);
+      return _TotalResult(better, candidates.take(6).toList(), false);
     }
     return _TotalResult(
         found.first.minor, candidates.take(6).toList(), false);
@@ -320,6 +380,13 @@ _TotalResult _findTotal(List<String> lines, List<String> lower) {
     }
   }
   if (candidates.isEmpty) return const _TotalResult(null, [], false);
+  final spent = _totalBeforeChange(lines, lower, candidates.first);
+  if (spent != null) {
+    candidates
+      ..remove(spent)
+      ..insert(0, spent);
+    return _TotalResult(spent, candidates.take(6).toList(), false);
+  }
   return _TotalResult(candidates.first, candidates.take(6).toList(), true);
 }
 
@@ -353,6 +420,65 @@ int? _totalOfFares(List<String> lines) {
     total = (total ?? 0) + product;
   }
   return total;
+}
+
+final _changeWords =
+    RegExp(r'\bchange\b|\b(cash|amount|amt)\s*return(ed)?\b|\breturn(ed)?\s*(cash|amount|amt)\b');
+
+/// "Cash 100.00 / Change 20.50": when [chosen] is the money handed over, what
+/// was spent is that less the change. Returns it only when it is printed too,
+/// and never when [chosen] and the change make up a printed amount, because
+/// then [chosen] is what was spent already.
+int? _totalBeforeChange(List<String> lines, List<String> lower, int chosen) {
+  final printed = <int>{};
+  // The cash handed over is often printed without paise: "Cash 200".
+  final whole = <int>{};
+  final change = <int>{};
+  for (var i = 0; i < lines.length; i++) {
+    final every = _amountsIn(lines[i]);
+    if (!_changeWords.hasMatch(lower[i])) {
+      whole.addAll([for (final amount in every) amount.minor]);
+    }
+    final amounts = every.where((a) => a.hasPaise).toList();
+    if (amounts.isEmpty) continue;
+    if (_changeWords.hasMatch(lower[i])) {
+      change.add(amounts.last.minor);
+    } else {
+      printed.addAll([for (final amount in amounts) amount.minor]);
+    }
+  }
+  for (final back in change) {
+    if (back <= 0 || back >= chosen) continue;
+    if (whole.contains(chosen + back)) return null;
+    if (printed.contains(chosen - back)) return chosen - back;
+  }
+  return null;
+}
+
+final _smallAmount = RegExp(r'(?<!\d)\d?\.\d{2}(?!\d)');
+
+/// "Total 87.08 / Round off 0.02 / Net 87.10": the rounded amount, when it is
+/// printed below [chosen] and differs from it by exactly the rounding.
+int? _totalAfterRounding(
+    List<String> lines, List<String> lower, _Candidate chosen) {
+  final rounding = <int>{};
+  // Rounding printed above the total is in it already.
+  for (var i = chosen.line + 1; i < lines.length; i++) {
+    if (!lower[i].contains('round')) continue;
+    final match = _smallAmount.firstMatch(lines[i]);
+    final value = match == null ? null : double.tryParse('0${match.group(0)!}');
+    if (value != null) rounding.add((value * 100).round());
+  }
+  for (final by in rounding) {
+    if (by <= 0 || by > 100) continue;
+    for (var i = chosen.line + 1; i < lines.length; i++) {
+      if (_changeWords.hasMatch(lower[i])) continue;
+      for (final amount in _amountsIn(lines[i])) {
+        if ((amount.minor - chosen.minor).abs() == by) return amount.minor;
+      }
+    }
+  }
+  return null;
 }
 
 final _feeWords = RegExp(
@@ -390,6 +516,7 @@ bool _hasNoAmount(String lowerLine, {required bool onTicket}) =>
     _idLine.hasMatch(lowerLine) ||
     _addressLine.hasMatch(lowerLine) ||
     _versionNumber.hasMatch(lowerLine) ||
+    _changeWords.hasMatch(lowerLine) ||
     (onTicket && _ticketDetail.hasMatch(lowerLine));
 
 // Dates, times, and long numbers without commas or paise, which are codes.
@@ -553,6 +680,7 @@ const _brands = <_Brand>[
   _Brand('d mart', 'DMart', 'Groceries'),
   _Brand('d-mart', 'DMart', 'Groceries'),
   _Brand('reliance fresh', 'Reliance Fresh', 'Groceries'),
+  _Brand('smart bazaar', 'Smart Bazaar', 'Groceries'),
   _Brand('reliance smart', 'Reliance Smart', 'Groceries'),
   _Brand('amazon', 'Amazon', 'Shopping'),
   _Brand('flipkart', 'Flipkart', 'Shopping'),
@@ -795,7 +923,7 @@ int? _findTax(List<String> lines, List<String> lower, {int? totalMinor}) {
 final _numberedRow = RegExp(r'^\s*(\d{1,3})[.)]?\s+(.*\d.*)$');
 final _hsnPattern = RegExp(r'\b(\d{6,8})\b');
 final _skipItemWords = RegExp(
-    r'total|cashier|walk-?in|(c?redit|debit)\s*card|\*{3}|\b[csi]?gst\b|\btable\s*no|invoice|gstin|fssai|hsn|qty|amount|subtotal|discount|delivery|handling|round|payable|tax\s*invoice|place\s*of|date|order\s*no|bill\s*to|ship\s*to|page|signature|terms|declaration|thank',
+    r'total|cashier|walk-?in|(c?redit|debit)\s*card|\*{3}|\b[csi]?gst\b|\btable\s*no|\bstate\s*(name|code)|invoice|gstin|fssai|hsn|qty|amount|subtotal|discount|delivery|handling|round|payable|tax\s*invoice|place\s*of|date|order\s*no|bill\s*to|ship\s*to|page|signature|terms|declaration|thank',
     caseSensitive: false);
 
 /// What was bought, read from a bill.
@@ -814,6 +942,10 @@ final _skipItemWords = RegExp(
 /// do not, one of the two is wrong, and neither can say which.
 List<BillItem> findBillItems(List<String> lines,
     {int? totalMinor, bool totalIsGuess = false}) {
+  // Nothing in the table of taxes was bought.
+  final end = _taxTableStart([for (final line in lines) line.toLowerCase()]);
+  if (end < lines.length) lines = lines.sublist(0, end);
+
   // In a photo some rows can be missed. The ones that were read must not stand
   // for the whole bill, and no other reader understands this layout.
   final nameBelow = _nameBelowItems(lines);
@@ -910,13 +1042,20 @@ final _codeRow = RegExp(r'^\W*\d{5,14}\s+(\S.*)$');
 ///     83840004   149.00   1 PC   0.00   149.00
 ///     JR BOYS TOPS CORE / 61091000 / 141.90
 ///
-/// What was paid is the last figure of the first line, not the 141.90.
+/// What was paid is the last figure of the first line, not the 141.90. A
+/// supermarket prints the tax code first instead of a code of its own:
+///
+///     07101000   150.00   1   150.00
+///     BEST FARM FROZEN GREEN PEAS 1 kg
 List<BillItem> _nameBelowItems(List<String> lines) {
   final items = <BillItem>[];
   for (var i = 0; i + 1 < lines.length; i++) {
     final row = _codeRow.firstMatch(lines[i]);
     if (row == null) continue;
-    final figures = row.group(1)!;
+    // Among figures "49,00" can only be 49.00.
+    final figures = row.group(1)!.replaceAllMapped(
+        RegExp(r'(?<![\d,.])(\d{1,3}),(\d{2})(?![\d,.])'),
+        (m) => '${m[1]}.${m[2]}');
     // Only a unit such as "PC" may stand among the figures.
     if (figures.replaceAll(RegExp(r'[^A-Za-z]'), '').length > 4) continue;
     final amounts = _amountsIn(figures).where((a) => a.hasPaise).toList();
@@ -939,7 +1078,8 @@ List<BillItem> _nameBelowItems(List<String> lines) {
     items.add(BillItem(
       description: name,
       amountMinor: amounts.last.minor,
-      hsn: _hsnPattern.firstMatch(below)?.group(1),
+      hsn: _hsnPattern.firstMatch(below)?.group(1) ??
+          RegExp(r'^\W*(\d{8})\s').firstMatch(lines[i])?.group(1),
       category: _itemCategory(name),
     ));
   }
@@ -1197,6 +1337,8 @@ List<BillItem> _plainItems(List<String> lines) {
     final description = match
         .group(1)!
         .replaceAll(_danglingNumber, '')
+        // A tax code cut off at the edge: ")0902 TATA TEAGOLD".
+        .replaceFirst(RegExp(r'^\W*\d{4,8}\s+(?=[A-Za-z])'), '')
         .replaceAll(RegExp(r'\s+'), ' ')
         .trim();
     if (description.length < 3) continue;

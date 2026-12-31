@@ -39,6 +39,7 @@ Future<String> recognizeImageFile(String path, {int quarterTurns = 0}) async {
             line.boundingBox.right,
             line.boundingBox.bottom,
             turn: _turnOf(line),
+            slope: _slopeOf(line),
           ),
     ];
     return rowsFromPieces(pieces);
@@ -53,6 +54,13 @@ int _turnOf(TextLine line) {
   final corners = line.cornerPoints;
   if (corners.length < 2) return 0;
   return quarterTurn(
+      corners[1].x - corners[0].x, corners[1].y - corners[0].y);
+}
+
+double _slopeOf(TextLine line) {
+  final corners = line.cornerPoints;
+  if (corners.length < 2) return 0;
+  return textSlope(
       corners[1].x - corners[0].x, corners[1].y - corners[0].y);
 }
 
