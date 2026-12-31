@@ -39,6 +39,7 @@ import '../services/perf_log.dart';
 import '../services/reminder_alert_service.dart';
 import '../services/reminder_service.dart';
 import 'statement_import_screen.dart';
+import '../models/bill_ai.dart';
 import '../models/bill_category.dart';
 import '../models/bill_parser.dart'
     show BillItem, ParsedBill, billItemCategory;
@@ -1487,6 +1488,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
     String? problem;
     try {
       bill = await picker.read(file);
+      // The app's own rules are not sure of the total: on phones with the
+      // on-device model, it reads the bill as well. What it says is only used
+      // when the bill bears it out (see withAiReading).
+      if (billNeedsAi(bill) && await OnDeviceAi.instance.ready()) {
+        final answer =
+            await OnDeviceAi.instance.generate(billReadingPrompt(bill.text));
+        if (answer != null) bill = withAiReading(bill, answer);
+      }
       // The app's own rules could not read the lines: on phones with the
       // on-device model, it reads them instead. Its list is only used when
       // it adds up to the bill.
@@ -1496,8 +1505,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
         final answer = await OnDeviceAi.instance
             .generate(billItemsPrompt(bill.text, totalMinor: bill.totalMinor));
         if (answer != null) {
-          final items =
-              parseBillItemsAnswer(answer, totalMinor: bill.totalMinor);
+          final items = aiItemsThatAddUp(
+              parseBillItemsAnswer(answer, totalMinor: bill.totalMinor),
+              text: bill.text,
+              totalMinor: bill.totalMinor);
           if (items.isNotEmpty) {
             bill = bill.withItems([
               for (final item in items)
@@ -1598,6 +1609,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
               'straight and in good light.',
         if (bill.totalMinor != null && bill.totalIsGuess)
           'The bill has no "total" label, so the biggest amount was used.',
+        if (bill.totalByAi)
+          'The AI on your phone picked the total. Check it against the bill.',
         if (billDate == null) 'No date was found, so today is used.',
         if (bill.items.isNotEmpty && review == null)
           '${bill.items.length} lines were read and will be kept with it.',

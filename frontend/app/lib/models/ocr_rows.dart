@@ -111,6 +111,20 @@ String tidyRecognisedAmounts(String text) => text
         RegExp(r'(?<![\d.,])(\d{1,3}(?:,\d{2,3})*),(\d{2})(?![\d,.])'),
         (m) => '${m[1]}.${m[2]}');
 
+/// The same for a photographed bill, but more careful. A bill also has PIN
+/// codes ("400001,27-Maharashtra"), numbered lines ("1. 24 Mantra Atta") and
+/// pack sizes, so only what can hardly be anything but an amount is changed:
+/// "288. 00" and "1,244 .00" have the gap closed.
+String tidyRecognisedBill(String text) => text
+    .replaceAllMapped(RegExp(r'(?<=\d)[Oo](?=[\d.,])|(?<=[\d.,])[Oo](?=\d)'),
+        (_) => '0')
+    .replaceAllMapped(
+        RegExp(r'(?<![\d.,/-])(\d[\d,]*)(?: \. ?|\. )(\d{2})(?![\w.,/-])(?! ?[A-Za-z%])'),
+        (m) => '${m[1]}.${m[2]}')
+    .replaceAllMapped(
+        RegExp(r'(?<![\d.,])(\d{1,3}(?:,\d{2,3})*,\d{3}),(\d{2})(?![\w,./-])'),
+        (m) => '${m[1]}.${m[2]}');
+
 class _Row {
   _Row(OcrPiece first)
       : pieces = [first],

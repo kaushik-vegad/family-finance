@@ -5,6 +5,7 @@ import 'package:image_picker/image_picker.dart';
 
 import '../models/bill_parser.dart';
 import '../models/bill_turns.dart';
+import '../models/ocr_rows.dart' show tidyRecognisedBill;
 import 'bill_text_reader.dart';
 import 'spreadsheet_reader.dart';
 import 'app_lock_service.dart';
@@ -126,10 +127,11 @@ class BillPicker {
         text = sheet;
         emptyHint = 'That sheet has no rows to read.';
       } else if (photoPath != null) {
-        final seen = await _reader.readPhoto(photoPath);
+        final seen = tidyRecognisedBill(await _reader.readPhoto(photoPath));
         final bill = await readOtherWaysUp(
           seen.trim().isEmpty ? null : parseBillText(seen),
-          (turns) => _reader.readPhoto(photoPath, quarterTurns: turns),
+          (turns) async => tidyRecognisedBill(
+              await _reader.readPhoto(photoPath, quarterTurns: turns)),
           onProblem: (error) => noteProblem('bill scan: turned photo', error),
         );
         if (bill != null) {
