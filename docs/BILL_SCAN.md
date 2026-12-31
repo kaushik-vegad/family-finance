@@ -50,6 +50,15 @@ The reader (`lib/models/bill_parser.dart`) looks for:
   "Total". Sub totals, item totals, tax lines and savings are skipped. If the
   bill has no total label, the biggest amount with paise is used and the screen
   says it is a guess. Other amounts found are shown as chips to switch to.
+  Labels cut off at the edge of the paper ("OTAL AMOUNT") still count, and
+  addresses, PIN codes and version numbers are never taken for an amount.
+- **Tickets.** "FULL : 2 x 144.0 = 288.00" is checked by its own sum and used
+  as the total. The toll on a ticket is a part of the fare, not the total.
+- **Total, when the rules are not sure.** On Android phones that have Google's
+  on-device model, it reads the text as well (`lib/models/bill_ai.dart`).
+  Nothing leaves the phone. Its total is used only when that amount is printed
+  on the bill, and its products only when they add up to the total. The form
+  says when the AI picked the total. Other phones carry on without it.
 - **Date.** Prefers "Invoice date", "Order date", "Booking date". Show dates,
   due dates, expiry dates and dates in the future are ignored.
 - **Shop.** Known names (DMart, Swiggy, Instamart, Zomato, Zepto, Blinkit,

@@ -56,6 +56,7 @@ class ParsedBill {
     this.categoryHint,
     this.notes = const [],
     this.totalIsGuess = false,
+    this.totalByAi = false,
     this.invoiceNumber,
     this.sellerName,
     this.gstin,
@@ -88,6 +89,10 @@ class ParsedBill {
   /// paise was taken instead.
   final bool totalIsGuess;
 
+  /// True when the phone's AI picked the total out of the amounts printed on
+  /// the bill, because the rules here could not be sure of it.
+  final bool totalByAi;
+
   /// The invoice or bill number printed on it. Two bills with the same number
   /// from the same shop are the same bill.
   final String? invoiceNumber;
@@ -115,6 +120,7 @@ class ParsedBill {
         categoryHint: categoryHint,
         notes: notes,
         totalIsGuess: totalIsGuess,
+        totalByAi: totalByAi,
         invoiceNumber: invoiceNumber,
         sellerName: sellerName,
         gstin: gstin,
@@ -147,7 +153,7 @@ ParsedBill parseBillText(String text, {DateTime? today}) {
   final whole = lower.join('\n');
 
   final amounts = _findTotal(lines, lower);
-  final brand = _findBrand(whole);
+  final brand = _findBrand(_joinInitials(whole));
 
   return ParsedBill(
     text: text,
@@ -162,7 +168,8 @@ ParsedBill parseBillText(String text, {DateTime? today}) {
     sellerName: _findLabelled(lines, _sellerLabel),
     gstin: _findGstin(lines),
     taxMinor: _findTax(lines, lower, totalMinor: amounts.total),
-    items: findBillItems(lines, totalMinor: amounts.total),
+    items: findBillItems(lines,
+        totalMinor: amounts.total, totalIsGuess: amounts.isGuess),
   );
 }
 
@@ -199,14 +206,31 @@ final _subtotalWords = RegExp(r'sub\s*-?\s*total|taxable');
 final _savingWords = RegExp(r'saving|saved|you\s+save');
 final _strongTotalWords = RegExp(
     r'(card|cash|upi|wallet|net\s*banking)\s*payment|payment\s*by\s*(card|cash|upi)|amount\s*received|grand\s*total|net\s*payable|amount\s*payable|total\s*payable|payable\s*amount|amount\s*to\s*pay|\bto\s*pay\b|\bamount\s*due\b|\bbalance\s*due\b');
+// The left edge of a till roll is often cut off in print, so "TOTAL AMOUNT"
+// can also come out as "OTAL AMOUNT" or "TAL AMOUNT".
 final _mediumTotalWords = RegExp(
-    r'invoice\s*(total|value)|order\s*total|total\s*amount|net\s*amount|net\s*total|bill\s*amount|bill\s*total|total\s*bill|amount\s*paid|total\s*paid|paid\s*amount|total\s*value|total\s*due');
-final _plainTotalWord = RegExp(r'\btotal\b');
+    r'invoice\s*(total|value|amount)|\bo?tal\s*(invoice\s*|bill\s*)?amount|order\s*total|total\s*amount|net\s*amount|net\s*total|bill\s*amount|bill\s*total|total\s*bill|amount\s*paid|total\s*paid|paid\s*amount|total\s*value|total\s*due');
+final _plainTotalWord = RegExp(r'\b(t?o)?tal\b');
 final _notTheTotal = RegExp(
-    r'total\s*(items?|qty|quantity|units?|savings?|saved|discount|tax(es)?|gst|cgst|sgst|igst|cess|points?|weight|mrp)|item\s*total|items\s*total|tax\s*total');
+    r'tal\s*(items?|qty|quantity|units?|savings?|saved|discount|tax(es)?|gst|cgst|sgst|igst|cess|points?|weight|mrp)|item\s*total|items\s*total|tax\s*total');
 final _notAValueLine = RegExp(r'qty|pcs|\bnos\b|item|unit');
 final _idLine = RegExp(
     r'gstin|\bgst\s*no|\bcin\b|fssai|\btel\b|phone|\bmob|invoice\s*no|bill\s*no|order\s*(id|no)|\bhsn\b|barcode|\bpin\b|\bref\b');
+
+/// An address: its PIN code and state code ("Mumbai - 400001,27-Maharashtra")
+/// look just like an amount with paise.
+final _addressLine = RegExp(
+    r'\b[1-9]\d{5}\s?[.,]\s?\d{1,2}\s?-|\b(road|street|nagar|regd|registered|gujarat|maharashtra|rajasthan|karnataka|kerala|telangana|andhra|tamil\s*nadu|delhi|haryana|punjab|uttar\s*pradesh|madhya\s*pradesh|himachal|uttarakhand|bihar|jharkhand|chhattisgarh|odisha|west\s*bengal|assam)\b');
+
+/// The version of the till's software: "V2.3".
+final _versionNumber = RegExp(r'\bv(er(sion)?)?[\s.:]*\d+\.\d');
+
+final _ticketWords = RegExp(
+    r'passenger|\bbus\s*(ticket|fare|stand|station|depot)|\bfare\b|\bdepot\b');
+
+/// On a ticket the toll is a part of the fare, and a distance is not money.
+final _ticketDetail =
+    RegExp(r'\btoll\b|\bkms?\b|distan|\bdriver\b|\bconductor\b');
 
 class _Candidate {
   const _Candidate(this.score, this.line, this.minor);
@@ -281,8 +305,54 @@ _TotalResult _findTotal(List<String> lines, List<String> lower) {
 
   final candidates = <int>[];
   _addBiggest(candidates, lines, lower);
+  final fares = _totalOfFares(lines);
+  if (fares != null) {
+    // A little more than the fares is the fares and a booking charge. On a
+    // ticket, far more is a misread; on any other bill it is the real total.
+    final biggest = candidates.isEmpty ? 0 : candidates.first;
+    final trusted = biggest <= fares ||
+        (lower.any(_ticketWords.hasMatch) && biggest > fares * 1.5);
+    if (trusted) {
+      candidates
+        ..remove(fares)
+        ..insert(0, fares);
+      return _TotalResult(fares, candidates.take(6).toList(), false);
+    }
+  }
   if (candidates.isEmpty) return const _TotalResult(null, [], false);
   return _TotalResult(candidates.first, candidates.take(6).toList(), true);
+}
+
+final _fareLine = RegExp(
+    r'(?<![\d.,])(\d{1,2})\s*[x×*]\s*(\d[\d,]*(?:\s?\.\s?\d{1,2})?)\s*=\s*(\S.*)$',
+    caseSensitive: false);
+final _lastAmount = RegExp(r'(\d[\d,]*(?:\s?\.\s?\d{1,2})?)\s*$');
+
+/// "FULL : 2 x 144.0 = 288.00": what such lines come to together, counting
+/// only those whose own sum is right, or null when there are none. The rupee
+/// sign is often misread as a digit stuck to the amount ("7288.00"), and that
+/// is allowed for.
+int? _totalOfFares(List<String> lines) {
+  int? read(String raw) {
+    final amounts = _amountsIn(raw.replaceAll(' ', ''));
+    return amounts.isEmpty ? null : amounts.first.minor;
+  }
+
+  int? total;
+  for (final line in lines) {
+    final match = _fareLine.firstMatch(line);
+    if (match == null) continue;
+    final last = _lastAmount.firstMatch(match.group(3)!);
+    final rate = read(match.group(2)!);
+    final printed = last == null ? null : read(last.group(1)!);
+    if (rate == null || rate <= 0 || printed == null) continue;
+    final product = int.parse(match.group(1)!) * rate;
+    if (printed != product && printed.toString().substring(1) != '$product') {
+      continue;
+    }
+    total = (total ?? 0) + product;
+  }
+  return total;
 }
 
 final _feeWords = RegExp(
@@ -314,12 +384,61 @@ int? _totalAfterFees(
   return null;
 }
 
+/// Whether the numbers on a line are not money: a phone, tax or bill number,
+/// an address, a version, or the toll and distance on a ticket.
+bool _hasNoAmount(String lowerLine, {required bool onTicket}) =>
+    _idLine.hasMatch(lowerLine) ||
+    _addressLine.hasMatch(lowerLine) ||
+    _versionNumber.hasMatch(lowerLine) ||
+    (onTicket && _ticketDetail.hasMatch(lowerLine));
+
+// Dates, times, and long numbers without commas or paise, which are codes.
+final _otherNumbers = RegExp(
+    r'\b\d{1,4}[-/.]\d{1,2}[-/.]\d{2,4}\b|\b\d{1,2}:\d{2}(:\d{2})?\b|(?<![\d,.])\d{5,}(?![\d,.])');
+
+/// Every amount printed on the bill, in paise, for checking what the phone's
+/// AI read.
+Set<int> amountsOnBill(String text) {
+  final lines = text.split('\n');
+  final onTicket =
+      lines.any((line) => _ticketWords.hasMatch(line.toLowerCase()));
+  final found = <int>{};
+  for (final line in lines) {
+    final lower = line.toLowerCase();
+    if (_hasNoAmount(lower, onTicket: onTicket)) continue;
+    if (lower.contains('cashier')) continue;
+    for (final value in _amountsIn(line.replaceAll(_otherNumbers, ' '))) {
+      if (value.minor > 0) found.add(value.minor);
+    }
+  }
+  return found;
+}
+
+/// The last amount on [line] that is printed with paise, or null.
+int? lastAmountWithPaise(String line) {
+  final amounts = _amountsIn(line).where((a) => a.hasPaise).toList();
+  return amounts.isEmpty ? null : amounts.last.minor;
+}
+
+/// The date in [text], read the way a bill's date is.
+DateTime? billDate(String text, {DateTime? today}) {
+  final lines = text.split('\n');
+  return _findDate(lines, [for (final line in lines) line.toLowerCase()],
+      today ?? DateTime.now());
+}
+
+/// Whether [text] names a shop this reader knows.
+bool isKnownShop(String text) =>
+    _findBrand(_joinInitials(text.toLowerCase())) != null;
+
 /// Adds the biggest amounts that have paise (such as 250.50), from lines that
-/// are not phone numbers, tax numbers or bill numbers, largest first.
+/// are not phone numbers, tax numbers, bill numbers or addresses, largest
+/// first.
 void _addBiggest(List<int> candidates, List<String> lines, List<String> lower) {
   final all = <int>{};
+  final onTicket = lower.any(_ticketWords.hasMatch);
   for (var i = 0; i < lines.length; i++) {
-    if (_idLine.hasMatch(lower[i])) continue;
+    if (_hasNoAmount(lower[i], onTicket: onTicket)) continue;
     for (final value in _amountsIn(lines[i])) {
       if (value.hasPaise && value.minor > 0) all.add(value.minor);
     }
@@ -439,6 +558,10 @@ const _brands = <_Brand>[
   _Brand('flipkart', 'Flipkart', 'Shopping'),
   _Brand('myntra', 'Myntra', 'Clothing'),
   _Brand('ajio', 'Ajio', 'Clothing'),
+  _Brand('zudio', 'Zudio', 'Clothing'),
+  _Brand('gsrtc', 'GSRTC', 'Public Transport'),
+  _Brand('msrtc', 'MSRTC', 'Public Transport'),
+  _Brand('ksrtc', 'KSRTC', 'Public Transport'),
   _Brand('meesho', 'Meesho', 'Shopping'),
   _Brand('nykaa', 'Nykaa', 'Shopping'),
   _Brand('bookmyshow', 'BookMyShow', 'Entertainment'),
@@ -478,6 +601,10 @@ int _indexOfKeyword(String text, String keyword) {
   if (match == null) return -1;
   return match.start + (match.group(1)!.length);
 }
+
+/// "g. s. r. t. c." as "gsrtc.", so that a name printed as initials is found.
+String _joinInitials(String lowerText) => lowerText.replaceAll(
+    RegExp(r'(?<=\b[a-z])\. ?(?=[a-z]\b)'), '');
 
 _Brand? _findBrand(String lowerText) {
   _Brand? best;
@@ -525,6 +652,8 @@ String _tidyName(String raw) {
   return name;
 }
 
+final _busWords =
+    RegExp(r'passenger\s*ticket|\bbus\s*(ticket|fare|depot)|metro\s*rail');
 final _restaurantWords = RegExp(
     r'\b(restaurant|cafe|biryani|dhaba|pizza|burger|bakery|eatery|dine[\s-]?in|kot|food\s*court)\b|table\s*(no|#)');
 final _pharmacyWords = RegExp(r'\b(pharmacy|chemist|medical\s*store|drug)\b');
@@ -535,6 +664,7 @@ final _groceryWords = RegExp(
     r'supermarket|\bmart\b|grocer|provision|kirana|vegetable|masala|spices');
 
 String? _categoryFromWords(String lowerText) {
+  if (_busWords.hasMatch(lowerText)) return 'Public Transport';
   if (_restaurantWords.hasMatch(lowerText)) return 'Food & Dining';
   if (_pharmacyWords.hasMatch(lowerText)) return 'Medicines';
   if (_fuelWords.hasMatch(lowerText)) return 'Fuel';
@@ -665,12 +795,13 @@ int? _findTax(List<String> lines, List<String> lower, {int? totalMinor}) {
 final _numberedRow = RegExp(r'^\s*(\d{1,3})[.)]?\s+(.*\d.*)$');
 final _hsnPattern = RegExp(r'\b(\d{6,8})\b');
 final _skipItemWords = RegExp(
-    r'total|invoice|gstin|fssai|hsn|qty|amount|subtotal|discount|delivery|handling|round|payable|tax\s*invoice|place\s*of|date|order\s*no|bill\s*to|ship\s*to|page|signature|terms|declaration|thank',
+    r'total|cashier|walk-?in|(c?redit|debit)\s*card|\*{3}|\b[csi]?gst\b|\btable\s*no|invoice|gstin|fssai|hsn|qty|amount|subtotal|discount|delivery|handling|round|payable|tax\s*invoice|place\s*of|date|order\s*no|bill\s*to|ship\s*to|page|signature|terms|declaration|thank',
     caseSensitive: false);
 
 /// What was bought, read from a bill.
 ///
-/// Three layouts are handled, in order: a line that starts with its tax code
+/// Four layouts are handled, in order: a row of figures with the name on the
+/// line below it (Zudio and other clothes shops), a line that starts with its tax code
 /// (how a supermarket till prints it), a numbered invoice table where the
 /// product name wraps around its row, and plain "name .... amount" lines.
 ///
@@ -678,14 +809,33 @@ final _skipItemWords = RegExp(
 /// money — postcodes, phone numbers, tax codes, rule numbers — so a line only
 /// counts when the amount is printed with paise, and the lines are thrown
 /// away altogether when they come to more than the bill itself.
-List<BillItem> findBillItems(List<String> lines, {int? totalMinor}) {
+///
+/// When [totalMinor] is only a guess, the lines must nearly come to it. If they
+/// do not, one of the two is wrong, and neither can say which.
+List<BillItem> findBillItems(List<String> lines,
+    {int? totalMinor, bool totalIsGuess = false}) {
+  // In a photo some rows can be missed. The ones that were read must not stand
+  // for the whole bill, and no other reader understands this layout.
+  final nameBelow = _nameBelowItems(lines);
+  if (nameBelow.length >= 2 &&
+      totalMinor != null &&
+      nameBelow.fold<int>(0, (t, item) => t + item.amountMinor) <
+          totalMinor * 0.8) {
+    return const [];
+  }
+
   for (final read in [
+    nameBelow,
     _hsnPrefixedItems(lines),
     _invoiceBlockItems(lines),
     _numberedItems(lines),
     _plainItems(lines),
   ]) {
     final checked = _sensible(read, totalMinor);
+    if (totalIsGuess && totalMinor != null) {
+      final sum = checked.fold<int>(0, (t, item) => t + item.amountMinor);
+      if (sum < totalMinor * 0.8) continue;
+    }
     // A bill of one item is fine when that item matches the bill; without a
     // total to check against, one line proves nothing.
     if (checked.length >= (totalMinor == null ? 2 : 1)) return checked;
@@ -750,6 +900,50 @@ String? _itemCategory(String description) {
   if (_itemGrocery.hasMatch(lower)) return 'Groceries';
   if (_itemHousehold.hasMatch(lower)) return 'Shopping';
   return _categoryFromWords(lower);
+}
+
+final _codeRow = RegExp(r'^\W*\d{5,14}\s+(\S.*)$');
+
+/// Two lines to an item: the shop's own code and the figures, then the name
+/// with its tax code and its value before tax.
+///
+///     83840004   149.00   1 PC   0.00   149.00
+///     JR BOYS TOPS CORE / 61091000 / 141.90
+///
+/// What was paid is the last figure of the first line, not the 141.90.
+List<BillItem> _nameBelowItems(List<String> lines) {
+  final items = <BillItem>[];
+  for (var i = 0; i + 1 < lines.length; i++) {
+    final row = _codeRow.firstMatch(lines[i]);
+    if (row == null) continue;
+    final figures = row.group(1)!;
+    // Only a unit such as "PC" may stand among the figures.
+    if (figures.replaceAll(RegExp(r'[^A-Za-z]'), '').length > 4) continue;
+    final amounts = _amountsIn(figures).where((a) => a.hasPaise).toList();
+    if (amounts.length < 2 || amounts.last.minor <= 0) continue;
+
+    final below = lines[i + 1];
+    if (_codeRow.hasMatch(below)) continue;
+    final name = below
+        .split('/')
+        .first
+        // What is left of a word cut off at the edge: "i JR BOYS TOPS".
+        .replaceFirst(RegExp(r'^[^A-Za-z0-9]*([a-z]\s+)?'), '')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    if (name.replaceAll(RegExp(r'[^A-Za-z]'), '').length < 3 ||
+        _skipItemWords.hasMatch(name) ||
+        _notAProduct.hasMatch(name)) {
+      continue;
+    }
+    items.add(BillItem(
+      description: name,
+      amountMinor: amounts.last.minor,
+      hsn: _hsnPattern.firstMatch(below)?.group(1),
+      category: _itemCategory(name),
+    ));
+  }
+  return items;
 }
 
 /// "732393 SL SP PURI DABBA 7   2   99.00   198.00" — the tax code first,
@@ -1007,7 +1201,11 @@ List<BillItem> _plainItems(List<String> lines) {
         .trim();
     if (description.length < 3) continue;
     final amounts = _amountsIn(match.group(3)!);
-    if (amounts.isEmpty) continue;
+    if (amounts.isEmpty || amounts.first.minor <= 0) continue;
+    // "CASHIER: 172564": a long number without commas or paise is a code.
+    if (RegExp(r'^\d{5,}$').hasMatch(match.group(3)!)) continue;
+    // "FULL : 2 x 144.0 =": a fare, which is the whole ticket.
+    if (description.contains('=')) continue;
     if (_notAProduct.hasMatch(description)) continue;
     items.add(BillItem(
       description: description,
