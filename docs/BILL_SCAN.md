@@ -62,8 +62,13 @@ The reader (`lib/models/bill_parser.dart`) looks for:
 - **Leaning photos.** Rows are straightened before prices are matched to names
   (`levelPieces` in `lib/models/ocr_rows.dart`). Two or three degrees is enough
   to move a price up a whole line.
-- **The table of taxes** ("GST Breakup Details") never gives products, and its
-  value before tax is never the total.
+- **The table of taxes** ("GST Breakup Details", "Tax Detail") never gives
+  products, and its value before tax is never the total. Loyalty points are not
+  products either.
+- **Misread prices.** When the lines do not come to the total, a line is set to
+  its quantity times its rate if that makes them agree. On a bill of one line,
+  an amount one look-alike digit away from the total (203 for 283) is set to
+  the total.
 - **Checked by arithmetic.** A round-off line, or cash and change, corrects the
   total when the numbers printed on the bill agree. "GST included in total" and
   "Total excluding GST" are never the total.

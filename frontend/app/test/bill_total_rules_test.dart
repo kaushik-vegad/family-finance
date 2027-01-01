@@ -102,6 +102,7 @@ void main() {
         ')3401 SOAP 3X1-450g   3   10.00   30.00\nTotal :   4   199.00');
     expect(bill.totalMinor, 19900);
     expect(bill.items.map((i) => i.amountMinor).toList(), [16900, 3000]);
-    expect(bill.items.first.description, 'TEA GOLD-500g 1');
+    expect(bill.items.first.description, 'TEA GOLD-500g');
+    expect(bill.items.first.quantity, 1);
   });
 }

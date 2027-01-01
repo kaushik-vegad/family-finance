@@ -244,12 +244,27 @@ final _ticketDetail =
 final _taxTable = RegExp(
     r'\b(\w[s8]t|tax)\s*break\s*-?\s*up|\b\wst\s*ind\b|\b(gst|tax|hsn)\s*summary|^(?!.*(item|description|product|particular|qty|quantity|hsn)).*taxable.*\b\w{1,2}st\b.*\bcess\b');
 
+/// "Tax Detail" on a line of its own, sometimes with a stray figure from the
+/// row above. It only counts when the columns of a tax table follow, because
+/// some shops print their GST number under the same words at the top.
+final _taxHeading = RegExp(r'^\W*(gst|tax)\s*details?[\W\d]*$');
+final _taxColumns = RegExp(r'taxable|\b[csi]gst\b|\bgst\s*tax\b');
+final _itemColumns =
+    RegExp(r'item|description|product|particular|\bqty\b|quantity');
+
 /// The line where the table of taxes starts, or the number of lines when there
 /// is none. Its rows look like products and its first "total" is the value
 /// before tax, so neither may be read as if it stood on the bill itself.
 int _taxTableStart(List<String> lower) {
-  final at = lower.indexWhere(_taxTable.hasMatch);
-  return at < 0 ? lower.length : at;
+  for (var i = 0; i < lower.length; i++) {
+    if (_taxTable.hasMatch(lower[i])) return i;
+    if (!_taxHeading.hasMatch(lower[i])) continue;
+    final below = lower.skip(i + 1).take(4).toList();
+    if (below.any(_taxColumns.hasMatch) && !below.any(_itemColumns.hasMatch)) {
+      return i;
+    }
+  }
+  return lower.length;
 }
 
 /// "Total 810.17 21.50 21.50 0.00 853.17": value, taxes, and what they come
@@ -319,6 +334,10 @@ _TotalResult _findTotal(List<String> lines, List<String> lower) {
     if (values.isEmpty || values.last.minor <= 0) continue;
     if (score == 60 && i >= taxTable) {
       if (!_addsUpToLast(values)) continue;
+      score = 55;
+    } else if (i >= taxTable && _addsUpToLast(values)) {
+      // "GRAND TOTALS 6.73 6.73 13.45": what the taxes come to, which must
+      // not beat the grand total of the bill above it.
       score = 55;
     }
     // "Total items 6" misread: on a bill printed with paise, a total without
@@ -923,7 +942,12 @@ int? _findTax(List<String> lines, List<String> lower, {int? totalMinor}) {
 final _numberedRow = RegExp(r'^\s*(\d{1,3})[.)]?\s+(.*\d.*)$');
 final _hsnPattern = RegExp(r'\b(\d{6,8})\b');
 final _skipItemWords = RegExp(
-    r'total|cashier|walk-?in|(c?redit|debit)\s*card|\*{3}|\b[csi]?gst\b|\btable\s*no|\bstate\s*(name|code)|invoice|gstin|fssai|hsn|qty|amount|subtotal|discount|delivery|handling|round|payable|tax\s*invoice|place\s*of|date|order\s*no|bill\s*to|ship\s*to|page|signature|terms|declaration|thank',
+    r'total|cashier|walk-?in|(c?redit|debit)\s*card|\*{3}|\b[csi]?gst\b|\btable\s*no|\bstate\s*(name|code)|invoice|gstin|fssai|hsn|qty|amount|subtotal|discount|delivery|handling|round|payable|tax\s*invoice|place\s*of|date|order\s*no|bill\s*to|ship\s*to|page|signature|terms|declaration|thank'
+    // "GRAND / TOTALS" printed over two lines leaves "GRAND 6.73 6.73 13.45".
+    r'|^\W*grand[\W\d]*$|(?<!\b(pre|post)[- ]?)\bpaid\b|\brefund'
+    // Loyalty points. A ball point pen is still a pen.
+    r'|\b(balance|opening|closing|available|reward|loyalty|bonus)\s*points?\b'
+    r'|\bpoints?\s*(earned|re+de+med|balance|available|summary)\b',
     caseSensitive: false);
 
 /// What was bought, read from a bill.
@@ -942,6 +966,7 @@ final _skipItemWords = RegExp(
 /// do not, one of the two is wrong, and neither can say which.
 List<BillItem> findBillItems(List<String> lines,
     {int? totalMinor, bool totalIsGuess = false}) {
+  final whole = lines;
   // Nothing in the table of taxes was bought.
   final end = _taxTableStart([for (final line in lines) line.toLowerCase()]);
   if (end < lines.length) lines = lines.sublist(0, end);
@@ -961,7 +986,7 @@ List<BillItem> findBillItems(List<String> lines,
     _hsnPrefixedItems(lines),
     _invoiceBlockItems(lines),
     _numberedItems(lines),
-    _plainItems(lines),
+    _plainItems(lines, totalMinor: totalIsGuess ? null : totalMinor),
   ]) {
     final checked = _sensible(read, totalMinor);
     if (totalIsGuess && totalMinor != null) {
@@ -970,7 +995,9 @@ List<BillItem> findBillItems(List<String> lines,
     }
     // A bill of one item is fine when that item matches the bill; without a
     // total to check against, one line proves nothing.
-    if (checked.length >= (totalMinor == null ? 2 : 1)) return checked;
+    if (checked.length >= (totalMinor == null ? 2 : 1)) {
+      return totalIsGuess ? checked : _onlyLineRight(checked, whole, totalMinor);
+    }
   }
   return const [];
 }
@@ -1012,7 +1039,7 @@ List<BillItem> _sensible(List<BillItem> items, int? totalMinor) {
 // The category for one line of a bill. The shop-level words say what kind of
 // shop it is; these say what the thing itself is, which is what a line needs.
 final _itemGrocery = RegExp(
-    r'\b(milk|bread|butter|cheese|paneer|curd|dahi|egg|rice|atta|flour|dal|pulse|sugar|salt|masala|spice|tea|coffee|biscuit|snack|chips|namkeen|noodle|maggi|pasta|oil|ghee|vegetable|sabzi|fruit|potato|tomato|onion|carrot|peas|matar|gajar|banana|apple|lemon|chilli|ginger|garlic|juice|water)\b',
+    r'\b(milk|bread|butter|cheese|paneer|curd|dahi|egg|rice|atta|flour|dal|pulse|sugar|salt|masala|spice|tea|coffee|biscuit|snack|chips|namkeen|noodle|maggi|pasta|oil|ghee|vegetable|sabzi|fruit|potato|tomato|onion|carrot|peas|matar|gajar|banana|apple|lemon|chilli|chilly|chili|ginger|garlic|juice|water)\b',
     caseSensitive: false);
 final _itemMedicine = RegExp(
     r'\b(tablet|tablets|capsule|syrup|medicine|paracetamol|dolo|crocin|ointment|antiseptic|bandage|sanitiz|mask)\b',
@@ -1328,19 +1355,22 @@ final _trailingAmount = RegExp(
     r'^(.*[A-Za-z]{3}.*?)\s+(?:x\s*(\d+)\s+)?([\d,]+(?:\.\d{1,2})?)\s*$');
 final _danglingNumber = RegExp(r'[\s,]*[\d.,]+$');
 
-List<BillItem> _plainItems(List<String> lines) {
+// "Chilly Powder   1   283   283": the name, how many, the price of one, and
+// what the line came to. Loose goods have a weight for a count: "0.500".
+final _countRateAmount = RegExp(
+    r'^(.*[A-Za-z]{3}.*?)\s+(\d{1,2}|\d{1,2}\.\d{3})\s+([\d,]+(?:\.\d{1,2})?)\s+([\d,]+(?:\.\d{1,2})?)$');
+
+List<BillItem> _plainItems(List<String> lines, {int? totalMinor}) {
   final items = <BillItem>[];
+  // The same line at its count times its price, where the amount printed
+  // beside them was read as something else.
+  final byCount = <int, BillItem>{};
   for (final line in lines) {
     if (_skipItemWords.hasMatch(line)) continue;
     final match = _trailingAmount.firstMatch(line.trim());
     if (match == null) continue;
-    final description = match
-        .group(1)!
-        .replaceAll(_danglingNumber, '')
-        // A tax code cut off at the edge: ")0902 TATA TEAGOLD".
-        .replaceFirst(RegExp(r'^\W*\d{4,8}\s+(?=[A-Za-z])'), '')
-        .replaceAll(RegExp(r'\s+'), ' ')
-        .trim();
+    final description =
+        _plainName(match.group(1)!.replaceAll(_danglingNumber, ''));
     if (description.length < 3) continue;
     final amounts = _amountsIn(match.group(3)!);
     if (amounts.isEmpty || amounts.first.minor <= 0) continue;
@@ -1349,6 +1379,14 @@ List<BillItem> _plainItems(List<String> lines) {
     // "FULL : 2 x 144.0 =": a fare, which is the whole ticket.
     if (description.contains('=')) continue;
     if (_notAProduct.hasMatch(description)) continue;
+
+    final counted = _countedItem(line.trim());
+    if (counted != null &&
+        (counted.amountMinor - amounts.first.minor).abs() <= 50) {
+      items.add(_withAmount(counted, amounts.first.minor));
+      continue;
+    }
+    if (counted != null) byCount[items.length] = counted;
     items.add(BillItem(
       description: description,
       amountMinor: amounts.first.minor,
@@ -1356,5 +1394,100 @@ List<BillItem> _plainItems(List<String> lines) {
       category: _itemCategory(description),
     ));
   }
+  return _amountsByCount(items, byCount, totalMinor);
+}
+
+String _plainName(String raw) => raw
+    // A tax code cut off at the edge: ")0902 TATA TEAGOLD".
+    .replaceFirst(RegExp(r'^\W*\d{4,8}\s+(?=[A-Za-z])'), '')
+    .replaceAll(RegExp(r'\s+'), ' ')
+    .trim();
+
+/// The item on a line that prints a count and the price of one, at what those
+/// two come to, or null when the line has no such columns.
+BillItem? _countedItem(String line) {
+  final columns = _countRateAmount.firstMatch(line);
+  if (columns == null) return null;
+  final name = _plainName(columns.group(1)!);
+  final count = num.parse(columns.group(2)!);
+  final rates = _amountsIn(columns.group(3)!);
+  if (name.length < 3 || count <= 0 || rates.isEmpty) return null;
+  // A price below the count is more likely the two columns swapped.
+  final rate = rates.first.minor;
+  if (rate < count * 100) return null;
+  return BillItem(
+    description: name,
+    amountMinor: (count * rate).round(),
+    quantity: count,
+    unitPriceMinor: rate,
+    category: _itemCategory(name),
+  );
+}
+
+/// [items] with misread amounts put right from [byCount]. A discount also
+/// makes a line cost less than its count times its price, so this is only
+/// done when the lines do not come to the bill as read, and do once corrected.
+List<BillItem> _amountsByCount(
+    List<BillItem> items, Map<int, BillItem> byCount, int? totalMinor) {
+  if (totalMinor == null || byCount.isEmpty) return items;
+  bool fits(List<BillItem> lines) {
+    final sum = lines.fold<int>(0, (t, item) => t + item.amountMinor);
+    return (sum - totalMinor).abs() <= 100;
+  }
+
+  if (fits(items)) return items;
+  // One wrong line first, then all of them.
+  for (final wrong in [
+    for (final i in byCount.keys) [i],
+    byCount.keys.toList(),
+  ]) {
+    final corrected = [
+      for (var i = 0; i < items.length; i++)
+        wrong.contains(i) ? byCount[i]! : items[i],
+    ];
+    if (fits(corrected)) return corrected;
+  }
   return items;
+}
+
+BillItem _withAmount(BillItem item, int amountMinor) => BillItem(
+      description: item.description,
+      amountMinor: amountMinor,
+      quantity: item.quantity,
+      unitPriceMinor: item.unitPriceMinor,
+      hsn: item.hsn,
+      category: item.category,
+    );
+
+/// Digits that are easily taken for each other on a thermal print.
+const _lookalikes = {'08', '38', '68', '89', '06', '56', '17'};
+
+/// A bill of one line costs what that line costs. When the two differ by one
+/// digit that looks like the other (203 for 283), and nothing printed on the
+/// bill accounts for the difference, the line was misread.
+List<BillItem> _onlyLineRight(
+    List<BillItem> items, List<String> lines, int? totalMinor) {
+  if (items.length != 1 || totalMinor == null) return items;
+  final read = '${items.single.amountMinor}';
+  final total = '$totalMinor';
+  if (read.length != total.length) return items;
+  final differ = [
+    for (var i = 0; i < read.length; i++)
+      if (read[i] != total[i]) i,
+  ];
+  if (differ.length != 1) return items;
+  final pair = [read[differ.single], total[differ.single]]..sort();
+  if (!_lookalikes.contains(pair.join())) return items;
+  final difference = (totalMinor - items.single.amountMinor).abs();
+  if (amountsOnBill(lines.join('\n')).contains(difference)) return items;
+  final item = items.single;
+  return [
+    BillItem(
+      description: item.description,
+      amountMinor: totalMinor,
+      quantity: item.quantity,
+      hsn: item.hsn,
+      category: item.category,
+    ),
+  ];
 }
